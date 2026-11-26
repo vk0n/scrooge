@@ -1064,6 +1064,7 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         self.assertEqual(point["open_bargain_count"], 0)
         self.assertEqual(point["closed_bargain_count"], 0)
         self.assertEqual(point["total_bargain_count"], 0)
+        self.assertEqual(snapshot["bargain_flow"]["recent"]["buckets"], [])
 
     def test_bargain_timeline_reconstructs_daily_lifecycle_counts(self):
         def at(day: int, hour: int = 12) -> int:
@@ -1097,6 +1098,47 @@ class PortfolioPhaseOneTests(unittest.TestCase):
             ],
             [(2, 0, 2), (1, 1, 2), (1, 2, 3)],
         )
+
+    def test_bargain_flow_keeps_inactive_days_and_carries_in_open_positions(self):
+        def at(day: int, hour: int = 0) -> int:
+            return int(datetime(2026, 1, day, hour, tzinfo=timezone.utc).timestamp() * 1000)
+
+        swings = [
+            {"opened_at_ms": at(1), "closed_at_ms": at(5)},
+            {"opened_at_ms": at(1), "closed_at_ms": at(2)},
+            {"opened_at_ms": at(7), "closed_at_ms": at(7, 23)},
+            {"opened_at_ms": at(10, 11), "closed_at_ms": at(10, 13)},
+            {"opened_at_ms": at(10, 13), "closed_at_ms": None},
+        ]
+        flow = portfolio_service._bargain_flow(swings, now_ms=at(10, 12))
+
+        def counts(period):
+            return [(p["opened_count"], p["closed_count"], p["active_count"]) for p in period["buckets"]]
+
+        recent = flow["recent"]
+        self.assertEqual(recent["bucket_days"], 1)
+        self.assertEqual(recent["buckets"][0]["start_date"], "2026-01-04")
+        self.assertEqual(counts(recent), [(0, 0, 1), (0, 1, 0), (0, 0, 0), (1, 1, 0), (0, 0, 0), (0, 0, 0), (1, 0, 1)])
+        history = flow["history"]
+        self.assertEqual(history["bucket_days"], 7)
+        self.assertEqual(counts(history), [(3, 3, 0), (1, 0, 1)])
+        self.assertEqual(history["buckets"][-1]["end_date"], "2026-01-10")
+
+    def test_bargain_flow_widens_buckets_without_dropping_history(self):
+        opened = int(datetime(2025, 1, 1, tzinfo=timezone.utc).timestamp() * 1000)
+        closed = int(datetime(2026, 1, 1, tzinfo=timezone.utc).timestamp() * 1000)
+        flow = portfolio_service._bargain_flow(
+            [{"opened_at_ms": opened, "closed_at_ms": closed}], now_ms=closed,
+        )
+
+        history = flow["history"]
+        self.assertEqual(history["bucket_days"], 14)
+        self.assertLessEqual(len(history["buckets"]), portfolio_service.BARGAIN_FLOW_MAX_BUCKETS)
+        self.assertEqual(history["buckets"][0]["start_date"], "2025-01-01")
+        self.assertEqual(history["buckets"][0]["opened_count"], 1)
+        self.assertEqual(history["buckets"][0]["active_count"], 1)
+        self.assertEqual(history["buckets"][-1]["closed_count"], 1)
+        self.assertEqual(history["buckets"][-1]["active_count"], 0)
 
     def test_timeline_skips_incomplete_market_valuation(self):
         self.prices.stop()

@@ -3096,39 +3096,52 @@ button.treasury-summary-card-swings:focus-visible,
   color: #dcb449;
 }
 
-.treasury-bargain-flow-chart .treasury-bargain-closed-area {
-  fill: rgba(35, 188, 132, 0.2);
+.treasury-bargain-flow-chart {
+  background: linear-gradient(90deg, rgba(91, 108, 133, 0.06) 1px, transparent 1px) 0 0 / 25% 100%;
 }
 
-.treasury-bargain-flow-chart .treasury-bargain-open-area {
-  fill: rgba(83, 144, 211, 0.24);
+.treasury-bargain-axis {
+  fill: #8f9caf;
+  font-size: 12px;
+  pointer-events: none;
 }
 
-.treasury-bargain-flow-chart .treasury-bargain-closed-line,
-.treasury-bargain-flow-chart .treasury-bargain-total-line {
+.treasury-bargain-opened-bar {
+  fill: #538fd3;
+}
+
+.treasury-bargain-closed-bar {
+  fill: #31bd8c;
+}
+
+.treasury-bargain-bucket-hit {
+  fill: transparent;
+}
+
+.treasury-bargain-bucket:hover .treasury-bargain-bucket-hit {
+  fill: rgba(128, 143, 166, 0.12);
+}
+
+.treasury-bargain-active-line {
   fill: none;
+  stroke: #dcb449;
+  stroke-width: 1.75;
+  stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
+  pointer-events: none;
 }
 
-.treasury-bargain-flow-chart .treasury-bargain-closed-line {
-  stroke: #31bd8c;
-  stroke-width: 2;
-}
-
-.treasury-bargain-flow-chart .treasury-bargain-total-line {
-  stroke: #dcb449;
-  stroke-width: 3;
-}
-
-.treasury-bargain-flow-chart .treasury-bargain-total-point {
-  fill: #0b1017;
-  stroke: #dcb449;
+.treasury-bargain-flow-chart .treasury-bargain-active-point {
+  fill: #dcb449;
+  stroke: none;
+  pointer-events: none;
 }
 
 .treasury-timeline-series > footer.treasury-bargain-flow-legend {
   align-items: center;
   justify-content: flex-start !important;
-  gap: 0.9rem !important;
+  gap: 0.68rem !important;
+  flex-wrap: wrap;
 }
 
 .treasury-bargain-flow-legend span {
@@ -3144,7 +3157,7 @@ button.treasury-summary-card-swings:focus-visible,
   border-radius: 999px;
 }
 
-.treasury-bargain-legend-open {
+.treasury-bargain-legend-opened {
   background: #538fd3;
 }
 
@@ -3152,7 +3165,7 @@ button.treasury-summary-card-swings:focus-visible,
   background: #31bd8c;
 }
 
-.treasury-bargain-legend-total {
+.treasury-bargain-legend-active {
   height: 2px !important;
   background: #dcb449;
 }

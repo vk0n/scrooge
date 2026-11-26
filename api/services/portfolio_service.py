@@ -1043,6 +1043,8 @@ def _attach_exchange_state(holdings: list[dict[str, Any]], exchange: dict[str, A
 
 PORTFOLIO_TRANSACTION_PAGE_SIZE = 5
 PORTFOLIO_TIMELINE_DAYS = 180
+BARGAIN_FLOW_MAX_BUCKETS = 32
+UTC_DAY_MS = 86_400_000
 
 
 def _portfolio_day_boundary(now_ms: int) -> tuple[str, int]:
@@ -1095,7 +1097,7 @@ def _attach_bargain_timeline_counts(
         except (TypeError, ValueError):
             cutoff_ms = min(int(point.get("captured_at_ms") or now_ms), now_ms)
         else:
-            cutoff_ms = min(int(day_start.timestamp() * 1000) + 86_400_000 - 1, now_ms)
+            cutoff_ms = min(int(day_start.timestamp() * 1000) + UTC_DAY_MS - 1, now_ms)
 
         opened = [
             swing
@@ -1118,6 +1120,61 @@ def _attach_bargain_timeline_counts(
             }
         )
     return enriched
+
+
+def _bargain_flow(
+    swings: list[dict[str, Any]], *, now_ms: int,
+) -> dict[str, Any]:
+    today = now_ms // UTC_DAY_MS
+    events: list[tuple[int, int | None]] = []
+    for swing in swings:
+        opened = swing.get("opened_at_ms")
+        if opened is None or opened > now_ms:
+            continue
+        closed = swing.get("closed_at_ms")
+        events.append((
+            opened // UTC_DAY_MS,
+            closed // UTC_DAY_MS if closed is not None and opened <= closed <= now_ms else None,
+        ))
+
+    def period(start_day: int, bucket_days: int) -> dict[str, Any]:
+        if not events:
+            return {"bucket_days": bucket_days, "buckets": []}
+        counts = [[0, 0] for _ in range((today - start_day) // bucket_days + 1)]
+        active = 0
+        for opened, closed in events:
+            if opened < start_day:
+                active += 1
+            else:
+                counts[(opened - start_day) // bucket_days][0] += 1
+            if closed is not None:
+                if closed < start_day:
+                    active -= 1
+                else:
+                    counts[(closed - start_day) // bucket_days][1] += 1
+
+        def iso_date(day: int) -> str:
+            return datetime.fromtimestamp(day * 86_400, tz=timezone.utc).date().isoformat()
+
+        buckets = []
+        for index, (opened_count, closed_count) in enumerate(counts):
+            active += opened_count - closed_count
+            start = start_day + index * bucket_days
+            end = min(today, start + bucket_days - 1)
+            buckets.append({
+                "start_date": iso_date(start),
+                "end_date": iso_date(end),
+                "opened_count": opened_count,
+                "closed_count": closed_count,
+                "active_count": active,
+            })
+        return {"bucket_days": bucket_days, "buckets": buckets}
+
+    first_day = min((opened for opened, _ in events), default=today)
+    span_days = today - first_day + 1
+    # Widen historical buckets in whole-week increments to keep the chart legible.
+    bucket_days = 7 * ((span_days - 1) // (7 * BARGAIN_FLOW_MAX_BUCKETS) + 1)
+    return {"recent": period(today - 6, 1), "history": period(first_day, bucket_days)}
 
 
 def _portfolio_timeline(
@@ -1245,11 +1302,12 @@ def load_portfolio_snapshot(*, transaction_offset: int = 0) -> tuple[dict[str, A
     summary["open_swing_count"] = len(open_swings)
     summary["closed_swing_count"] = len(closed_swings)
     summary["total_swing_count"] = len(swings)
+    now_ms = int(time.time() * 1000)
     summary.update(
         _bargain_count_day_changes(
             swings,
             economics_by_swing,
-            now_ms=int(time.time() * 1000),
+            now_ms=now_ms,
         )
     )
     summary["open_swing_asset_count"] = len(
@@ -1272,6 +1330,7 @@ def load_portfolio_snapshot(*, transaction_offset: int = 0) -> tuple[dict[str, A
             "exchange": exchange,
             "holdings": holdings,
             "timeline": timeline,
+            "bargain_flow": _bargain_flow(swings, now_ms=now_ms),
             "transactions": newest_transactions,
             "transaction_count": count_portfolio_transactions(account_key=DEFAULT_ACCOUNT_KEY),
             "transaction_limit": PORTFOLIO_TRANSACTION_PAGE_SIZE,

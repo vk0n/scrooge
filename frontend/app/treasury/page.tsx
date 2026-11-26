@@ -279,10 +279,20 @@ type PortfolioTimelinePoint = {
   unrealized_pnl: number;
   vault_reserve: number;
   dry_powder: number;
-  open_bargain_count: number;
-  closed_bargain_count: number;
-  total_bargain_count: number;
 };
+
+type BargainFlowPeriod = {
+  bucket_days: number;
+  buckets: Array<{
+    start_date: string;
+    end_date: string;
+    opened_count: number;
+    closed_count: number;
+    active_count: number;
+  }>;
+};
+
+type BargainFlow = { recent: BargainFlowPeriod; history: BargainFlowPeriod };
 
 type PortfolioPayload = {
   path: string;
@@ -290,6 +300,7 @@ type PortfolioPayload = {
   exchange: PortfolioExchange;
   holdings: PortfolioHolding[];
   timeline: PortfolioTimelinePoint[];
+  bargain_flow?: BargainFlow;
   transactions: PortfolioTransaction[];
   transaction_count: number;
   transaction_limit: number;
@@ -811,131 +822,99 @@ function FlippableTimelineSeries({
   );
 }
 
-type BargainTimelineCoordinate = {
-  x: number;
-  closedY: number;
-  totalY: number;
-  point: PortfolioTimelinePoint;
-};
-
-function bargainStepLine(
-  coordinates: BargainTimelineCoordinate[],
-  valueKey: "closedY" | "totalY"
-): string {
-  if (!coordinates.length) return "";
-  return coordinates.slice(1).reduce(
-    (path, coordinate) => `${path} V ${coordinate[valueKey]} H ${coordinate.x}`,
-    `M ${coordinates[0].x} ${coordinates[0][valueKey]}`
-  );
-}
-
-function bargainOpenBand(coordinates: BargainTimelineCoordinate[]): string {
-  if (!coordinates.length) return "";
-  let path = bargainStepLine(coordinates, "totalY");
-  const last = coordinates[coordinates.length - 1];
-  path += ` L ${last.x} ${last.closedY}`;
-  for (let index = coordinates.length - 1; index > 0; index -= 1) {
-    const previous = coordinates[index - 1];
-    path += ` H ${previous.x} V ${previous.closedY}`;
-  }
-  return `${path} Z`;
-}
-
 function BargainFlowSeries({
-  timeline,
+  period,
   rangeLabel,
 }: {
-  timeline: PortfolioTimelinePoint[];
+  period: BargainFlowPeriod | undefined;
   rangeLabel: "7 days" | "All time";
 }): JSX.Element {
-  const width = 600;
-  const height = 150;
-  const paddingX = 14;
-  const paddingY = 16;
-  const focusRange = rangeLabel === "7 days";
-  let minimum = 0;
-  let maximum = Math.max(1, ...timeline.map((point) => point.total_bargain_count));
-  if (focusRange && timeline.length) {
-    const observedMinimum = Math.min(...timeline.map((point) => point.closed_bargain_count));
-    const observedMaximum = Math.max(...timeline.map((point) => point.total_bargain_count));
-    const observedRange = Math.max(1, observedMaximum - observedMinimum);
-    const chartPadding = Math.max(1, observedRange * 0.16);
-    minimum = Math.max(0, observedMinimum - chartPadding);
-    maximum = observedMaximum + chartPadding;
-  }
-  const y = (value: number): number =>
-    paddingY + ((maximum - value) / (maximum - minimum)) * (height - paddingY * 2);
-  const coordinates: BargainTimelineCoordinate[] = timeline.map((point, index) => ({
-    x: timeline.length === 1
-      ? width / 2
-      : paddingX + (index / (timeline.length - 1)) * (width - paddingX * 2),
-    closedY: y(point.closed_bargain_count),
-    totalY: y(point.total_bargain_count),
-    point,
-  }));
-  const closedLine = bargainStepLine(coordinates, "closedY");
-  const totalLine = bargainStepLine(coordinates, "totalY");
-  const chartFloorY = height - paddingY;
-  const closedArea = coordinates.length
-    ? `${closedLine} L ${coordinates[coordinates.length - 1].x} ${chartFloorY} H ${coordinates[0].x} Z`
-    : "";
-  const openArea = bargainOpenBand(coordinates);
+  const buckets = period?.buckets ?? [];
+  const first = buckets[0];
+  const last = buckets.at(-1);
+  const left = 30;
+  const right = 316;
+  const flowTop = 12;
+  const flowBase = 79;
+  const activeTop = 96;
+  const activeBase = 132;
+  const slot = (right - left) / Math.max(1, buckets.length);
+  const barWidth = Math.min(14, slot * 0.34);
+  const flowMax = Math.max(1, ...buckets.map((bucket) => Math.max(bucket.opened_count, bucket.closed_count)));
+  const activeCounts = buckets.map((bucket) => bucket.active_count);
+  const activeMin = buckets.length ? Math.max(0, Math.min(...activeCounts) - 1) : 0;
+  const activeMax = Math.max(0, ...activeCounts) + 1;
+  const center = (index: number): number => left + (index + 0.5) * slot;
+  const activeY = (count: number): number =>
+    activeBase - ((count - activeMin) / (activeMax - activeMin)) * (activeBase - activeTop);
+  const activeLine = buckets.map((bucket, index) => `${center(index)},${activeY(bucket.active_count)}`).join(" ");
+  const unit = rangeLabel === "All time" && period ? ` / ${period.bucket_days}d` : "";
 
   return (
     <div className="treasury-timeline-series treasury-bargain-flow-series">
       <header>
         <span>Bargain Flow</span>
-        <strong>{rangeLabel}</strong>
+        <strong>{rangeLabel}{unit}</strong>
       </header>
       <div className="treasury-timeline-chart treasury-bargain-flow-chart">
-        {coordinates.length ? (
+        {first && last ? (
           <svg
-            viewBox="0 0 600 150"
+            viewBox="0 0 320 150"
             role="img"
-            aria-label={`${rangeLabel} Open, Closed, and Total Bargain timeline`}
+            aria-label={`${rangeLabel}: opened and closed Bargains per ${period?.bucket_days ?? 1}-day bucket, and active positions at the end of each bucket`}
             preserveAspectRatio="none"
           >
-            <line x1="0" y1="75" x2="600" y2="75" className="treasury-timeline-gridline" />
-            {closedArea ? <path d={closedArea} className="treasury-bargain-closed-area" /> : null}
-            {openArea ? <path d={openArea} className="treasury-bargain-open-area" /> : null}
-            <path d={closedLine} className="treasury-bargain-closed-line" />
-            <path d={totalLine} className="treasury-bargain-total-line" />
-            {coordinates.map(({ x, totalY, point }, index) => {
-              const previous = timeline[index - 1];
-              const dailyChange = previous
-                ? `Open ${formatSignedCount(point.open_bargain_count - previous.open_bargain_count)}, `
-                  + `Closed ${formatSignedCount(point.closed_bargain_count - previous.closed_bargain_count)}, `
-                  + `Total ${formatSignedCount(point.total_bargain_count - previous.total_bargain_count)}`
-                : "Baseline";
+            {[flowTop, flowBase, activeTop, activeBase].map((level) => (
+              <line key={level} x1={left} y1={level} x2={right} y2={level} className="treasury-timeline-gridline" />
+            ))}
+            <g className="treasury-bargain-axis" aria-hidden="true">
+              <text x={left - 4} y={flowTop + 4} textAnchor="end">{flowMax}</text>
+              <text x={left - 4} y={flowBase} textAnchor="end">0</text>
+              <text x={left - 4} y={activeTop + 4} textAnchor="end">{activeMax}</text>
+              <text x={left - 4} y={activeBase} textAnchor="end">{activeMin}</text>
+              <text x={left} y="147">{formatTimelineDate(first.start_date)}</text>
+              {first.start_date !== last.end_date ? (
+                <text x={right} y="147" textAnchor="end">{formatTimelineDate(last.end_date)}</text>
+              ) : null}
+            </g>
+            {buckets.map((bucket, index) => {
+              const x = center(index);
+              const openHeight = (bucket.opened_count / flowMax) * (flowBase - flowTop);
+              const closedHeight = (bucket.closed_count / flowMax) * (flowBase - flowTop);
+              const start = formatTimelineDate(bucket.start_date);
+              const end = formatTimelineDate(bucket.end_date);
+              const dateLabel = start === end ? start : `${start} to ${end}`;
               return (
-                <g key={point.snapshot_date}>
-                  <circle className="treasury-bargain-total-point" cx={x} cy={totalY} r={coordinates.length === 1 ? 5 : 3}>
-                    <title>{formatTimelineDate(point.snapshot_date)}: {dailyChange}</title>
-                  </circle>
+                <g key={bucket.start_date} className="treasury-bargain-bucket">
+                  <title>{`${dateLabel} UTC: ${bucket.opened_count} opened, ${bucket.closed_count} closed, ${bucket.active_count} active (${formatSignedCount(bucket.opened_count - bucket.closed_count)})${index === buckets.length - 1 ? "; current bucket" : ""}`}</title>
+                  <rect x={x - slot / 2} y="0" width={slot} height={activeBase} className="treasury-bargain-bucket-hit" />
+                  <rect x={x - barWidth - 0.5} y={flowBase - openHeight} width={barWidth} height={openHeight} className="treasury-bargain-opened-bar" />
+                  <rect x={x + 0.5} y={flowBase - closedHeight} width={barWidth} height={closedHeight} className="treasury-bargain-closed-bar" />
                 </g>
               );
             })}
+            <polyline points={activeLine} className="treasury-bargain-active-line" />
+            <circle cx={center(buckets.length - 1)} cy={activeY(last.active_count)} r="2.8" className="treasury-bargain-active-point" />
           </svg>
         ) : (
-          <span>Awaiting the first Bargain mark.</span>
+          <span>Awaiting the first Bargain.</span>
         )}
       </div>
       <footer className="treasury-bargain-flow-legend" aria-label="Bargain Flow legend">
-        <span><i className="treasury-bargain-legend-open" aria-hidden="true" />Open</span>
+        <span><i className="treasury-bargain-legend-opened" aria-hidden="true" />Opened</span>
         <span><i className="treasury-bargain-legend-closed" aria-hidden="true" />Closed</span>
-        <span><i className="treasury-bargain-legend-total" aria-hidden="true" />Total</span>
+        <span><i className="treasury-bargain-legend-active" aria-hidden="true" />Active{last ? ` ${last.active_count}` : ""}</span>
       </footer>
     </div>
   );
 }
 
 function FlippableBargainFlowSeries({
-  timeline,
+  flow,
 }: {
-  timeline: PortfolioTimelinePoint[];
+  flow: BargainFlow | undefined;
 }): JSX.Element {
   const [showAllTime, setShowAllTime] = useState<boolean>(false);
-  const sevenDayTimeline = timeline.slice(-7);
   const toggle = (): void => setShowAllTime((current) => !current);
 
   return (
@@ -954,10 +933,10 @@ function FlippableBargainFlowSeries({
     >
       <div className="treasury-timeline-flip-inner">
         <div className="treasury-timeline-flip-face treasury-timeline-flip-front" aria-hidden={showAllTime}>
-          <BargainFlowSeries timeline={sevenDayTimeline} rangeLabel="7 days" />
+          <BargainFlowSeries period={flow?.recent} rangeLabel="7 days" />
         </div>
         <div className="treasury-timeline-flip-face treasury-timeline-flip-back" aria-hidden={!showAllTime}>
-          <BargainFlowSeries timeline={timeline} rangeLabel="All time" />
+          <BargainFlowSeries period={flow?.history} rangeLabel="All time" />
         </div>
       </div>
     </div>
@@ -3604,7 +3583,7 @@ export default function TreasuryPage(): JSX.Element {
               <header className="treasury-insight-head">
                 <div>
                   <h2>Treasury Timeline</h2>
-                  <p className="muted">Daily valuation and Bargain marks from the Control Plane.</p>
+                  <p className="muted">Daily valuation and Bargain activity.</p>
                 </div>
                 <span className="treasury-insight-count">
                   {timeline.length} {timeline.length === 1 ? "day" : "days"}
@@ -3612,7 +3591,7 @@ export default function TreasuryPage(): JSX.Element {
               </header>
               <div className="treasury-timeline-grid">
                 <FlippableTimelineSeries timeline={timeline} gainTone={timelinePnlTone} />
-                <FlippableBargainFlowSeries timeline={timeline} />
+                <FlippableBargainFlowSeries flow={portfolio?.bargain_flow} />
               </div>
               {timeline.length ? (
                 <footer className="treasury-timeline-range">
