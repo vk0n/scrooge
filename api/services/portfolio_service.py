@@ -837,7 +837,9 @@ def _summary_from_holdings(
         "realized_manual_gain": realized_manual_gain,
         "other_treasury_gain": other_treasury_gain,
         "hodl_gain": hodl_gain,
-        "strategy_vs_hodl": total_gain - hodl_gain if hodl_gain is not None else None,
+        "strategy_vs_hodl": (
+            total_gain - hodl_gain - realized_manual_gain if hodl_gain is not None else None
+        ),
         "unrealized_pnl": total_gain,
         "unrealized_pnl_pct": (total_gain / invested_capital) * 100 if invested_capital > 0 else None,
         "vault_reserve": dry_powder,
@@ -1229,6 +1231,7 @@ def _portfolio_timeline(
                 "invested_capital": summary["invested_capital"],
                 "unrealized_pnl": summary["unrealized_pnl"],
                 "strategy_vs_hodl": summary["strategy_vs_hodl"],
+                "strategy_vs_hodl_excludes_manual": True,
                 "dry_powder": summary["dry_powder"],
                 "holdings": [
                     {
@@ -1248,7 +1251,11 @@ def _portfolio_timeline(
         {
             **point,
             "total_gain": point["unrealized_pnl"],
-            "strategy_vs_hodl": _as_float(point.get("strategy_vs_hodl")),
+            "strategy_vs_hodl": (
+                _as_float(point.get("strategy_vs_hodl"))
+                if point.get("strategy_vs_hodl_excludes_manual") is True
+                else None
+            ),
             "vault_reserve": point["dry_powder"],
         }
         for point in timeline

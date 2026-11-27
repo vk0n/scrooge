@@ -535,6 +535,24 @@ class PortfolioPhaseOneTests(unittest.TestCase):
             2,
         )
 
+        append_portfolio_transaction({
+            "transaction_id": "spot-order:manual-btc-loss",
+            "account_key": "manual_spot",
+            "tx_type": "sell",
+            "asset_symbol": "BTC",
+            "quote_symbol": "USDT",
+            "quantity": 0.5,
+            "price": 80,
+            "source": "binance_manual",
+            "status": "settled",
+            "custody_location": "binance",
+        })
+        after_manual_sell, _ = portfolio_service.load_portfolio_snapshot()
+
+        self.assertAlmostEqual(after_manual_sell["summary"]["realized_manual_gain"], -5.0)
+        self.assertAlmostEqual(after_manual_sell["summary"]["strategy_vs_hodl"], 2.5)
+        self.assertAlmostEqual(after_manual_sell["timeline"][-1]["strategy_vs_hodl"], 2.5)
+
     def test_open_bargain_pnl_is_added_once_to_asset_total_gain(self):
         self.add("BTC", 1, 90, "binance")
         create_spot_swing(
@@ -596,7 +614,6 @@ class PortfolioPhaseOneTests(unittest.TestCase):
             {
                 "transaction_id": "spot-order:manual-btc-sell",
                 "account_key": "manual_spot",
-                "executed_at": "2026-12-24 17:00:00",
                 "tx_type": "sell",
                 "asset_symbol": "BTC",
                 "quote_symbol": "USDT",
@@ -634,6 +651,8 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         self.assertAlmostEqual(summary["realized_bargain_cash_gain"], 0)
         self.assertAlmostEqual(summary["realized_manual_gain"], 4.95)
         self.assertAlmostEqual(summary["other_treasury_gain"], 0)
+        self.assertAlmostEqual(summary["strategy_vs_hodl"], 0)
+        self.assertAlmostEqual(snapshot["timeline"][-1]["strategy_vs_hodl"], 0)
 
     def test_accumulated_asset_and_cash_reduce_effective_entry_cost(self):
         self.add("ETH", 1, 10, "binance")
@@ -1070,24 +1089,29 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         self.assertEqual(point["total_bargain_count"], 0)
         self.assertEqual(snapshot["bargain_flow"]["recent"]["buckets"], [])
 
-    def test_timeline_does_not_substitute_total_gain_for_missing_hodl_history(self):
-        earlier = datetime(2025, 1, 1, tzinfo=timezone.utc)
-        upsert_portfolio_daily_snapshot({
-            "snapshot_date": earlier.date().isoformat(),
-            "captured_at_ms": int(earlier.timestamp() * 1000),
-            "total_value": 120.0,
-            "invested_capital": 100.0,
-            "unrealized_pnl": 20.0,
-        })
+    def test_timeline_only_shows_hodl_history_that_excludes_manual_pnl(self):
+        for day, fields in (
+            (1, {}),
+            (2, {"strategy_vs_hodl": 10.0}),
+            (3, {"strategy_vs_hodl": 4.0, "strategy_vs_hodl_excludes_manual": True}),
+        ):
+            earlier = datetime(2025, 1, day, tzinfo=timezone.utc)
+            upsert_portfolio_daily_snapshot({
+                "snapshot_date": earlier.date().isoformat(),
+                "captured_at_ms": int(earlier.timestamp() * 1000),
+                "total_value": 120.0,
+                "invested_capital": 100.0,
+                "unrealized_pnl": 20.0,
+                **fields,
+            })
         self.add("BTC", 1, 90)
 
         snapshot, _ = portfolio_service.load_portfolio_snapshot()
 
-        legacy, today = snapshot["timeline"]
-        self.assertEqual(legacy["total_value"], 120.0)
-        self.assertEqual(legacy["total_gain"], 20.0)
-        self.assertIsNone(legacy["strategy_vs_hodl"])
-        self.assertEqual(today["strategy_vs_hodl"], 0.0)
+        timeline = snapshot["timeline"]
+        self.assertEqual(timeline[1]["total_value"], 120.0)
+        self.assertEqual(timeline[1]["total_gain"], 20.0)
+        self.assertEqual([point["strategy_vs_hodl"] for point in timeline], [None, None, 4.0, 0.0])
 
     def test_bargain_timeline_reconstructs_daily_lifecycle_counts(self):
         def at(day: int, hour: int = 12) -> int:
