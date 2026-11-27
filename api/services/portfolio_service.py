@@ -1228,6 +1228,7 @@ def _portfolio_timeline(
                 "day_open_total_value": day_open_total,
                 "invested_capital": summary["invested_capital"],
                 "unrealized_pnl": summary["unrealized_pnl"],
+                "strategy_vs_hodl": summary["strategy_vs_hodl"],
                 "dry_powder": summary["dry_powder"],
                 "holdings": [
                     {
@@ -1247,6 +1248,7 @@ def _portfolio_timeline(
         {
             **point,
             "total_gain": point["unrealized_pnl"],
+            "strategy_vs_hodl": _as_float(point.get("strategy_vs_hodl")),
             "vault_reserve": point["dry_powder"],
         }
         for point in timeline

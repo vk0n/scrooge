@@ -3024,7 +3024,7 @@ button.treasury-summary-card-swings:focus-visible,
   transition: transform 340ms cubic-bezier(0.2, 0.72, 0.2, 1);
 }
 
-.treasury-timeline-flip-gain .treasury-timeline-flip-inner {
+.treasury-timeline-flip-hodl .treasury-timeline-flip-inner {
   transform: rotateY(180deg);
 }
 
@@ -3071,6 +3071,16 @@ button.treasury-summary-card-swings:focus-visible,
 .treasury-timeline-gridline {
   stroke: rgba(128, 143, 166, 0.16);
   stroke-dasharray: 5 6;
+}
+
+.treasury-timeline-chart-hodl {
+  color: inherit;
+}
+
+.treasury-timeline-hodl-baseline {
+  stroke: rgba(155, 170, 194, 0.55);
+  stroke-dasharray: 5 6;
+  vector-effect: non-scaling-stroke;
 }
 
 .treasury-timeline-area {

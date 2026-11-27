@@ -22,6 +22,7 @@ from core.runtime_db import (
     mark_exchange_account_snapshot_error,
     save_exchange_account_snapshot,
     save_spot_signal_snapshot,
+    upsert_portfolio_daily_snapshot,
 )
 from core.spot_progression import initialize_sell_campaign_capacity
 
@@ -447,6 +448,7 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         self.assertEqual(snapshot["summary"]["realized_bargain_cash_gain"], 0)
         self.assertEqual(snapshot["summary"]["hodl_gain"], 10)
         self.assertEqual(snapshot["summary"]["strategy_vs_hodl"], 0)
+        self.assertEqual(snapshot["timeline"][-1]["strategy_vs_hodl"], 0)
         btc = next(item for item in snapshot["holdings"] if item["asset_symbol"] == "BTC")
         self.assertEqual(btc["initial_capital"], 90)
         self.assertEqual(btc["effective_entry_cost"], 90)
@@ -511,6 +513,8 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         self.assertEqual(closed["summary"]["other_treasury_gain"], 0)
         self.assertEqual(closed["summary"]["hodl_gain"], 10)
         self.assertEqual(closed["summary"]["strategy_vs_hodl"], 2.5)
+        self.assertEqual(closed["timeline"][-1]["strategy_vs_hodl"], 2.5)
+        self.assertEqual(replayed["timeline"][-1]["strategy_vs_hodl"], 2.5)
         closed_btc = next(item for item in closed["holdings"] if item["asset_symbol"] == "BTC")
         self.assertEqual(closed_btc["initial_capital"], 90)
         self.assertEqual(closed_btc["settled_quantity"], 1)
@@ -1065,6 +1069,25 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         self.assertEqual(point["closed_bargain_count"], 0)
         self.assertEqual(point["total_bargain_count"], 0)
         self.assertEqual(snapshot["bargain_flow"]["recent"]["buckets"], [])
+
+    def test_timeline_does_not_substitute_total_gain_for_missing_hodl_history(self):
+        earlier = datetime(2025, 1, 1, tzinfo=timezone.utc)
+        upsert_portfolio_daily_snapshot({
+            "snapshot_date": earlier.date().isoformat(),
+            "captured_at_ms": int(earlier.timestamp() * 1000),
+            "total_value": 120.0,
+            "invested_capital": 100.0,
+            "unrealized_pnl": 20.0,
+        })
+        self.add("BTC", 1, 90)
+
+        snapshot, _ = portfolio_service.load_portfolio_snapshot()
+
+        legacy, today = snapshot["timeline"]
+        self.assertEqual(legacy["total_value"], 120.0)
+        self.assertEqual(legacy["total_gain"], 20.0)
+        self.assertIsNone(legacy["strategy_vs_hodl"])
+        self.assertEqual(today["strategy_vs_hodl"], 0.0)
 
     def test_bargain_timeline_reconstructs_daily_lifecycle_counts(self):
         def at(day: int, hour: int = 12) -> int:

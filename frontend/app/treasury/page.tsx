@@ -275,7 +275,7 @@ type PortfolioTimelinePoint = {
   captured_at_ms: number;
   total_value: number;
   invested_capital: number;
-  total_gain: number;
+  strategy_vs_hodl?: number | null;
   unrealized_pnl: number;
   vault_reserve: number;
   dry_powder: number;
@@ -712,23 +712,37 @@ function formatTimelineDate(value: string): string {
 
 function buildTimelineCoordinates(
   timeline: PortfolioTimelinePoint[],
-  valueKey: "total_value" | "total_gain"
-): Array<{ x: number; y: number; point: PortfolioTimelinePoint }> {
+  valueKey: "total_value" | "strategy_vs_hodl"
+) {
   const width = 600;
   const height = 150;
   const paddingX = 14;
   const paddingY = 16;
-  const values = timeline.map((point) => point[valueKey]);
-  const minimum = Math.min(...values);
-  const maximum = Math.max(...values);
-  const spread = maximum - minimum || Math.max(Math.abs(maximum) * 0.04, 1);
-  return timeline.map((point, index) => ({
-    x: timeline.length === 1 ? width / 2 : paddingX + (index / (timeline.length - 1)) * (width - paddingX * 2),
-    y: timeline.length === 1
-      ? height / 2
-      : paddingY + ((maximum - point[valueKey]) / spread) * (height - paddingY * 2),
-    point,
-  }));
+  const values = timeline.map((point) => point[valueKey]).filter(isTimelineValue);
+  const scaleValues = valueKey === "strategy_vs_hodl" ? [...values, 0] : values;
+  const minimum = Math.min(...scaleValues);
+  const maximum = Math.max(...scaleValues);
+  const spread = maximum - minimum;
+  const y = (value: number): number => scaleValues.length > 0 && minimum !== maximum
+    ? paddingY + ((maximum - value) / spread) * (height - paddingY * 2)
+    : height / 2;
+  const segments: Array<Array<{ x: number; y: number; date: string; value: number }>> = [];
+  timeline.forEach((point, index) => {
+    const value = point[valueKey];
+    if (!isTimelineValue(value)) return;
+    if (index === 0 || !isTimelineValue(timeline[index - 1][valueKey])) segments.push([]);
+    segments.at(-1)?.push({
+      x: timeline.length === 1 ? width / 2 : paddingX + (index / (timeline.length - 1)) * (width - paddingX * 2),
+      y: y(value),
+      date: point.snapshot_date,
+      value,
+    });
+  });
+  return { segments, values, guideY: valueKey === "strategy_vs_hodl" ? y(0) : height / 2 };
+}
+
+function isTimelineValue(value: number | null | undefined): value is number {
+  return typeof value === "number" && Number.isFinite(value);
 }
 
 function TimelineSeries({
@@ -739,18 +753,14 @@ function TimelineSeries({
 }: {
   title: string;
   timeline: PortfolioTimelinePoint[];
-  valueKey: "total_value" | "total_gain";
+  valueKey: "total_value" | "strategy_vs_hodl";
   tone: "gold" | "positive" | "negative" | "neutral";
 }): JSX.Element {
-  const coordinates = timeline.length ? buildTimelineCoordinates(timeline, valueKey) : [];
-  const linePoints = coordinates.map(({ x, y }) => `${x},${y}`).join(" ");
-  const areaPath = coordinates.length > 1
-    ? `M ${coordinates[0].x} 150 L ${coordinates.map(({ x, y }) => `${x} ${y}`).join(" L ")} L ${coordinates[coordinates.length - 1].x} 150 Z`
-    : "";
+  const isHodl = valueKey === "strategy_vs_hodl";
+  const { segments, values, guideY } = buildTimelineCoordinates(timeline, valueKey);
   const latest = timeline.at(-1)?.[valueKey];
-  const values = timeline.map((point) => point[valueKey]);
   const formatValue = (value: number | null | undefined): string =>
-    valueKey === "total_gain" ? formatSignedCurrency(value) : formatCurrency(value);
+    isHodl ? formatSignedCurrency(value) : formatCurrency(value);
 
   return (
     <div className={`treasury-timeline-series treasury-timeline-series-${tone}`}>
@@ -758,22 +768,33 @@ function TimelineSeries({
         <span>{title}</span>
         <strong>{formatValue(latest)}</strong>
       </header>
-      <div className="treasury-timeline-chart">
-        {coordinates.length ? (
+      <div className={`treasury-timeline-chart${isHodl ? " treasury-timeline-chart-hodl" : ""}`}>
+        {values.length ? (
           <svg viewBox="0 0 600 150" role="img" aria-label={`${title} daily timeline`} preserveAspectRatio="none">
-            <line x1="0" y1="75" x2="600" y2="75" className="treasury-timeline-gridline" />
-            {areaPath ? <path d={areaPath} className="treasury-timeline-area" /> : null}
-            {linePoints ? <polyline points={linePoints} className="treasury-timeline-line" /> : null}
-            {coordinates.map(({ x, y, point }) => (
-              <circle key={point.snapshot_date} cx={x} cy={y} r={coordinates.length === 1 ? 5 : 3}>
-                <title>
-                  {formatTimelineDate(point.snapshot_date)}: {formatValue(point[valueKey])}
-                </title>
-              </circle>
-            ))}
+            <line x1="0" y1={guideY} x2="600" y2={guideY} className={isHodl ? "treasury-timeline-hodl-baseline" : "treasury-timeline-gridline"}>
+              {isHodl ? <title>HODL baseline ($0)</title> : null}
+            </line>
+            {segments.map((segment) => {
+              const [first] = segment;
+              const last = segment[segment.length - 1];
+              const areaPath = `M ${first.x} 150 L ${segment.map(({ x, y }) => `${x} ${y}`).join(" L ")} L ${last.x} 150 Z`;
+              return (
+                <g key={first.date}>
+                  {!isHodl && segment.length > 1 ? <path d={areaPath} className="treasury-timeline-area" /> : null}
+                  {segment.length > 1 ? (
+                    <polyline points={segment.map(({ x, y }) => `${x},${y}`).join(" ")} className="treasury-timeline-line" />
+                  ) : null}
+                  {segment.map(({ x, y, date, value }) => (
+                    <circle key={date} cx={x} cy={y} r={segment.length === 1 ? 5 : 3}>
+                      <title>{formatTimelineDate(date)}: {formatValue(value)}</title>
+                    </circle>
+                  ))}
+                </g>
+              );
+            })}
           </svg>
         ) : (
-          <span>Awaiting the first daily mark.</span>
+          <span>{isHodl ? "Awaiting the first HODL comparison." : "Awaiting the first daily mark."}</span>
         )}
       </div>
       {values.length ? (
@@ -788,21 +809,21 @@ function TimelineSeries({
 
 function FlippableTimelineSeries({
   timeline,
-  gainTone,
 }: {
   timeline: PortfolioTimelinePoint[];
-  gainTone: "positive" | "negative" | "neutral";
 }): JSX.Element {
-  const [showGain, setShowGain] = useState<boolean>(false);
-  const toggle = (): void => setShowGain((current) => !current);
+  const [showHodl, setShowHodl] = useState<boolean>(false);
+  const toggle = (): void => setShowHodl((current) => !current);
+  const latestEdge = timeline.at(-1)?.strategy_vs_hodl;
+  const hodlTone = !isTimelineValue(latestEdge) || latestEdge === 0 ? "neutral" : latestEdge > 0 ? "positive" : "negative";
 
   return (
     <div
-      className={`treasury-timeline-flip${showGain ? " treasury-timeline-flip-gain" : ""}`}
+      className={`treasury-timeline-flip${showHodl ? " treasury-timeline-flip-hodl" : ""}`}
       role="button"
       tabIndex={0}
-      aria-label={showGain ? "Show Treasure Value timeline" : "Show Total Gain timeline"}
-      aria-pressed={showGain}
+      aria-label={showHodl ? "Show Treasure Value timeline" : "Show Scrooge vs HODL timeline"}
+      aria-pressed={showHodl}
       onClick={toggle}
       onKeyDown={(event) => {
         if (event.key !== "Enter" && event.key !== " ") return;
@@ -811,11 +832,11 @@ function FlippableTimelineSeries({
       }}
     >
       <div className="treasury-timeline-flip-inner">
-        <div className="treasury-timeline-flip-face treasury-timeline-flip-front" aria-hidden={showGain}>
+        <div className="treasury-timeline-flip-face treasury-timeline-flip-front" aria-hidden={showHodl}>
           <TimelineSeries title="Treasure Value" timeline={timeline} valueKey="total_value" tone="gold" />
         </div>
-        <div className="treasury-timeline-flip-face treasury-timeline-flip-back" aria-hidden={!showGain}>
-          <TimelineSeries title="Total Gain" timeline={timeline} valueKey="total_gain" tone={gainTone} />
+        <div className="treasury-timeline-flip-face treasury-timeline-flip-back" aria-hidden={!showHodl}>
+          <TimelineSeries title="Scrooge vs HODL" timeline={timeline} valueKey="strategy_vs_hodl" tone={hodlTone} />
         </div>
       </div>
     </div>
@@ -3298,13 +3319,6 @@ export default function TreasuryPage(): JSX.Element {
   const topThreeAllocation = allocationHoldings
     .slice(0, 3)
     .reduce((total, holding) => total + (holding.allocation_pct ?? 0), 0);
-  const latestTimelinePnl = timeline.at(-1)?.total_gain;
-  const timelinePnlTone =
-    typeof latestTimelinePnl !== "number" || latestTimelinePnl === 0
-      ? "neutral"
-      : latestTimelinePnl > 0
-        ? "positive"
-        : "negative";
   return (
     <AuthGate>
       <section className="panel page-shell treasury-page-shell">
@@ -3590,7 +3604,7 @@ export default function TreasuryPage(): JSX.Element {
                 </span>
               </header>
               <div className="treasury-timeline-grid">
-                <FlippableTimelineSeries timeline={timeline} gainTone={timelinePnlTone} />
+                <FlippableTimelineSeries timeline={timeline} />
                 <FlippableBargainFlowSeries flow={portfolio?.bargain_flow} />
               </div>
               {timeline.length ? (
