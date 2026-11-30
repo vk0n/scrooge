@@ -41,6 +41,7 @@ body {
     linear-gradient(180deg, #0a0e14 0%, var(--bg) 100%),
     repeating-linear-gradient(130deg, rgba(255, 255, 255, 0.015) 0 2px, transparent 2px 9px);
   min-height: 100vh;
+  min-height: 100dvh;
 }
 
 body.chart-fullscreen-active {
@@ -64,11 +65,14 @@ main {
 
 .app-shell {
   display: grid;
+  grid-template-rows: auto minmax(min-content, 1fr);
   gap: 0.95rem;
+  min-height: calc(100dvh - var(--bottom-nav-space, 0px));
 }
 
 .page-shell {
   display: grid;
+  align-content: start;
   gap: 0.95rem;
 }
 
@@ -5202,8 +5206,7 @@ body.logs-page-active {
 }
 
 body.logs-page-active main.app-shell {
-  height: 100dvh;
-  min-height: 100dvh;
+  height: calc(100dvh - var(--bottom-nav-space, 0px));
   grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
 }
@@ -5590,6 +5593,7 @@ body.logs-page-active .logs-page-panel .log-box {
 .auth-shell {
   width: min(100%, clamp(340px, 44vw, 560px));
   margin: clamp(1.1rem, 5vh, 3.2rem) auto 0;
+  align-self: start;
 }
 
 .auth-hero {
@@ -6252,20 +6256,8 @@ body.logs-page-active .logs-page-panel .log-box {
   }
 
   body {
-    padding-bottom: 5rem;
-  }
-
-  body.logs-page-active {
-    padding-bottom: 0;
-  }
-
-  body.logs-page-active main.app-shell {
-    height: calc(100dvh - 5.35rem - env(safe-area-inset-bottom, 0px));
-    min-height: calc(100dvh - 5.35rem - env(safe-area-inset-bottom, 0px));
-  }
-
-  .chart-page-shell {
-    padding-bottom: calc(5.35rem + env(safe-area-inset-bottom, 0px));
+    --bottom-nav-space: calc(5.35rem + env(safe-area-inset-bottom, 0px));
+    padding-bottom: var(--bottom-nav-space);
   }
 
   .bottom-nav {
