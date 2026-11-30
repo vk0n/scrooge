@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import AuthGate from "../../components/AuthGate";
 import { buildWebSocketUrl, fetchApi } from "../../lib/api";
-import { parseTimestampMs, toDisplayTimezoneNaiveString, toUtcIsoString } from "../../lib/datetime";
+import { formatDateTimeEu, parseTimestampMs, toDisplayTimezoneNaiveString, toUtcIsoString } from "../../lib/datetime";
 type Candle = {
   time: string;
   open: number;
@@ -217,6 +217,7 @@ type ChartLegendItem = {
   label: string;
   swatchClassName: string;
   value?: string | null;
+  description?: string;
 };
 
 const PERIOD_OPTIONS = ["15m", "30m", "1h", "2h", "3h", "4h", "6h", "12h", "1d", "3d", "1w", "2w", "4w", "12w", "26w", "52w"];
@@ -225,6 +226,7 @@ const SOURCE_OPTIONS = ["auto", "dataset", "binance"] as const;
 const POLL_MS = 60000;
 const WS_RECONNECT_MS = 5000;
 const RSI_PANE_TOP = 0.22;
+const PRICE_PANE_BOTTOM = 0.30;
 const CHART_THEME = {
   upCandle: "#34d399",
   downCandle: "#f87171",
@@ -249,6 +251,77 @@ const CHART_THEME = {
   livePricePositive: "#34d399",
   livePriceNegative: "#fb7185",
 } as const;
+
+const HOVER_PRICE_FORMAT = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+const HOVER_SMALL_PRICE_FORMAT = new Intl.NumberFormat("en-US", { maximumFractionDigits: 8 });
+const HOVER_VALUE_FORMAT = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+function formatHoverPrice(price: number): string {
+  return (Math.abs(price) >= 100 ? HOVER_PRICE_FORMAT : HOVER_SMALL_PRICE_FORMAT).format(price);
+}
+
+function indexHoverPoints<T extends { time: string }>(points: T[]) {
+  return points.flatMap((point) => {
+    const timestamp = parseTimestampMs(point.time);
+    return timestamp === null ? [] : [{ timestamp, point }];
+  }).sort((a, b) => a.timestamp - b.timestamp);
+}
+
+function hoverPointAt<T>(points: Array<{ timestamp: number; point: T }>, timestamp: number): T | undefined {
+  let low = 0;
+  let high = points.length;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (points[middle].timestamp <= timestamp) low = middle + 1;
+    else high = middle;
+  }
+  return points[low - 1]?.point;
+}
+
+function buildMarketHover(data: ChartPayload, includeIndicators: boolean) {
+  const candles = indexHoverPoints(data.candles);
+  const equity = indexHoverPoints(data.equity_curve.filter((point) => Number.isFinite(point.balance)));
+  const rsi = indexHoverPoints(includeIndicators
+    ? (data.indicators.rsi ?? []).filter(({ value }) => value !== null && Number.isFinite(value))
+    : []);
+  return (time: string, candleAtTime?: Candle): string => {
+    const timestamp = parseTimestampMs(time);
+    if (timestamp === null) return "";
+    const candle = candleAtTime ?? hoverPointAt(candles, timestamp);
+    const balance = hoverPointAt(equity, timestamp)?.balance;
+    const rsiValue = hoverPointAt(rsi, timestamp)?.value;
+    const lines = [`<b>${formatDateTimeEu(time)}</b>`];
+    if (candle) {
+      const { open, high, low, close } = candle;
+      lines.push(
+        `O ${formatHoverPrice(open)} · H ${formatHoverPrice(high)}`,
+        `L ${formatHoverPrice(low)} · C ${formatHoverPrice(close)}`,
+      );
+    }
+    const summary = [
+      balance === undefined ? null : `Equity $${HOVER_VALUE_FORMAT.format(balance)}`,
+      rsiValue == null ? null : `RSI ${HOVER_VALUE_FORMAT.format(rsiValue)}`,
+    ].filter(Boolean).join(" · ");
+    if (summary) lines.push(summary);
+    return lines.join("<br>");
+  };
+}
+
+function buildTradeHover(marker: Marker, kind: "Entry" | "Open Trade" | "Exit"): string {
+  const side = marker.side?.toLowerCase();
+  const direction = side === "long" || side === "short" ? `${side.toUpperCase()} · ` : "";
+  const lines = [
+    `<b>${direction}${kind}</b>`,
+    `${formatDateTimeEu(marker.time)} · $${formatHoverPrice(marker.price)}`,
+  ];
+  if (kind === "Exit") {
+    const reason = (marker.reason ?? "").match(/[a-z0-9]+/gi)?.map((word) =>
+      word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()
+    ).join(" ");
+    lines.push(`${reason ? `${reason} · ` : ""}Net ${formatSignedUsd(marker.net_pnl)}`);
+  }
+  return lines.join("<br>");
+}
 
 function formatSignedUsd(value: number | null | undefined): string {
   if (typeof value !== "number" || !Number.isFinite(value)) {
@@ -643,13 +716,13 @@ function clampVisibleXRange(
   return [overlapStart, overlapEnd];
 }
 
-function buildRsiGuideShapes(data: ChartPayload, hasRsi: boolean): Array<Record<string, unknown>> {
-  if (!hasRsi) return [];
+function buildRsiPane(data: ChartPayload, caption: string | null) {
+  if (!caption) return { shapes: [], annotations: [] };
   const levels = [
     { value: data.rsi_levels?.long_tp, color: CHART_THEME.rsiUpper },
     { value: data.rsi_levels?.short_tp, color: CHART_THEME.rsiLower },
   ];
-  return levels.flatMap(({ value, color }) => typeof value === "number" && Number.isFinite(value) ? [{
+  const guides = levels.flatMap(({ value, color }) => typeof value === "number" && Number.isFinite(value) ? [{
     type: "line",
     xref: "x domain",
     yref: "y3",
@@ -659,6 +732,32 @@ function buildRsiGuideShapes(data: ChartPayload, hasRsi: boolean): Array<Record<
     y1: value,
     line: { color, width: 1, dash: "dot" },
   }] : []);
+  return {
+    shapes: [
+      {
+        type: "line",
+        xref: "x domain",
+        yref: "paper",
+        x0: 0,
+        x1: 1,
+        y0: PRICE_PANE_BOTTOM - 0.01,
+        y1: PRICE_PANE_BOTTOM - 0.01,
+        line: { color: "rgba(151, 168, 194, 0.32)", width: 1 },
+      },
+      ...guides,
+    ],
+    annotations: [{
+      text: caption,
+      xref: "x domain",
+      yref: "paper",
+      x: 0,
+      y: RSI_PANE_TOP + 0.01,
+      xanchor: "left",
+      yanchor: "bottom",
+      showarrow: false,
+      font: { color: CHART_THEME.rsi, size: 11 },
+    }],
+  };
 }
 
 function toChartDisplayTime(value: unknown): string | null {
@@ -730,7 +829,7 @@ function buildPriceLegendItems(
 
   const items: ChartLegendItem[] = [
     { key: "price", label: "Price", swatchClassName: "chart-legend-swatch-price" },
-    { key: "open-trade", label: "Trade Entries", swatchClassName: "chart-legend-swatch-open-trade" },
+    { key: "open-trade", label: "Trades", swatchClassName: "chart-legend-swatch-open-trade" },
   ];
 
   if (includeIndicators && data.indicators?.ema?.length) {
@@ -744,11 +843,7 @@ function buildPriceLegendItems(
   }
 
   if (includeIndicators && data.indicators?.bollinger) {
-    items.push(
-      { key: "bb-upper", label: "BB Upper", swatchClassName: "chart-legend-swatch-bb-upper" },
-      { key: "bb-middle", label: "BB Middle", swatchClassName: "chart-legend-swatch-bb-middle" },
-      { key: "bb-lower", label: "BB Lower", swatchClassName: "chart-legend-swatch-bb-lower" }
-    );
+    items.push({ key: "bb", label: "BB", description: "Bollinger Bands", swatchClassName: "chart-legend-swatch-bb" });
   }
 
   return items;
@@ -767,6 +862,7 @@ function ChartContent(): JSX.Element {
   const [source, setSource] = useState<string>("auto");
   const [includeIndicators, setIncludeIndicators] = useState<boolean>(true);
   const [autoRefresh, setAutoRefresh] = useState<boolean>(true);
+  const [scoutControlsExpanded, setScoutControlsExpanded] = useState(false);
   const [endCursorMs, setEndCursorMs] = useState<number | null>(null);
   const [chartsExpanded, setChartsExpanded] = useState<boolean>(false);
   const [compactChartUi, setCompactChartUi] = useState<boolean>(false);
@@ -784,6 +880,7 @@ function ChartContent(): JSX.Element {
     ...(isHistorical ? { end: new Date(endCursorMs).toISOString() } : {}),
   }).toString();
   const data = response?.query === chartQuery ? response.payload : null;
+  const intervalAdjusted = Boolean(data?.requested_interval && data.requested_interval !== data.interval);
   const priceLegendItems = buildPriceLegendItems(data, includeIndicators);
   const chartSymbol = response?.payload.symbol ?? "Futures";
   const liveSymbolMatchesChart =
@@ -798,13 +895,10 @@ function ChartContent(): JSX.Element {
   const rsiPeriod = data?.indicator_spec?.rsi?.period ?? 11;
   const rsiInterval = data?.indicator_spec?.rsi?.interval;
   const rsiTitle = rsiInterval ? `RSI (${rsiPeriod}, ${rsiInterval})` : `RSI (${rsiPeriod})`;
+  const rsiCaption = hasRsi ? `${rsiTitle} · ${formatChartDecimal(latestRsiValue)}` : null;
   if (latestEquityValue !== null) priceLegendItems.push({
     key: "equity", label: "Equity", swatchClassName: "chart-legend-swatch-equity",
     value: formatChartDecimal(latestEquityValue, { prefix: "$" }),
-  });
-  if (hasRsi) priceLegendItems.push({
-    key: "rsi", label: rsiTitle, swatchClassName: "chart-legend-swatch-rsi",
-    value: formatChartDecimal(latestRsiValue),
   });
 
   const ensurePlotly = useCallback(async (): Promise<any> => {
@@ -1033,9 +1127,9 @@ function ChartContent(): JSX.Element {
         : undefined;
       const sharedChartMargins = {
         t: compactChartUi ? 16 : 18,
-        r: compactChartUi ? 45 : 52,
+        r: compactChartUi ? 46 : 60,
         b: compactChartUi ? 37 : 42,
-        l: compactChartUi ? 46 : 60,
+        l: compactChartUi ? 45 : 52,
         autoexpand: false,
       };
       const plotConfig = {
@@ -1055,6 +1149,7 @@ function ChartContent(): JSX.Element {
         openPositionTimeMs >= chartStartMs &&
         openPositionTimeMs <= chartEndMs;
 
+      const marketHover = buildMarketHover(data, includeIndicators);
       const traces: Array<Record<string, unknown>> = [
         {
           type: "candlestick",
@@ -1064,6 +1159,8 @@ function ChartContent(): JSX.Element {
           high: candleHigh,
           low: candleLow,
           close: candleClose,
+          hoverinfo: "text",
+          hovertext: data.candles.map((candle) => marketHover(candle.time, candle)),
           increasing: { line: { color: CHART_THEME.upCandle } },
           decreasing: { line: { color: CHART_THEME.downCandle } },
         },
@@ -1080,6 +1177,8 @@ function ChartContent(): JSX.Element {
           x: longEntries.map((marker) => toChartDisplayTime(marker.time) ?? marker.time),
           y: longEntries.map((marker) => marker.price),
           marker: buildTradeEntryMarker("long", 10),
+          hoverinfo: "text",
+          hovertext: longEntries.map((marker) => buildTradeHover(marker, "Entry")),
         });
       }
       if (shortEntries.length) {
@@ -1090,6 +1189,8 @@ function ChartContent(): JSX.Element {
           x: shortEntries.map((marker) => toChartDisplayTime(marker.time) ?? marker.time),
           y: shortEntries.map((marker) => marker.price),
           marker: buildTradeEntryMarker("short", 10),
+          hoverinfo: "text",
+          hovertext: shortEntries.map((marker) => buildTradeHover(marker, "Entry")),
         });
       }
       if (data.markers.exits.length) {
@@ -1105,6 +1206,8 @@ function ChartContent(): JSX.Element {
           name: "Exits",
           x: data.markers.exits.map((marker) => toChartDisplayTime(marker.time) ?? marker.time),
           y: data.markers.exits.map((marker) => marker.price),
+          hoverinfo: "text",
+          hovertext: data.markers.exits.map((marker) => buildTradeHover(marker, "Exit")),
           marker: {
             color: exitColors,
             symbol: "x",
@@ -1127,6 +1230,10 @@ function ChartContent(): JSX.Element {
           x: [toChartDisplayTime(data.open_position.time) ?? data.open_position.time],
           y: [data.open_position.entry],
           marker: buildTradeEntryMarker(data.open_position.side, 11),
+          hoverinfo: "text",
+          hovertext: [buildTradeHover({
+            time: data.open_position.time, price: data.open_position.entry, side: data.open_position.side,
+          }, "Open Trade")],
         });
       }
 
@@ -1139,6 +1246,7 @@ function ChartContent(): JSX.Element {
           type: "scatter",
           mode: indicatorTraceMode(ema.y),
           name: emaLabel,
+          hoverinfo: "skip",
           x: ema.x,
           y: ema.y,
           marker: { color: CHART_THEME.ema, size: 5 },
@@ -1155,6 +1263,7 @@ function ChartContent(): JSX.Element {
             type: "scatter",
             mode: indicatorTraceMode(upper.y),
             name: "BB Upper",
+            hoverinfo: "skip",
             x: upper.x,
             y: upper.y,
             marker: { color: CHART_THEME.bbUpperLower, size: 5 },
@@ -1164,6 +1273,7 @@ function ChartContent(): JSX.Element {
             type: "scatter",
             mode: indicatorTraceMode(middle.y),
             name: "BB Middle",
+            hoverinfo: "skip",
             x: middle.x,
             y: middle.y,
             marker: { color: CHART_THEME.bbMiddle, size: 5 },
@@ -1173,6 +1283,7 @@ function ChartContent(): JSX.Element {
             type: "scatter",
             mode: indicatorTraceMode(lower.y),
             name: "BB Lower",
+            hoverinfo: "skip",
             x: lower.x,
             y: lower.y,
             marker: { color: CHART_THEME.bbUpperLower, size: 5 },
@@ -1191,7 +1302,8 @@ function ChartContent(): JSX.Element {
           y: data.equity_curve.map((point) => point.balance),
           line: { color: CHART_THEME.equity, width: 1.5, shape: "hv" },
           opacity: 0.85,
-          hovertemplate: "$%{y:,.2f}<extra>Equity</extra>",
+          hoverinfo: "text",
+          hovertext: data.equity_curve.map(({ time }) => marketHover(time)),
         });
       }
 
@@ -1204,6 +1316,8 @@ function ChartContent(): JSX.Element {
           yaxis: "y3",
           x: rsi.x,
           y: rsi.y,
+          hoverinfo: "text",
+          hovertext: data.indicators.rsi.map(({ time }) => marketHover(time)),
           marker: { color: CHART_THEME.rsi, size: 5 },
           line: { color: CHART_THEME.rsi, width: 1.4 },
         });
@@ -1245,6 +1359,7 @@ function ChartContent(): JSX.Element {
       };
 
       // All traces share x; only the bottom pane anchors its time labels.
+      const rsiPane = buildRsiPane(data, rsiCaption);
       const priceRender = Plotly.react(
         chartEl,
         traces,
@@ -1253,11 +1368,19 @@ function ChartContent(): JSX.Element {
           plot_bgcolor: CHART_THEME.bg,
           font: { color: CHART_THEME.text, family: "Courier Prime, Courier New, monospace" },
           uirevision: chartRevisionKey,
-          hovermode: "x unified",
-          hoversubplots: "axis",
+          hovermode: "closest",
+          hoverdistance: 18,
+          hoverlabel: {
+            bgcolor: "#101924",
+            bordercolor: "#405168",
+            font: { color: CHART_THEME.text, size: 11 },
+            namelength: 0,
+            align: "left",
+          },
           xaxis: {
             type: "date",
             anchor: hasRsi ? "y3" : "y",
+            rangeslider: { visible: false },
             range: initialXRange,
             automargin: false,
             tickangle: 0,
@@ -1272,8 +1395,8 @@ function ChartContent(): JSX.Element {
           },
           yaxis: {
             anchor: "x",
-            side: "right",
-            domain: [hasRsi ? RSI_PANE_TOP + 0.06 : 0, 1],
+            side: "left",
+            domain: [hasRsi ? PRICE_PANE_BOTTOM : 0, 1],
             range: visiblePriceRange(boundedVisibleRange?.[0] ?? chartStartMs, boundedVisibleRange?.[1] ?? chartEndMs),
             tickformat: "~s",
             nticks: 6,
@@ -1281,7 +1404,7 @@ function ChartContent(): JSX.Element {
           yaxis2: {
             anchor: "x",
             overlaying: "y",
-            side: "left",
+            side: "right",
             showgrid: false,
             zeroline: false,
             fixedrange: true,
@@ -1304,8 +1427,8 @@ function ChartContent(): JSX.Element {
           } : {}),
           showlegend: false,
           margin: sharedChartMargins,
-          shapes: [...priceShapes, ...buildRsiGuideShapes(data, hasRsi)],
-          annotations: [],
+          shapes: [...priceShapes, ...rsiPane.shapes],
+          annotations: rsiPane.annotations,
         },
         plotConfig
       );
@@ -1331,7 +1454,7 @@ function ChartContent(): JSX.Element {
     return () => {
       cancelled = true;
     };
-  }, [compactChartUi, data, includeIndicators, period, source, endCursorMs, isHistorical, hasRsi, rsiTitle, ensurePlotly]);
+  }, [compactChartUi, data, includeIndicators, period, source, endCursorMs, isHistorical, hasRsi, rsiTitle, rsiCaption, ensurePlotly]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1377,9 +1500,10 @@ function ChartContent(): JSX.Element {
         ...decisionBadge.shapes,
       ];
       const priceAnnotations = buildLivePriceAnnotations(overlayPrice, liveOpenTrade, data, compactChartUi);
+      const rsiPane = buildRsiPane(data, rsiCaption);
       await Plotly.relayout(priceChartRef.current, {
-        shapes: [...priceShapes, ...buildRsiGuideShapes(data, hasRsi)],
-        annotations: [...decisionBadge.annotations, ...priceAnnotations],
+        shapes: [...priceShapes, ...rsiPane.shapes],
+        annotations: [...decisionBadge.annotations, ...priceAnnotations, ...rsiPane.annotations],
       });
     };
 
@@ -1390,91 +1514,100 @@ function ChartContent(): JSX.Element {
     return () => {
       cancelled = true;
     };
-  }, [compactChartUi, data, liveStatus, liveSymbolMatchesChart, isHistorical, hasRsi, ensurePlotly]);
+  }, [compactChartUi, data, liveStatus, liveSymbolMatchesChart, isHistorical, rsiCaption, ensurePlotly]);
 
   return (
     <section className="panel page-shell chart-page-shell">
       <p className="dialog-scrooge">Read-only map of candles, trades, and vault curve.</p>
-      <header className="market-map-head">
-        <div className="market-map-quote">
-          <span className="market-map-eyebrow">Market Map</span>
-          <div className="market-map-price">
-            <h2>{chartSymbol}</h2>
-            <strong>{formatChartDecimal(latestPriceValue) ?? "—"}</strong>
+      <section className="market-map-card" aria-label="Market Map controls">
+        <header className="market-map-head">
+          <div className="market-map-quote">
+            <div className="market-map-quote-head">
+              <span className="market-map-eyebrow">Market Map</span>
+              <span
+                className={`chart-view-status${candlesAutoRefresh ? " chart-view-status-live" : ""}`}
+                title={candlesAutoRefresh ? `Candles refresh every ${POLL_MS / 1000}s` : undefined}
+              >
+                {isHistorical ? "Historical" : candlesAutoRefresh ? "Live" : "Latest · manual"}
+              </span>
+            </div>
+            <div className="market-map-price">
+              <h2>{chartSymbol}</h2>
+              <strong>{formatChartDecimal(latestPriceValue) ?? "—"}</strong>
+            </div>
+            <span className="market-map-caption">
+              {liveSymbolMatchesChart && liveStatus?.last_price != null ? "Live quote" : "Candle close"}
+              {data?.interval ? ` · ${data.interval} candles` : ""}
+              {intervalAdjusted ? (
+                <span title={`Requested ${data?.requested_interval}; adjusted to fit the candle limit`}> · Auto</span>
+              ) : null}
+            </span>
           </div>
-          <span className="market-map-caption">
-            {liveSymbolMatchesChart && liveStatus?.last_price != null ? "Live quote" : "Candle close"}
-            {data?.interval ? ` · ${data.interval} candles` : ""}
-          </span>
-        </div>
-        <div className="market-map-tools">
-          <span className={`chart-view-status${
-            isHistorical || !candlesAutoRefresh ? "" : " chart-view-status-live"
-          }`}>
-            {isHistorical ? "Historical" : candlesAutoRefresh ? `Live · ${POLL_MS / 1000}s candles` : "Latest · manual"}
-          </span>
-          <label className="market-map-window">
-            <span>Window</span>
-            <select value={period} onChange={(event) => setPeriod(event.target.value)}>
-              {PERIOD_OPTIONS.map((option) => <option key={option} value={option}>{option}</option>)}
-            </select>
-          </label>
-          <div className="chart-toolbar-group chart-toolbar-group-nav" role="group" aria-label="Browse chart history">
-            <button
-              type="button"
-              className="dialog-user-btn chart-toolbar-btn"
-              onClick={() => {
-                const stepMs = parsePeriodMs(period);
-                setEndCursorMs((previous) => (previous ?? Date.now()) - stepMs);
-              }}
-            >
-              Earlier
-            </button>
-            <button
-              type="button"
-              className="dialog-user-btn chart-toolbar-btn"
-              disabled={!isHistorical}
-              onClick={() => {
-                const stepMs = parsePeriodMs(period);
-                setEndCursorMs((previous) => {
-                  if (previous === null || previous + stepMs >= Date.now()) return null;
-                  return previous + stepMs;
-                });
-              }}
-            >
-              Later
-            </button>
-            <button
-              type="button"
-              className="dialog-user-btn chart-toolbar-btn"
-              disabled={!isHistorical}
-              onClick={() => setEndCursorMs(null)}
-            >
-              Now
-            </button>
+          <div className="market-map-tools">
+            <div className="market-map-time-controls" role="group" aria-label="Chart window and history">
+              <label className="market-map-window">
+                <span>Window</span>
+                <select value={period} onChange={(event) => setPeriod(event.target.value)}>
+                  {PERIOD_OPTIONS.map((option) => <option key={option} value={option}>{option}</option>)}
+                </select>
+              </label>
+              <div className="market-map-history">
+                <button
+                  type="button"
+                  className="dialog-user-btn chart-toolbar-btn"
+                  onClick={() => {
+                    const stepMs = parsePeriodMs(period);
+                    setEndCursorMs((previous) => (previous ?? Date.now()) - stepMs);
+                  }}
+                >
+                  Earlier
+                </button>
+                <button
+                  type="button"
+                  className="dialog-user-btn chart-toolbar-btn"
+                  disabled={!isHistorical}
+                  onClick={() => {
+                    const stepMs = parsePeriodMs(period);
+                    setEndCursorMs((previous) => {
+                      if (previous === null || previous + stepMs >= Date.now()) return null;
+                      return previous + stepMs;
+                    });
+                  }}
+                >
+                  Later
+                </button>
+                <button
+                  type="button"
+                  className="dialog-user-btn chart-toolbar-btn"
+                  disabled={!isHistorical}
+                  onClick={() => setEndCursorMs(null)}
+                >
+                  Now
+                </button>
+              </div>
+            </div>
+            <div className="market-map-actions" role="group" aria-label="Chart actions">
+              <button type="button" className="market-map-action" onClick={() => void loadChart()}>
+                Scout Now
+              </button>
+              <button type="button" className="market-map-action" onClick={() => setChartsExpanded(true)}>
+                Fullscreen
+              </button>
+              <button
+                type="button"
+                className="market-map-action market-map-settings-toggle"
+                aria-expanded={scoutControlsExpanded}
+                aria-controls="market-map-settings"
+                onClick={() => setScoutControlsExpanded((expanded) => !expanded)}
+              >
+                Scout Controls
+              </button>
+            </div>
           </div>
-          <div className="chart-toolbar-group">
-            <button type="button" className="dialog-user-btn chart-toolbar-btn" onClick={() => void loadChart()}>
-              Scout Now
-            </button>
-            <button
-              type="button"
-              className="dialog-user-btn chart-toolbar-btn"
-              onClick={() => setChartsExpanded(true)}
-            >
-              Fullscreen
-            </button>
-          </div>
-        </div>
-      </header>
+        </header>
 
-      <details className="chart-controls-accordion">
-        <summary className="chart-controls-summary">
-          <span className="chart-controls-title">Scout Controls</span>
-          <span className="chart-controls-summary-hint">Candle step, feed, indicators</span>
-        </summary>
-        <div className="chart-controls-body">
-          <div className="form-grid chart-controls-grid">
+        <div id="market-map-settings" className="market-map-settings" hidden={!scoutControlsExpanded}>
+          <div className="market-map-feed-controls">
             <label htmlFor="chart-interval" className="field-stack dialog-user-field chart-control-field">
               Candle Step
               <select id="chart-interval" value={interval} onChange={(event) => setInterval(event.target.value)}>
@@ -1488,7 +1621,7 @@ function ChartContent(): JSX.Element {
               </select>
             </label>
           </div>
-          <div className="chart-toolbar-group chart-toolbar-group-toggles">
+          <div className="market-map-options">
             <label htmlFor="chart-indicators" className="field-inline dialog-user-toggle chart-toolbar-toggle">
               <input
                 id="chart-indicators"
@@ -1515,7 +1648,7 @@ function ChartContent(): JSX.Element {
             </label>
           </div>
         </div>
-      </details>
+      </section>
 
       {error ? <p className="dialog-scrooge dialog-scrooge-error">{error}</p> : null}
       <div className={`chart-stack ${chartsExpanded ? "chart-stack-fullscreen" : ""}`}>
@@ -1540,7 +1673,7 @@ function ChartContent(): JSX.Element {
               <div className="chart-panel-legend-wrap">
                 <div className="chart-panel-legend" aria-label="Price chart legend">
                   {priceLegendItems.map((item) => (
-                    <span key={item.key} className="chart-legend-item">
+                    <span key={item.key} className="chart-legend-item" title={item.description}>
                       <span className={`chart-legend-swatch ${item.swatchClassName}`} aria-hidden="true" />
                       <span className="chart-legend-label">{item.label}</span>
                       {item.value ? <span className="chart-legend-subvalue">{item.value}</span> : null}

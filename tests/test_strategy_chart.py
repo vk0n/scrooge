@@ -118,7 +118,7 @@ class StrategyChartTests(unittest.TestCase):
         self.recorder.flush(force=True)
         self.assertEqual(self.rows()[0]["time"], "2026-09-01T11:01:02+00:00")
 
-    def build_payload(self, *, recorded=True, source="dataset", symbol="BTCUSDT"):
+    def build_payload(self, *, recorded=True, source="dataset", symbol="BTCUSDT", period="1d", candle_warnings=()):
         ts = int(datetime(2026, 9, 1, 11, tzinfo=UTC).timestamp() * 1000)
         candle = dict(time=chart_service._iso_from_ts_ms(ts), ts_ms=ts,
                       open=78_000, high=78_010, low=77_990, close=78_000, volume=1)
@@ -132,14 +132,46 @@ class StrategyChartTests(unittest.TestCase):
             patch.object(chart_service, "load_state", return_value=({}, [])),
             patch.object(chart_service, "load_trade_history", return_value=([], [])),
             patch.object(chart_service, "load_balance_history", return_value=([], [])),
-            patch.object(chart_service, "_fetch_candles", return_value=([price_candle], [], source, "1m")),
+            patch.object(chart_service, "_fetch_candles", side_effect=lambda **options: (
+                [price_candle], list(candle_warnings), source, options["interval"]
+            )),
             patch.object(chart_service, "_fetch_candles_from_dataset", return_value=([candle], [])),
             patch.object(chart_service, "_fetch_candles_from_binance", side_effect=AssertionError("recalculation")),
         ):
-            return get_chart(period="1d", interval="1m", indicators=True, end="2026-09-01T11:01:00Z", source=source)
+            return get_chart(period=period, interval="1m", indicators=True, end="2026-09-01T11:01:00Z", source=source)
 
     def test_market_map_route_uses_the_configured_futures_symbol(self):
         self.assertEqual(self.build_payload(symbol=" ethusdt ")["symbol"], "ETHUSDT")
+
+    def test_market_map_exposes_auto_interval_without_hiding_data_warnings(self):
+        warning = "Dataset history does not cover the entire requested window."
+        payload = self.build_payload(period="4w", candle_warnings=(warning,))
+        self.assertEqual((payload["requested_interval"], payload["interval"]), ("1m", "5m"))
+        self.assertEqual(payload["warnings"], [warning])
+
+    def test_binance_fallback_keeps_feed_warnings_but_not_interval_adjustment(self):
+        with (
+            patch.object(chart_service, "_fetch_candles_from_dataset", return_value=([], [])),
+            patch.object(chart_service, "_fetch_candles_from_binance", return_value=([], ["Feed unavailable."])),
+        ):
+            _, warnings, source, interval = chart_service._fetch_candles("auto", "BTCUSDT", 28 * 86_400_000, "5m", None)
+        self.assertEqual((source, interval), ("binance", "30m"))
+        self.assertEqual(warnings, ["Falling back to Binance candles.", "Feed unavailable."])
+
+    def test_trade_markers_use_entry_time_and_keep_exit_details(self):
+        markers = chart_service._build_markers({"trade_history": [{
+            "time": "2026-09-01T12:00:00Z",
+            "entry_time": "2026-09-01T11:00:00Z",
+            "exit_time": "2026-09-01T12:00:00Z",
+            "side": "short",
+            "entry": 78_000,
+            "exit": 77_000,
+            "exit_reason": "take_profit",
+            "net_pnl": 12.25,
+        }]}, None, None)
+        self.assertEqual(markers["entries"][0]["time"], "2026-09-01T11:00:00+00:00")
+        self.assertEqual(markers["exits"][0]["reason"], "take_profit")
+        self.assertEqual(markers["exits"][0]["net_pnl"], 12.25)
 
     def test_api_prefers_actual_decisions_and_extends_range(self):
         self.recorder.observe(snapshot(), self.runtime)

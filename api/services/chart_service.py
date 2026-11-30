@@ -155,14 +155,13 @@ def _parse_period_to_ms(period: str) -> int:
     return count * _PERIOD_UNIT_TO_MS[unit]
 
 
-def _resolve_chart_interval(period_ms: int, requested_interval: str, max_candles: int) -> tuple[str, list[str]]:
-    warnings: list[str] = []
+def _resolve_chart_interval(period_ms: int, requested_interval: str, max_candles: int) -> str:
     requested_ms = _parse_interval_to_ms(requested_interval)
     max_candles = max(1, max_candles)
     min_interval_ms = math.ceil(period_ms / max_candles)
 
     if requested_ms >= min_interval_ms:
-        return requested_interval, warnings
+        return requested_interval
 
     resolved_interval = _INTERVAL_SEQUENCE[-1][0]
     for interval_name, interval_ms in _INTERVAL_SEQUENCE:
@@ -170,12 +169,7 @@ def _resolve_chart_interval(period_ms: int, requested_interval: str, max_candles
             resolved_interval = interval_name
             break
 
-    warnings.append(
-        "Requested period/interval exceeds candle limit. "
-        f"Interval adjusted from {requested_interval} to {resolved_interval} "
-        f"to fit max {max_candles} candles."
-    )
-    return resolved_interval, warnings
+    return resolved_interval
 
 
 def _parse_chart_source(source: str | None) -> str:
@@ -731,12 +725,11 @@ def _fetch_candles(
         warnings.append("Dataset candles look stale for live view; falling back to Binance candles.")
     else:
         warnings.append("Falling back to Binance candles.")
-    fallback_interval, fallback_warnings = _resolve_chart_interval(
+    fallback_interval = _resolve_chart_interval(
         period_ms=period_ms,
         requested_interval=interval,
         max_candles=CHART_MAX_CANDLES,
     )
-    warnings.extend(fallback_warnings)
     binance_candles, binance_warnings = _fetch_candles_from_binance(
         symbol=symbol,
         period_ms=period_ms,
@@ -1146,7 +1139,7 @@ def _build_markers(state: dict[str, Any], range_start_ms: int | None, range_end_
         if not isinstance(item, dict):
             continue
 
-        entry_time_ms = _parse_time_to_ms(item.get("time"))
+        entry_time_ms = _parse_time_to_ms(item.get("entry_time")) or _parse_time_to_ms(item.get("time"))
         exit_time_ms = _parse_time_to_ms(item.get("exit_time")) or entry_time_ms
 
         def in_range(ts_ms: int | None) -> bool:
@@ -1475,12 +1468,11 @@ def build_chart_payload(
         max_candles_for_source = CHART_MAX_CANDLES
     else:
         max_candles_for_source = max(CHART_DATASET_MAX_CANDLES, CHART_MAX_CANDLES)
-    resolved_interval, interval_warnings = _resolve_chart_interval(
+    resolved_interval = _resolve_chart_interval(
         period_ms=period_ms,
         requested_interval=interval,
         max_candles=max_candles_for_source,
     )
-    warnings.extend(interval_warnings)
 
     end_ms = None
     if end:
