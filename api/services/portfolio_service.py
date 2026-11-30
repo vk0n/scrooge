@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 import time
@@ -236,8 +237,13 @@ def _apply_transaction(bucket: dict[str, Any], transaction: dict[str, Any]) -> N
         bucket["cost_basis"] = max(0.0, current_cost - average_cost * quantity) if next_quantity > 0 else 0.0
 
 
-def _derive_buckets(transactions: list[dict[str, Any]]) -> dict[tuple[str, str, str], dict[str, Any]]:
-    buckets: dict[tuple[str, str, str], dict[str, Any]] = {}
+def _derive_buckets(
+    transactions: list[dict[str, Any]],
+    *,
+    buckets: dict[tuple[str, str, str], dict[str, Any]] | None = None,
+) -> dict[tuple[str, str, str], dict[str, Any]]:
+    if buckets is None:
+        buckets = {}
     for transaction in transactions:
         if str(transaction.get("status") or "settled").lower() != "settled":
             continue
@@ -385,9 +391,12 @@ def _attach_spot_signal_changes(holdings: list[dict[str, Any]]) -> None:
 
 def _derive_owner_positions(
     transactions: list[dict[str, Any]],
+    *,
+    positions: dict[tuple[str, str], dict[str, float]] | None = None,
 ) -> dict[tuple[str, str], dict[str, float]]:
     """Project owner-funded quantity and capital independently of strategy trading."""
-    positions: dict[tuple[str, str], dict[str, float]] = {}
+    if positions is None:
+        positions = {}
     for transaction in transactions:
         if str(transaction.get("status") or "settled").lower() != "settled":
             continue
@@ -519,14 +528,17 @@ def _derive_owner_positions(
     return positions
 
 
-def _derive_invested_capital(transactions: list[dict[str, Any]]) -> float:
-    """Return owner capital crossing the Treasury boundary, excluding internal Spot trades."""
-    external_transactions = [
+def _external_capital_transactions(transactions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
         transaction
         for transaction in transactions
         if str(transaction.get("source") or "manual").strip().lower() != "binance_manual"
     ]
-    external_positions = _derive_owner_positions(external_transactions)
+
+
+def _derive_invested_capital(transactions: list[dict[str, Any]]) -> float:
+    """Return owner capital crossing the Treasury boundary, excluding internal Spot trades."""
+    external_positions = _derive_owner_positions(_external_capital_transactions(transactions))
     return max(0.0, sum(position["basis"] for position in external_positions.values()))
 
 
@@ -1179,11 +1191,121 @@ def _bargain_flow(
     return {"recent": period(today - 6, 1), "history": period(first_day, bucket_days)}
 
 
+def _recover_hodl_edge(
+    point: dict[str, Any],
+    buckets: dict[tuple[str, str, str], dict[str, Any]],
+    owners: dict[tuple[str, str], dict[str, float]],
+    external_owners: dict[tuple[str, str], dict[str, float]],
+) -> float | None:
+    invested_capital = max(0.0, sum(owner["basis"] for owner in external_owners.values()))
+    if not math.isclose(invested_capital, point["invested_capital"], rel_tol=0.0, abs_tol=1e-6):
+        return None
+
+    quantities: dict[tuple[str, str], float] = {}
+    for (asset, quote, _), bucket in buckets.items():
+        quantity = float(bucket["quantity"])
+        if abs(quantity) >= 1e-8:
+            key = (asset, quote)
+            quantities[key] = quantities.get(key, 0.0) + quantity
+    pairs: dict[str, tuple[str, str]] = {}
+    for (asset, quote), quantity in quantities.items():
+        if abs(quantity) < 1e-8:
+            continue
+        if asset in pairs:
+            return None
+        pairs[asset] = (asset, quote)
+
+    marks: dict[str, float] = {}
+    for holding in point["holdings"]:
+        if not isinstance(holding, dict) or not isinstance(holding.get("asset_symbol"), str):
+            return None
+        asset = holding["asset_symbol"]
+        market_value = _as_float(holding.get("market_value"))
+        if asset in marks or market_value is None or not math.isfinite(market_value):
+            return None
+        marks[asset] = market_value
+    if marks.keys() != pairs.keys() or not math.isclose(
+        sum(marks.values()), point["total_value"], rel_tol=0.0, abs_tol=1e-6,
+    ):
+        return None
+
+    strategy_gain = point["unrealized_pnl"]
+    for asset, (base, quote) in pairs.items():
+        key = (base, quote)
+        quantity = quantities[key]
+        if asset in STABLE_ASSETS:
+            if quote in STABLE_ASSETS and not math.isclose(marks[asset], quantity, rel_tol=0.0, abs_tol=1e-6):
+                return None
+            continue
+        market_price = marks[asset] / quantity
+        if not math.isfinite(market_price) or market_price <= 0:
+            return None
+        if (owner := owners.get(key)) is not None:
+            strategy_gain -= owner["quantity"] * market_price - owner["basis"]
+            strategy_gain -= owner["manual_realized_gain"]
+    return strategy_gain if math.isfinite(strategy_gain) else None
+
+
+def _historical_hodl_edges(
+    timeline: list[dict[str, Any]],
+    transactions: list[dict[str, Any]],
+) -> dict[str, float]:
+    missing = [
+        point for point in timeline
+        if point.get("strategy_vs_hodl_excludes_manual") is not True and point.get("holdings")
+    ]
+    if not missing:
+        return {}
+
+    # A backdated entry was only visible after it was recorded, but must be applied in ledger order.
+    recorded = sorted(range(len(transactions)), key=lambda index: transactions[index]["created_at_ms"])
+    edges: dict[str, float] = {}
+    visible = applied = latest_update_ms = 0
+    last_applied_index = -1
+    buckets = {}
+    owners = {}
+    external_owners = {}
+    for point in missing:
+        cutoff = point["captured_at_ms"]
+        while visible < len(recorded):
+            transaction = transactions[recorded[visible]]
+            if transaction["created_at_ms"] > cutoff:
+                break
+            latest_update_ms = max(latest_update_ms, transaction["updated_at_ms"])
+            visible += 1
+        if latest_update_ms > cutoff:
+            # The current ledger does not tell us the earlier state of an edited entry.
+            continue
+
+        new_indices = sorted(recorded[applied:visible])
+        if new_indices:
+            if new_indices[0] < last_applied_index:
+                new_indices = sorted(recorded[:visible])
+                buckets, owners, external_owners = {}, {}, {}
+            batch = [transactions[index] for index in new_indices]
+            try:
+                _derive_buckets(batch, buckets=buckets)
+                _derive_owner_positions(batch, positions=owners)
+                _derive_owner_positions(_external_capital_transactions(batch), positions=external_owners)
+            except ValueError:
+                applied, last_applied_index = 0, -1
+                buckets, owners, external_owners = {}, {}, {}
+                continue
+            applied = visible
+            last_applied_index = new_indices[-1]
+
+        edge = _recover_hodl_edge(point, buckets, owners, external_owners)
+        if edge is not None:
+            edges[point["snapshot_date"]] = edge
+    return edges
+
+
 def _portfolio_timeline(
     summary: dict[str, Any],
     holdings: list[dict[str, Any]],
     swings: list[dict[str, Any]],
     warnings: list[str],
+    transactions: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     captured_at = datetime.now(timezone.utc)
     captured_at_ms = int(captured_at.timestamp() * 1000)
@@ -1247,6 +1369,7 @@ def _portfolio_timeline(
     elif holdings:
         warnings.append("Treasury Timeline was not updated because one or more assets are awaiting a market price.")
     timeline = list_portfolio_daily_snapshots(account_key=DEFAULT_ACCOUNT_KEY, limit=PORTFOLIO_TIMELINE_DAYS)
+    historical_edges = _historical_hodl_edges(timeline, transactions)
     financial_timeline = [
         {
             **point,
@@ -1254,7 +1377,7 @@ def _portfolio_timeline(
             "strategy_vs_hodl": (
                 _as_float(point.get("strategy_vs_hodl"))
                 if point.get("strategy_vs_hodl_excludes_manual") is True
-                else None
+                else historical_edges.get(point["snapshot_date"])
             ),
             "vault_reserve": point["dry_powder"],
         }
@@ -1269,9 +1392,13 @@ def _portfolio_timeline(
 
 def load_portfolio_snapshot(*, transaction_offset: int = 0) -> tuple[dict[str, Any], list[str]]:
     normalized_offset = max(0, int(transaction_offset))
-    transactions = list_portfolio_transactions(account_key=DEFAULT_ACCOUNT_KEY, newest_first=False)
+    transactions = list_portfolio_transactions(
+        account_key=DEFAULT_ACCOUNT_KEY, newest_first=False, include_record_timestamps=True,
+    )
     if backfill_spot_quote_legs(transactions):
-        transactions = list_portfolio_transactions(account_key=DEFAULT_ACCOUNT_KEY, newest_first=False)
+        transactions = list_portfolio_transactions(
+            account_key=DEFAULT_ACCOUNT_KEY, newest_first=False, include_record_timestamps=True,
+        )
     holdings, warnings = _derive_holdings(transactions)
     _attach_asset_policies(holdings)
     _attach_spot_signal_changes(holdings)
@@ -1325,7 +1452,7 @@ def load_portfolio_snapshot(*, transaction_offset: int = 0) -> tuple[dict[str, A
     summary["realized_accumulated_cash"] = realized_accumulated_cash
     summary["binance_spot_usdt_free"] = exchange["usdt_free"]
     summary["binance_spot_usdt_locked"] = exchange["usdt_locked"]
-    timeline = _portfolio_timeline(summary, holdings, swings, warnings)
+    timeline = _portfolio_timeline(summary, holdings, swings, warnings, transactions)
     newest_transactions = list_portfolio_transactions(
         limit=PORTFOLIO_TRANSACTION_PAGE_SIZE,
         offset=normalized_offset,

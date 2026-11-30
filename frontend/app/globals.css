@@ -19,6 +19,8 @@
   --value-positive-surface: #43dba3;
   --value-negative-surface: #ff7186;
   --value-neutral: #c6cfdd;
+  --ledger-positive-rgb: 44 181 112;
+  --ledger-negative-rgb: 220 72 82;
   --button-bg: #131924;
   --button-hover: #1a2231;
   --badge-muted-bg: rgba(138, 147, 162, 0.14);
@@ -3117,11 +3119,11 @@ button.treasury-summary-card-swings:focus-visible,
 }
 
 .treasury-bargain-opened-bar {
-  fill: #538fd3;
+  fill: rgb(var(--ledger-negative-rgb));
 }
 
 .treasury-bargain-closed-bar {
-  fill: #31bd8c;
+  fill: rgb(var(--ledger-positive-rgb));
 }
 
 .treasury-bargain-bucket-hit {
@@ -3168,11 +3170,11 @@ button.treasury-summary-card-swings:focus-visible,
 }
 
 .treasury-bargain-legend-opened {
-  background: #538fd3;
+  background: rgb(var(--ledger-negative-rgb));
 }
 
 .treasury-bargain-legend-closed {
-  background: #31bd8c;
+  background: rgb(var(--ledger-positive-rgb));
 }
 
 .treasury-bargain-legend-active {
@@ -5316,7 +5318,7 @@ body.logs-page-active .logs-page-panel .log-box {
 }
 
 .log-line-positive {
-  border-color: rgba(44, 181, 112, 0.3);
+  border-color: rgb(var(--ledger-positive-rgb) / 0.3);
   background:
     linear-gradient(180deg, rgba(15, 40, 29, 0.84), rgba(10, 24, 19, 0.96)),
     radial-gradient(circle at left center, rgba(52, 211, 153, 0.08), transparent 36%);
@@ -5327,7 +5329,7 @@ body.logs-page-active .logs-page-panel .log-box {
 }
 
 .log-line-negative {
-  border-color: rgba(220, 72, 82, 0.3);
+  border-color: rgb(var(--ledger-negative-rgb) / 0.3);
   background:
     linear-gradient(180deg, rgba(45, 16, 20, 0.84), rgba(25, 11, 14, 0.96)),
     radial-gradient(circle at left center, rgba(248, 113, 113, 0.08), transparent 36%);

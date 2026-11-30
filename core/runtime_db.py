@@ -1932,6 +1932,7 @@ def list_portfolio_transactions(
     account_key: str | None = None,
     asset_symbol: str | None = None,
     quote_symbol: str | None = None,
+    include_record_timestamps: bool = False,
     path: Path | None = None,
 ) -> list[dict[str, Any]]:
     sql = f"""
@@ -2015,6 +2016,9 @@ def list_portfolio_transactions(
                 "destination_custody": str(row["destination_custody"]) if row["destination_custody"] is not None else None,
             }
         )
+        if include_record_timestamps:
+            payload["created_at_ms"] = int(row["created_at_ms"])
+            payload["updated_at_ms"] = int(row["updated_at_ms"])
         output.append(payload)
     return output
 

@@ -1113,6 +1113,61 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         self.assertEqual(timeline[1]["total_gain"], 20.0)
         self.assertEqual([point["strategy_vs_hodl"] for point in timeline], [None, None, 4.0, 0.0])
 
+    def test_timeline_replays_legacy_marks_without_manual_pnl_or_future_trades(self):
+        def at(day, hour=12):
+            return datetime(2025, 1, day, hour, tzinfo=timezone.utc)
+
+        orders = [
+            ("initial-btc", "buy", "manual", 1.0, 90.0, at(1, 8), at(1, 8)),
+            ("manual-sale", "sell", "binance_manual", 0.5, 100.0, at(2, 8), at(2, 8)),
+            ("strategy-sale", "sell", "binance_strategy", 0.25, 120.0, at(2, 9), at(2, 9)),
+            ("backdated-sale", "sell", "binance_strategy", 0.1, 110.0, at(2, 7), at(3, 8)),
+        ]
+        for reference, side, source, quantity, price, executed_at, _ in orders:
+            append_portfolio_transaction({
+                "transaction_id": reference,
+                "executed_at": executed_at.isoformat(),
+                "tx_type": side,
+                "asset_symbol": "BTC",
+                "quote_symbol": "USDT",
+                "quantity": quantity,
+                "price": price,
+                "source": source,
+                "custody_location": "binance",
+            })
+        portfolio_service.load_portfolio_snapshot()  # Materialize quote legs for the fixture.
+        with closing(sqlite3.connect(Path(self.tmp.name) / "runtime.sqlite3")) as connection, connection:
+            for reference, *_, recorded_at in orders:
+                recorded_ms = int(recorded_at.timestamp() * 1000)
+                connection.execute(
+                    "UPDATE portfolio_transactions SET created_at_ms = ?, updated_at_ms = ? "
+                    "WHERE transaction_id IN (?, ?)",
+                    (recorded_ms, recorded_ms, reference, f"{reference}:quote"),
+                )
+
+        for day, btc_mark, cash_mark in [(1, 100, 0), (2, 25, 80), (3, 15, 91), (4, 15, 92)]:
+            holdings = [{"asset_symbol": "BTC", "market_value": btc_mark}]
+            if cash_mark:
+                holdings.append({"asset_symbol": "USDT", "market_value": cash_mark})
+            upsert_portfolio_daily_snapshot({
+                "snapshot_date": at(day).date().isoformat(),
+                "captured_at_ms": int(at(day).timestamp() * 1000),
+                "total_value": btc_mark + cash_mark,
+                "invested_capital": 90.0,
+                "unrealized_pnl": btc_mark + cash_mark - 90.0,
+                "strategy_vs_hodl": 999.0,  # Legacy value with no manual exclusion.
+                "holdings": holdings,
+            })
+
+        snapshot, _ = portfolio_service.load_portfolio_snapshot()
+
+        timeline = snapshot["timeline"]
+        self.assertEqual(len(timeline), 5)
+        for point, expected in zip(timeline[:3], [0.0, 5.0, 6.0]):
+            self.assertAlmostEqual(point["strategy_vs_hodl"], expected)
+        self.assertIsNone(timeline[3]["strategy_vs_hodl"])  # Cash mark does not match the ledger.
+        self.assertAlmostEqual(timeline[-1]["strategy_vs_hodl"], 6.0)
+
     def test_bargain_timeline_reconstructs_daily_lifecycle_counts(self):
         def at(day: int, hour: int = 12) -> int:
             return int(datetime(2026, 1, day, hour, tzinfo=timezone.utc).timestamp() * 1000)
