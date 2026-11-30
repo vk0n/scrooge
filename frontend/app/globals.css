@@ -3055,13 +3055,11 @@ button.treasury-summary-card-swings:focus-visible,
   display: grid;
   place-items: center;
   min-height: 7.4rem;
-  margin: 0.42rem 0;
+  margin: 0.42rem 0 0.22rem;
   border-block: 1px solid rgba(92, 108, 132, 0.14);
   color: #758196;
   font-size: 0.72rem;
-  background:
-    linear-gradient(rgba(91, 108, 133, 0.08) 1px, transparent 1px) 0 0 / 100% 33.333%,
-    linear-gradient(90deg, rgba(91, 108, 133, 0.06) 1px, transparent 1px) 0 0 / 25% 100%;
+  background: linear-gradient(rgba(91, 108, 133, 0.08) 1px, transparent 1px) 0 0 / 100% 33.333%;
 }
 
 .treasury-timeline-chart svg {
@@ -3073,6 +3071,39 @@ button.treasury-summary-card-swings:focus-visible,
 .treasury-timeline-gridline {
   stroke: rgba(128, 143, 166, 0.16);
   stroke-dasharray: 5 6;
+}
+
+.treasury-timeline-month-guide {
+  stroke: rgba(128, 143, 166, 0.24);
+  vector-effect: non-scaling-stroke;
+}
+
+.treasury-timeline-months {
+  display: flex;
+  min-height: 0.9rem;
+  margin-bottom: 0.25rem;
+  color: #8f9caf;
+  font-size: 0.625rem;
+  line-height: 0.9rem;
+  text-align: center;
+}
+
+.treasury-timeline-months > div {
+  min-width: 0;
+  overflow: hidden;
+  container-type: inline-size;
+}
+
+@container (width < 2.5ch) {
+  .treasury-timeline-months span {
+    visibility: hidden;
+  }
+}
+
+@container (width < 4.5ch) {
+  .treasury-timeline-months span[data-wide="true"] {
+    visibility: hidden;
+  }
 }
 
 .treasury-timeline-chart-hodl {

@@ -710,6 +710,8 @@ function formatTimelineDate(value: string): string {
   return year && month && day ? `${day}.${month}.${year}` : value;
 }
 
+const TIMELINE_MONTH_LABELS = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI"];
+
 function buildTimelineCoordinates(
   timeline: PortfolioTimelinePoint[],
   valueKey: "total_value" | "strategy_vs_hodl"
@@ -718,6 +720,8 @@ function buildTimelineCoordinates(
   const height = 150;
   const paddingX = 14;
   const paddingY = 16;
+  const x = (index: number): number =>
+    timeline.length === 1 ? width / 2 : paddingX + (index / (timeline.length - 1)) * (width - paddingX * 2);
   const values = timeline.map((point) => point[valueKey]).filter(isTimelineValue);
   const scaleValues = valueKey === "strategy_vs_hodl" ? [...values, 0] : values;
   const minimum = Math.min(...scaleValues);
@@ -727,18 +731,28 @@ function buildTimelineCoordinates(
     ? paddingY + ((maximum - value) / spread) * (height - paddingY * 2)
     : height / 2;
   const segments: Array<Array<{ x: number; y: number; date: string; value: number }>> = [];
+  const months: Array<{ date: string; label: string; start: number; end: number }> = [];
   timeline.forEach((point, index) => {
+    const month = point.snapshot_date.slice(0, 7);
+    const previousMonth = months.at(-1);
+    if (previousMonth?.date !== month) {
+      const [year, monthNumber] = month.split("-");
+      const label = monthNumber === "12" ? year.slice(-2) : TIMELINE_MONTH_LABELS[Number(monthNumber) - 1];
+      const start = previousMonth ? x(index) : 0;
+      if (previousMonth) previousMonth.end = start;
+      months.push({ date: month, label, start, end: width });
+    }
     const value = point[valueKey];
     if (!isTimelineValue(value)) return;
     if (index === 0 || !isTimelineValue(timeline[index - 1][valueKey])) segments.push([]);
     segments.at(-1)?.push({
-      x: timeline.length === 1 ? width / 2 : paddingX + (index / (timeline.length - 1)) * (width - paddingX * 2),
+      x: x(index),
       y: y(value),
       date: point.snapshot_date,
       value,
     });
   });
-  return { segments, values, guideY: valueKey === "strategy_vs_hodl" ? y(0) : height / 2 };
+  return { segments, values, months, width, guideY: valueKey === "strategy_vs_hodl" ? y(0) : height / 2 };
 }
 
 function isTimelineValue(value: number | null | undefined): value is number {
@@ -757,7 +771,7 @@ function TimelineSeries({
   tone: "gold" | "positive" | "negative" | "neutral";
 }): JSX.Element {
   const isHodl = valueKey === "strategy_vs_hodl";
-  const { segments, values, guideY } = buildTimelineCoordinates(timeline, valueKey);
+  const { segments, values, months, width, guideY } = buildTimelineCoordinates(timeline, valueKey);
   const latest = timeline.at(-1)?.[valueKey];
   const formatValue = (value: number | null | undefined): string =>
     isHodl ? formatSignedCurrency(value) : formatCurrency(value);
@@ -771,6 +785,9 @@ function TimelineSeries({
       <div className={`treasury-timeline-chart${isHodl ? " treasury-timeline-chart-hodl" : ""}`}>
         {values.length ? (
           <svg viewBox="0 0 600 150" role="img" aria-label={`${title} daily timeline`} preserveAspectRatio="none">
+            {months.slice(1).map(({ date, start }) => (
+              <line key={date} x1={start} y1="0" x2={start} y2="150" className="treasury-timeline-month-guide" />
+            ))}
             <line x1="0" y1={guideY} x2="600" y2={guideY} className={isHodl ? "treasury-timeline-hodl-baseline" : "treasury-timeline-gridline"}>
               {isHodl ? <title>HODL baseline ($0)</title> : null}
             </line>
@@ -797,6 +814,15 @@ function TimelineSeries({
           <span>{isHodl ? "Awaiting the first HODL comparison." : "Awaiting the first daily mark."}</span>
         )}
       </div>
+      {months.length ? (
+        <div className="treasury-timeline-months" role="group" aria-label="Months">
+          {months.map(({ date, label, start, end }) => (
+            <div key={date} title={date} style={{ width: `${(end - start) / width * 100}%` }}>
+              <span data-wide={label.length > 2}>{label}</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
       {values.length ? (
         <footer>
           <span>Low {formatValue(Math.min(...values))}</span>
