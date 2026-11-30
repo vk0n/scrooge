@@ -663,19 +663,15 @@ pre {
   margin-left: 0;
 }
 
-.office-runtime-toolbar-idle-footer {
-  margin-top: 0.6rem;
-}
-
-.office-runtime-toolbar-open {
-  justify-content: center;
-}
-
 .office-idle-actions {
   display: grid;
-  justify-items: center;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: start;
   gap: 0.55rem;
+}
+
+.office-idle-actions .office-runtime-toolbar {
+  justify-content: flex-end;
 }
 
 .instruction-overlay {
@@ -891,35 +887,19 @@ pre {
 }
 
 .trade-suggest-toolbar {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
-  justify-self: center;
   gap: 0.42rem;
-  width: fit-content;
 }
 
 .trade-suggest-actions {
-  width: 100%;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(6.2rem, 1fr));
   gap: 0.42rem;
 }
 
-.trade-suggest-toolbar > .dialog-user-btn {
-  width: auto;
-  min-width: 12.6rem;
-  justify-content: center;
-}
-
-.trade-suggest-toggle {
-  min-width: 12.6rem;
-}
-
-.trade-suggest-action {
-  min-width: 6.2rem;
-}
-
+.trade-suggest-toggle,
 .office-runtime-toolbar > .dialog-user-btn {
   min-width: 12.6rem;
   justify-content: center;
@@ -5751,6 +5731,27 @@ body.logs-page-active .logs-page-panel .log-box {
     padding: 0.62rem;
   }
 
+  .office-idle-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .trade-suggest-toolbar {
+    display: grid;
+  }
+
+  .trade-suggest-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .office-panel .trade-suggest-toggle,
+  .office-panel .office-idle-actions .office-runtime-toolbar > .dialog-user-btn {
+    width: 100%;
+    min-width: 0;
+    min-height: 2.5rem;
+    text-align: center;
+    white-space: normal;
+  }
+
   .instruction-overlay {
     padding: 0.85rem;
   }
@@ -6822,42 +6823,6 @@ body.logs-page-active .logs-page-panel .log-box {
     justify-content: stretch;
     justify-self: stretch;
     width: 100%;
-  }
-
-  .office-idle-actions {
-    grid-template-columns: 1fr;
-    gap: 0.45rem;
-  }
-
-  .trade-suggest-toolbar {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    justify-self: stretch;
-    justify-items: stretch;
-    gap: 0.45rem;
-    width: 100%;
-  }
-
-  .trade-suggest-toolbar > .dialog-user-btn {
-    width: 100%;
-    min-width: 0;
-  }
-
-  .trade-suggest-toggle {
-    grid-column: 1 / -1;
-    order: 1;
-  }
-
-  .trade-suggest-action-buy {
-    order: 2;
-  }
-
-  .trade-suggest-action-sell {
-    order: 3;
-  }
-
-  .trade-suggest-action {
-    min-width: 0;
   }
 
   .office-runtime-toolbar > .dialog-user-btn {

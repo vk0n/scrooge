@@ -1978,14 +1978,23 @@ function DashboardContent(): JSX.Element {
                 </div>
               </div>
             </details>
-            {!hasOpenPosition ? (
-              <div className="office-idle-actions">
-                <div className="toolbar trade-suggest-toolbar trade-suggest-toolbar-idle">
+            <div className={hasOpenPosition ? undefined : "office-idle-actions"}>
+              {!hasOpenPosition ? (
+                <div className="trade-suggest-toolbar">
+                  <button
+                    type="button"
+                    className="dialog-user-btn trade-suggest-toggle"
+                    onClick={() => setShowTradeSuggestions((prev) => !prev)}
+                    disabled={busyAction !== null}
+                    aria-expanded={showTradeSuggestions}
+                  >
+                    Suggest a Trade
+                  </button>
                   {showTradeSuggestions ? (
-                    <>
+                    <div className="trade-suggest-actions" role="group" aria-label="Trade side">
                       <button
                         type="button"
-                        className="dialog-user-btn button-success trade-suggest-action trade-suggest-action-buy"
+                        className="dialog-user-btn button-success"
                         onClick={() => void runSuggestedTrade("buy")}
                         disabled={busyAction !== null}
                       >
@@ -1993,35 +2002,45 @@ function DashboardContent(): JSX.Element {
                       </button>
                       <button
                         type="button"
-                        className="dialog-user-btn trade-suggest-toggle"
-                        onClick={() => setShowTradeSuggestions((prev) => !prev)}
-                        disabled={busyAction !== null}
-                      >
-                        Suggest a Trade
-                      </button>
-                      <button
-                        type="button"
-                        className="dialog-user-btn button-danger trade-suggest-action trade-suggest-action-sell"
+                        className="dialog-user-btn button-danger"
                         onClick={() => void runSuggestedTrade("sell")}
                         disabled={busyAction !== null}
                       >
                         Sell
                       </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      className="dialog-user-btn trade-suggest-toggle"
-                      onClick={() => setShowTradeSuggestions((prev) => !prev)}
-                      disabled={busyAction !== null}
-                    >
-                      Suggest a Trade
-                    </button>
-                  )}
+                    </div>
+                  ) : null}
                 </div>
+              ) : null}
+              <div className="toolbar office-runtime-toolbar">
+                {!tradingEnabled ? (
+                  <button
+                    type="button"
+                    className="dialog-user-btn"
+                    onClick={() =>
+                      void runControlAction("start", {
+                        confirmMessage: "Open the trading floor now?"
+                      })
+                    }
+                    disabled={busyAction !== null}
+                  >
+                    Open for Business
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="dialog-user-btn"
+                    onClick={() => void runCloseFloorFlow()}
+                    disabled={busyAction !== null}
+                  >
+                    Close the Floor
+                  </button>
+                )}
               </div>
-            ) : null}
-
+            </div>
+          </div>
+          <p className="dialog-scrooge">My previous trades:</p>
+          <div className="section-block">
             <div className="status-performance-strip" aria-live="polite">
               <div className="status-performance-head">
                 <span className="status-performance-title">Performance</span>
@@ -2087,38 +2106,6 @@ function DashboardContent(): JSX.Element {
                 </div>
               )}
             </div>
-            <div
-              className={`toolbar office-runtime-toolbar${
-                hasOpenPosition ? " office-runtime-toolbar-open" : " office-runtime-toolbar-idle-footer"
-              }`}
-            >
-              {!tradingEnabled ? (
-                <button
-                  type="button"
-                  className="dialog-user-btn"
-                  onClick={() =>
-                    void runControlAction("start", {
-                      confirmMessage: "Open the trading floor now?"
-                    })
-                  }
-                  disabled={busyAction !== null}
-                >
-                  Open for Business
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="dialog-user-btn"
-                  onClick={() => void runCloseFloorFlow()}
-                  disabled={busyAction !== null}
-                >
-                  Close the Floor
-                </button>
-              )}
-            </div>
-          </div>
-          <p className="dialog-scrooge">My previous trades:</p>
-          <div className="section-block">
             {tradeHistoryLoading ? (
               <p className="dialog-scrooge dialog-scrooge-compact">Opening the ledger...</p>
             ) : tradeHistoryError ? (
