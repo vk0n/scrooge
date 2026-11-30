@@ -10,7 +10,8 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from services.auth_service import require_ws_auth
 from services.config_service import load_config
 from services.log_service import log_source_path, read_last_log_lines
-from services.ledger_service import load_ledger
+from core.runtime_db import get_ledger_revision
+from services.ledger_service import load_ledger, recover_live_ledger
 from services.state_service import (
     load_state,
     resolve_balance,
@@ -129,6 +130,7 @@ def _resolve_lines(raw_value: str | None) -> int:
 
 async def _stream_status(websocket: WebSocket) -> None:
     lines = _resolve_lines(websocket.query_params.get("lines"))
+    include_logs = websocket.query_params.get("include_logs") != "false"
 
     await websocket.send_json(
         {
@@ -150,14 +152,25 @@ async def _stream_status(websocket: WebSocket) -> None:
                 "data": _build_status_snapshot(),
             }
         )
-        await websocket.send_json(
-            {
-                "type": "logs",
-                "timestamp": now_iso,
-                "data": _build_logs_snapshot(lines),
-            }
-        )
+        if include_logs:
+            await websocket.send_json(
+                {
+                    "type": "logs",
+                    "timestamp": now_iso,
+                    "data": _build_logs_snapshot(lines),
+                }
+            )
         await asyncio.sleep(max(0.5, WS_PUSH_INTERVAL_SECONDS))
+
+
+def _read_live_ledger(
+    scope: str, limit: int, last_revision: int | None,
+) -> tuple[int, dict[str, Any] | None]:
+    recover_live_ledger()
+    revision = get_ledger_revision()
+    if last_revision == revision:
+        return revision, None
+    return revision, load_ledger(scope=scope, limit=limit, recover=False)
 
 
 async def _stream_ledger(websocket: WebSocket) -> None:
@@ -173,10 +186,16 @@ async def _stream_ledger(websocket: WebSocket) -> None:
             "push_interval_seconds": WS_PUSH_INTERVAL_SECONDS,
         }
     )
+    last_revision: int | None = None
+    last_payload: dict[str, Any] | None = None
+    clock = asyncio.get_running_loop().time
+    next_heartbeat = clock() + 25
+    interval = max(0.5, WS_PUSH_INTERVAL_SECONDS)
     while True:
         try:
-            ledger_data = load_ledger(scope=scope, limit=lines)
+            last_revision, ledger_data = await asyncio.to_thread(_read_live_ledger, scope, lines, last_revision)
         except Exception as exc:  # noqa: BLE001
+            last_revision = None
             ledger_data = {
                 "scope": scope,
                 "entries": [],
@@ -186,14 +205,25 @@ async def _stream_ledger(websocket: WebSocket) -> None:
                 "next_cursor": None,
                 "warnings": [str(exc)],
             }
-        await websocket.send_json(
-            {
-                "type": "ledger",
-                "timestamp": datetime.now(UTC).isoformat(),
-                "data": ledger_data,
-            }
-        )
-        await asyncio.sleep(max(0.5, WS_PUSH_INTERVAL_SECONDS))
+        if ledger_data is not None and ledger_data != last_payload:
+            await websocket.send_json(
+                {
+                    "type": "ledger",
+                    "timestamp": datetime.now(UTC).isoformat(),
+                    "data": ledger_data,
+                }
+            )
+            last_payload = ledger_data
+            next_heartbeat = clock() + 25
+        elif clock() >= next_heartbeat:
+            await websocket.send_json({"type": "heartbeat"})
+            next_heartbeat = clock() + 25
+        try:
+            message = await asyncio.wait_for(websocket.receive(), timeout=interval)
+            if message["type"] == "websocket.disconnect":
+                return
+        except TimeoutError:
+            pass
 
 
 @router.websocket("")

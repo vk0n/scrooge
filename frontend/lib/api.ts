@@ -6,6 +6,7 @@ type ApiRequestOptions = {
   method?: "GET" | "POST";
   headers?: Record<string, string>;
   body?: unknown;
+  signal?: AbortSignal;
 };
 
 export async function fetchApi<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
@@ -20,6 +21,7 @@ export async function fetchApi<T>(path: string, options: ApiRequestOptions = {})
     cache: "no-store",
     credentials: "include",
     headers,
+    signal: options.signal,
     ...(hasBody ? { body: JSON.stringify(options.body) } : {})
   });
 

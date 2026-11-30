@@ -950,7 +950,9 @@ function BargainFlowSeries({
       <footer className="treasury-bargain-flow-legend" aria-label="Bargain Flow legend">
         <span><i className="treasury-bargain-legend-opened" aria-hidden="true" />Opened</span>
         <span><i className="treasury-bargain-legend-closed" aria-hidden="true" />Closed</span>
-        <span><i className="treasury-bargain-legend-active" aria-hidden="true" />Active{last ? ` ${last.active_count}` : ""}</span>
+        <span className="treasury-bargain-legend-active-item">
+          <i className="treasury-bargain-legend-active" aria-hidden="true" />Active{last ? ` ${last.active_count}` : ""}
+        </span>
       </footer>
     </div>
   );

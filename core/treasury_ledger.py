@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from core.runtime_db import append_ui_log_entry, list_ledger_source_refs, list_portfolio_transactions
+from core.runtime_db import append_ui_log_entry, list_portfolio_transactions
 
 
 def _number(value: Any, *, decimals: int = 8) -> str:
@@ -319,11 +319,7 @@ def project_portfolio_transaction(
 
 def project_portfolio_transactions(*, path: Path | None = None) -> int:
     projected = 0
-    projected_refs = list_ledger_source_refs(prefix="portfolio_transaction:", path=path)
-    for transaction in list_portfolio_transactions(newest_first=False, path=path):
-        source_ref = f"portfolio_transaction:{transaction.get('transaction_id')}"
-        if source_ref in projected_refs:
-            continue
+    for transaction in list_portfolio_transactions(newest_first=False, ledger_unprojected_only=True, path=path):
         if project_portfolio_transaction(transaction, path=path):
             projected += 1
     return projected

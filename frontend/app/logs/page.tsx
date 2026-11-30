@@ -63,20 +63,24 @@ function LogsContent(): JSX.Element {
   const [pageIndex, setPageIndex] = useState<number>(0);
   const logBoxRef = useRef<HTMLDivElement | null>(null);
   const pendingScrollTargetRef = useRef<"top" | "bottom" | null>(null);
+  const liveUpdatesRef = useRef(0);
   const currentCursor = cursorHistory[pageIndex] ?? null;
 
-  const loadLedger = useCallback(async (cursor: string | null, silent = false): Promise<void> => {
+  const loadLedger = useCallback(async (cursor: string | null, signal: AbortSignal, silent = false): Promise<void> => {
     if (!silent) setLoading(true);
+    const liveUpdates = liveUpdatesRef.current;
+    const superseded = () => signal.aborted || liveUpdates !== liveUpdatesRef.current;
     const params = new URLSearchParams({ scope, limit: String(LEDGER_PAGE_SIZE) });
     if (cursor) params.set("cursor", cursor);
     try {
-      const payload = await fetchApi<LedgerPayload>(`/api/ledger?${params.toString()}`);
+      const payload = await fetchApi<LedgerPayload>(`/api/ledger?${params.toString()}`, { signal });
+      if (superseded()) return;
       setData(payload);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load the Ledger");
+      if (!superseded()) setError(err instanceof Error ? err.message : "Failed to load the Ledger");
     } finally {
-      if (!silent) setLoading(false);
+      if (!silent && !superseded()) setLoading(false);
     }
   }, [scope]);
 
@@ -86,10 +90,17 @@ function LogsContent(): JSX.Element {
   }, []);
 
   useEffect(() => {
-    void loadLedger(currentCursor, false);
+    const controller = new AbortController();
+    void loadLedger(currentCursor, controller.signal);
+    return () => controller.abort();
   }, [currentCursor, loadLedger]);
 
   useEffect((): (() => void) => {
+    if (pageIndex !== 0) {
+      setWsConnected(false);
+      return () => undefined;
+    }
+    setWsConnected(false);
     let closedByUser = false;
     let reconnectTimer: number | null = null;
     let socket: WebSocket | null = null;
@@ -100,11 +111,15 @@ function LogsContent(): JSX.Element {
       });
       if (!wsUrl) return;
       socket = new WebSocket(wsUrl);
-      socket.onopen = () => setWsConnected(true);
+      socket.onopen = () => {
+        if (!closedByUser) setWsConnected(true);
+      };
       socket.onmessage = (event: MessageEvent<string>) => {
+        if (closedByUser) return;
         try {
           const payload = JSON.parse(event.data) as { type?: string; data?: LedgerPayload };
-          if (payload.type === "ledger" && payload.data && pageIndex === 0) {
+          if (payload.type === "ledger" && payload.data) {
+            liveUpdatesRef.current += 1;
             setData(payload.data);
             setError(null);
             setLoading(false);
@@ -114,23 +129,30 @@ function LogsContent(): JSX.Element {
         }
       };
       socket.onclose = () => {
+        if (closedByUser) return;
         setWsConnected(false);
-        if (!closedByUser) reconnectTimer = window.setTimeout(connect, WS_RECONNECT_MS);
+        reconnectTimer = window.setTimeout(connect, WS_RECONNECT_MS);
       };
-      socket.onerror = () => setWsConnected(false);
+      socket.onerror = () => {
+        if (!closedByUser) setWsConnected(false);
+      };
     };
     connect();
     return () => {
       closedByUser = true;
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
-      if (socket && socket.readyState === WebSocket.OPEN) socket.close();
+      if (socket && socket.readyState < WebSocket.CLOSING) socket.close();
     };
   }, [scope, pageIndex]);
 
   useEffect((): (() => void) => {
     if (wsConnected || pageIndex !== 0) return () => undefined;
-    const intervalId = window.setInterval(() => void loadLedger(null, true), POLL_MS);
-    return () => window.clearInterval(intervalId);
+    const controller = new AbortController();
+    const intervalId = window.setInterval(() => void loadLedger(null, controller.signal, true), POLL_MS);
+    return () => {
+      controller.abort();
+      window.clearInterval(intervalId);
+    };
   }, [wsConnected, pageIndex, loadLedger]);
 
   useEffect(() => {
@@ -157,6 +179,7 @@ function LogsContent(): JSX.Element {
             className={`ledger-scope-button${scope === option ? " ledger-scope-button-active" : ""}`}
             aria-pressed={scope === option}
             onClick={() => {
+              if (scope === option && pageIndex === 0) return;
               setScope(option);
               setCursorHistory([null]);
               setPageIndex(0);
@@ -168,7 +191,7 @@ function LogsContent(): JSX.Element {
         ))}
       </div>
       {loading ? <p className="dialog-scrooge dialog-scrooge-compact">Opening the ledger...</p> : null}
-      {!wsConnected ? <p className="dialog-scrooge dialog-scrooge-warning">Courier fallback is polling quietly.</p> : null}
+      {!wsConnected && pageIndex === 0 ? <p className="dialog-scrooge dialog-scrooge-warning">Courier fallback is polling quietly.</p> : null}
       {error ? <p className="dialog-scrooge dialog-scrooge-error">{error}</p> : null}
       {data?.warnings?.length ? (
         <ul className="warning-list">

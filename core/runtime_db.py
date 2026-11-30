@@ -7,7 +7,7 @@ import json
 import math
 import os
 import sqlite3
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
@@ -29,8 +29,8 @@ from core.spot_strategy import (
 DEFAULT_DB_FILENAME = "scrooge.sqlite3"
 TIMESTAMP_FORMAT = "%Y-%m-%d %H:%M:%S"
 STATE_SNAPSHOT_KEY = "current"
-RUNTIME_DB_SCHEMA_VERSION = 23
-RUNTIME_DB_SCHEMA_DESCRIPTION = "Add cooldown and recovery rearm state for accumulation ladders"
+RUNTIME_DB_SCHEMA_VERSION = 24
+RUNTIME_DB_SCHEMA_DESCRIPTION = "Index Ledger pages by their effective timestamp"
 
 
 class RuntimeDbError(OSError):
@@ -1152,6 +1152,14 @@ def _ensure_schema(connection: sqlite3.Connection) -> None:
         "CREATE INDEX IF NOT EXISTS idx_ui_log_entries_scope_sort ON ui_log_entries(scope, sort_ts_ms DESC, id DESC)"
     )
     connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_ui_log_entries_effective_sort "
+        "ON ui_log_entries(COALESCE(sort_ts_ms, created_at_ms) DESC, id DESC)"
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_ui_log_entries_scope_effective_sort "
+        "ON ui_log_entries(scope, COALESCE(sort_ts_ms, created_at_ms) DESC, id DESC)"
+    )
+    connection.execute(
         """
         INSERT OR IGNORE INTO portfolio_accounts (
             account_key,
@@ -1700,8 +1708,10 @@ def list_ledger_entries(
         conditions.append("scope = ?")
         params.append(normalized_scope)
     if before is not None:
-        conditions.append("(COALESCE(sort_ts_ms, created_at_ms) < ? OR (COALESCE(sort_ts_ms, created_at_ms) = ? AND id < ?))")
-        params.extend((before[0], before[0], before[1]))
+        # Give SQLite an index range as well as the exact timestamp/ID cursor.
+        conditions.append("COALESCE(sort_ts_ms, created_at_ms) <= ?")
+        conditions.append("(COALESCE(sort_ts_ms, created_at_ms), id) < (?, ?)")
+        params.extend((before[0], *before))
     where_clause = " AND ".join(conditions)
     params.append(resolved_limit + 1)
     with _connection(path) as connection:
@@ -1760,14 +1770,14 @@ def list_ledger_entries(
     return entries, next_cursor
 
 
-def list_ledger_source_refs(*, prefix: str, path: Path | None = None) -> set[str]:
-    normalized_prefix = str(prefix or "").strip()
-    with _connection(path) as connection:
-        rows = connection.execute(
-            "SELECT source_ref FROM ui_log_entries WHERE source_ref LIKE ?",
-            (f"{normalized_prefix}%",),
-        ).fetchall()
-    return {str(row["source_ref"]) for row in rows if row["source_ref"] is not None}
+def get_ledger_revision(*, path: Path | None = None) -> int:
+    # Checking whether a page is stale must not run migrations or open a write transaction.
+    db_uri = (path or runtime_db_path()).expanduser().resolve().as_uri()
+    try:
+        with closing(sqlite3.connect(f"{db_uri}?mode=ro", uri=True)) as connection:
+            return int(connection.execute("SELECT COALESCE(MAX(id), 0) FROM ui_log_entries").fetchone()[0])
+    except sqlite3.Error as exc:
+        raise RuntimeDbError(f"Failed to read Ledger revision: {exc}") from exc
 
 
 def count_ledger_entries(*, scope: str = "all", path: Path | None = None) -> int:
@@ -1933,6 +1943,7 @@ def list_portfolio_transactions(
     asset_symbol: str | None = None,
     quote_symbol: str | None = None,
     include_record_timestamps: bool = False,
+    ledger_unprojected_only: bool = False,
     path: Path | None = None,
 ) -> list[dict[str, Any]]:
     sql = f"""
@@ -1972,6 +1983,11 @@ def list_portfolio_transactions(
     if quote_symbol is not None:
         conditions.append("quote_symbol = ?")
         params.append(str(quote_symbol).strip().upper())
+    if ledger_unprojected_only:
+        conditions.append(
+            "NOT EXISTS (SELECT 1 FROM ui_log_entries "
+            "WHERE source_ref = 'portfolio_transaction:' || portfolio_transactions.transaction_id)"
+        )
     if conditions:
         sql += " WHERE " + " AND ".join(conditions)
     sql += f' ORDER BY executed_at_ms {"DESC" if newest_first else "ASC"}, id {"DESC" if newest_first else "ASC"}'

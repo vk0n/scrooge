@@ -1,17 +1,25 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import sqlite3
+import sys
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "api"))
+
+from routes import ws
+from services import ledger_service
 
 from core.runtime_db import (
     append_portfolio_transaction,
     append_ui_log_entry,
     count_ledger_entries,
+    get_ledger_revision,
     list_ledger_entries,
 )
 from core.treasury_ledger import (
@@ -98,6 +106,54 @@ class LedgerProjectionTests(unittest.TestCase):
         self.assertEqual(count_ledger_entries(scope="all", path=self.db_path), 2)
         self.assertEqual(count_ledger_entries(scope="treasury", path=self.db_path), 1)
 
+    def test_cursor_preserves_same_timestamp_and_legacy_fallback(self) -> None:
+        timestamp = "2026-01-01 12:00:00"
+        for entry_id in ("first", "second", "third"):
+            append_ui_log_entry(timestamp, entry_id, self.db_path, entry_id=entry_id)
+        with closing(sqlite3.connect(self.db_path)) as connection, connection:
+            connection.execute(
+                "UPDATE ui_log_entries SET created_at_ms = sort_ts_ms, sort_ts_ms = NULL WHERE entry_id = 'second'"
+            )
+
+        cursor = None
+        for expected in ("third", "second", "first"):
+            page, cursor = list_ledger_entries(scope="trades", limit=1, before=cursor, path=self.db_path)
+            self.assertEqual([entry["entry_id"] for entry in page], [expected])
+        self.assertIsNone(cursor)
+
+    def test_live_stream_only_reads_page_after_a_change(self) -> None:
+        socket = Mock(query_params={"scope": "treasury", "limit": "30"})
+        socket.send_json = AsyncMock()
+        append_ui_log_entry("2026-01-01 12:00:00", "first", self.db_path, scope="treasury", entry_id="first")
+        first_revision = get_ledger_revision(path=self.db_path)
+
+        async def idle_then_insert_then_disconnect() -> dict:
+            if socket.receive.await_count == 1:
+                raise TimeoutError  # Let the stream tick once unchanged.
+            if socket.receive.await_count == 2:
+                append_ui_log_entry(
+                    "2026-01-01 12:00:00", "second", self.db_path, scope="treasury", entry_id="second",
+                )
+                return {"type": "websocket.receive"}
+            return {"type": "websocket.disconnect"}
+
+        socket.receive = AsyncMock(side_effect=idle_then_insert_then_disconnect)
+
+        async def run_read_inline(read, *args):
+            return read(*args)
+
+        with patch.object(ws, "load_ledger", wraps=ws.load_ledger) as read_page, patch.object(
+            ledger_service, "project_portfolio_transactions", wraps=project_portfolio_transactions,
+        ) as recover, patch.object(ws.asyncio, "to_thread", side_effect=run_read_inline):
+            asyncio.run(ws._stream_ledger(socket))
+
+        frames = [call.args[0] for call in socket.send_json.await_args_list]
+        self.assertEqual([frame["type"] for frame in frames], ["hello", "ledger", "ledger"])
+        self.assertEqual([frame["data"]["entries"][0]["entry_id"] for frame in frames[1:]], ["first", "second"])
+        self.assertEqual(read_page.call_count, 2)
+        self.assertEqual(recover.call_count, 1)
+        self.assertGreater(get_ledger_revision(path=self.db_path), first_revision)
+
     def test_portfolio_backfill_is_idempotent_and_formats_spot_fill(self) -> None:
         transaction = append_portfolio_transaction(
             {
@@ -116,7 +172,8 @@ class LedgerProjectionTests(unittest.TestCase):
             path=self.db_path,
         )
 
-        self.assertTrue(project_portfolio_transaction(transaction, path=self.db_path))
+        self.assertEqual(project_portfolio_transactions(path=self.db_path), 1)
+        self.assertFalse(project_portfolio_transaction(transaction, path=self.db_path))
         self.assertEqual(project_portfolio_transactions(path=self.db_path), 0)
         entries, _ = list_ledger_entries(scope="treasury", path=self.db_path)
 

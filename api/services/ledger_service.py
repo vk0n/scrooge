@@ -5,6 +5,8 @@ import binascii
 import json
 import sys
 from pathlib import Path
+from threading import Lock
+from time import monotonic
 from typing import Any
 
 
@@ -18,6 +20,19 @@ if str(_PROJECT_ROOT) not in sys.path:
 
 from core.runtime_db import count_ledger_entries, list_ledger_entries, runtime_db_path  # noqa: E402
 from core.treasury_ledger import project_portfolio_transactions  # noqa: E402
+
+_RECOVERY_INTERVAL_SECONDS = 60
+_recovery_lock = Lock()
+_last_recovery: dict[Path, float] = {}
+
+
+def recover_live_ledger() -> None:
+    path = runtime_db_path()
+    with _recovery_lock:
+        last = _last_recovery.get(path)
+        if last is None or monotonic() - last >= _RECOVERY_INTERVAL_SECONDS:
+            project_portfolio_transactions(path=path)
+            _last_recovery[path] = monotonic()
 
 
 def _encode_cursor(cursor: tuple[int, int] | None) -> str | None:
@@ -38,12 +53,16 @@ def _decode_cursor(cursor: str | None) -> tuple[int, int] | None:
         raise ValueError("Invalid Ledger cursor.") from exc
 
 
-def load_ledger(*, scope: str = "all", limit: int = 30, cursor: str | None = None) -> dict[str, Any]:
-    project_portfolio_transactions()
+def load_ledger(
+    *, scope: str = "all", limit: int = 30, cursor: str | None = None, recover: bool = True,
+) -> dict[str, Any]:
+    before = _decode_cursor(cursor)
+    if recover:
+        project_portfolio_transactions()
     entries, next_key = list_ledger_entries(
         scope=scope,
         limit=limit,
-        before=_decode_cursor(cursor),
+        before=before,
     )
     return {
         "path": str(runtime_db_path()),

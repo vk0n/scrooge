@@ -1321,7 +1321,7 @@ function DashboardContent(): JSX.Element {
     let socket: WebSocket | null = null;
 
     const connect = (): void => {
-      const wsUrl = buildWebSocketUrl("/ws/status");
+      const wsUrl = buildWebSocketUrl("/ws/status", { include_logs: "false" });
       if (!wsUrl) {
         setWsConnected(false);
         return;
