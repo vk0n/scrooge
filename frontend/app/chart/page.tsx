@@ -216,6 +216,7 @@ type ChartLegendItem = {
   key: string;
   label: string;
   swatchClassName: string;
+  value?: string | null;
 };
 
 const PERIOD_OPTIONS = ["15m", "30m", "1h", "2h", "3h", "4h", "6h", "12h", "1d", "3d", "1w", "2w", "4w", "12w", "26w", "52w"];
@@ -223,6 +224,7 @@ const INTERVAL_OPTIONS = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h"
 const SOURCE_OPTIONS = ["auto", "dataset", "binance"] as const;
 const POLL_MS = 60000;
 const WS_RECONNECT_MS = 5000;
+const RSI_PANE_TOP = 0.22;
 const CHART_THEME = {
   upCandle: "#34d399",
   downCandle: "#f87171",
@@ -333,6 +335,7 @@ function buildCurrentLevelShapes(
   const shapes: Array<Record<string, unknown>> = levels.map((level) => ({
     type: "line",
     xref: "paper",
+    yref: "y",
     x0: 0,
     x1: 1,
     y0: level.price,
@@ -348,6 +351,7 @@ function buildCurrentLevelShapes(
     shapes.push({
       type: "line",
       xref: "paper",
+      yref: "y",
       x0: 0,
       x1: 1,
       y0: currentPrice,
@@ -439,7 +443,7 @@ function buildLiveDecisionBadge(
     return {
       type: "rect",
       xref: "paper",
-      yref: "paper",
+      yref: "y domain",
       x0,
       x1,
       y0,
@@ -454,7 +458,7 @@ function buildLiveDecisionBadge(
   });
   const sectionAnnotations = sections.map((section, index) => ({
     xref: "paper",
-    yref: "paper",
+    yref: "y domain",
     x: xStart + index * sectionWidth + sectionWidth / 2,
     y: yCenter,
     xanchor: "center",
@@ -476,7 +480,7 @@ function buildLiveDecisionBadge(
       {
         type: "rect",
         xref: "paper",
-        yref: "paper",
+        yref: "y domain",
         x0: xStart,
         x1: xStart + totalWidth,
         y0,
@@ -639,52 +643,22 @@ function clampVisibleXRange(
   return [overlapStart, overlapEnd];
 }
 
-function alignTimestampToStep(startMs: number, stepMs: number): number {
-  if (!Number.isFinite(startMs) || !Number.isFinite(stepMs) || stepMs <= 0) {
-    return startMs;
-  }
-  return Math.floor(startMs / stepMs) * stepMs;
-}
-
-function resolveSharedDateTickMs(startMs: number, endMs: number): number {
-  const spanMs = endMs - startMs;
-  const hour = 60 * 60 * 1000;
-  const day = 24 * hour;
-
-  if (spanMs <= 12 * hour) {
-    return hour;
-  }
-  if (spanMs <= 2 * day) {
-    return 3 * hour;
-  }
-  if (spanMs <= 7 * day) {
-    return 12 * hour;
-  }
-  if (spanMs <= 31 * day) {
-    return day;
-  }
-  if (spanMs <= 90 * day) {
-    return 3 * day;
-  }
-  if (spanMs <= 365 * day) {
-    return 14 * day;
-  }
-  return 30 * day;
-}
-
-function buildSharedDateAxisSettings(
-  startMs: number | null,
-  endMs: number | null
-): { tick0?: string; dtick?: number } {
-  if (startMs === null || endMs === null || !Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
-    return {};
-  }
-
-  const dtick = resolveSharedDateTickMs(startMs, endMs);
-  return {
-    tick0: new Date(alignTimestampToStep(startMs, dtick)).toISOString().slice(0, 19),
-    dtick,
-  };
+function buildRsiGuideShapes(data: ChartPayload, hasRsi: boolean): Array<Record<string, unknown>> {
+  if (!hasRsi) return [];
+  const levels = [
+    { value: data.rsi_levels?.long_tp, color: CHART_THEME.rsiUpper },
+    { value: data.rsi_levels?.short_tp, color: CHART_THEME.rsiLower },
+  ];
+  return levels.flatMap(({ value, color }) => typeof value === "number" && Number.isFinite(value) ? [{
+    type: "line",
+    xref: "x domain",
+    yref: "y3",
+    x0: 0,
+    x1: 1,
+    y0: value,
+    y1: value,
+    line: { color, width: 1, dash: "dot" },
+  }] : []);
 }
 
 function toChartDisplayTime(value: unknown): string | null {
@@ -782,23 +756,18 @@ function buildPriceLegendItems(
 
 function ChartContent(): JSX.Element {
   const priceChartRef = useRef<HTMLDivElement | null>(null);
-  const equityChartRef = useRef<HTMLDivElement | null>(null);
-  const rsiChartRef = useRef<HTMLDivElement | null>(null);
   const plotlyRef = useRef<any>(null);
   const plotlyImportPromiseRef = useRef<Promise<any> | null>(null);
   const visibleXRangeRef = useRef<[number, number] | null>(null);
   const chartRequestRef = useRef<AbortController | null>(null);
   const priceRenderRef = useRef<Promise<unknown> | null>(null);
 
-  const [symbol, setSymbol] = useState<string>("BTCUSDT");
-  const [pairDraft, setPairDraft] = useState<string>(symbol);
   const [period, setPeriod] = useState<string>("1d");
   const [interval, setInterval] = useState<string>("1m");
   const [source, setSource] = useState<string>("auto");
   const [includeIndicators, setIncludeIndicators] = useState<boolean>(true);
   const [autoRefresh, setAutoRefresh] = useState<boolean>(true);
   const [endCursorMs, setEndCursorMs] = useState<number | null>(null);
-  const [equityExpanded, setEquityExpanded] = useState<boolean>(false);
   const [chartsExpanded, setChartsExpanded] = useState<boolean>(false);
   const [compactChartUi, setCompactChartUi] = useState<boolean>(false);
 
@@ -811,12 +780,12 @@ function ChartContent(): JSX.Element {
   const isHistorical = endCursorMs !== null;
   const candlesAutoRefresh = autoRefresh && !isHistorical;
   const chartQuery = new URLSearchParams({
-    symbol, period, interval, source, indicators: String(includeIndicators),
+    period, interval, source, indicators: String(includeIndicators),
     ...(isHistorical ? { end: new Date(endCursorMs).toISOString() } : {}),
   }).toString();
   const data = response?.query === chartQuery ? response.payload : null;
   const priceLegendItems = buildPriceLegendItems(data, includeIndicators);
-  const chartSymbol = data?.symbol?.trim().toUpperCase() ?? symbol.trim().toUpperCase();
+  const chartSymbol = response?.payload.symbol ?? "Futures";
   const liveSymbolMatchesChart =
     !isHistorical && wsConnected && liveStatus?.symbol?.trim().toUpperCase() === chartSymbol;
   const latestPriceValue =
@@ -824,14 +793,19 @@ function ChartContent(): JSX.Element {
       ? liveStatus.last_price
       : data?.candles?.[data.candles.length - 1]?.close ?? null;
   const latestEquityValue = data?.equity_curve?.[data.equity_curve.length - 1]?.balance ?? null;
-  const latestRsiValue = findLatestIndicatorValue(data?.indicators?.rsi);
+  const latestRsiValue = includeIndicators ? findLatestIndicatorValue(data?.indicators?.rsi) : null;
+  const hasRsi = latestRsiValue !== null;
   const rsiPeriod = data?.indicator_spec?.rsi?.period ?? 11;
   const rsiInterval = data?.indicator_spec?.rsi?.interval;
-  const rsiTitle = includeIndicators && data?.indicators?.rsi?.length
-    ? rsiInterval
-      ? `RSI (${rsiPeriod}, ${rsiInterval})`
-      : `RSI (${rsiPeriod})`
-    : "RSI";
+  const rsiTitle = rsiInterval ? `RSI (${rsiPeriod}, ${rsiInterval})` : `RSI (${rsiPeriod})`;
+  if (latestEquityValue !== null) priceLegendItems.push({
+    key: "equity", label: "Equity", swatchClassName: "chart-legend-swatch-equity",
+    value: formatChartDecimal(latestEquityValue, { prefix: "$" }),
+  });
+  if (hasRsi) priceLegendItems.push({
+    key: "rsi", label: rsiTitle, swatchClassName: "chart-legend-swatch-rsi",
+    value: formatChartDecimal(latestRsiValue),
+  });
 
   const ensurePlotly = useCallback(async (): Promise<any> => {
     if (plotlyRef.current) {
@@ -871,13 +845,6 @@ function ChartContent(): JSX.Element {
     }
   }, [chartQuery]);
 
-  function scoutNow(): void {
-    const nextSymbol = pairDraft.trim().toUpperCase() || "BTCUSDT";
-    setPairDraft(nextSymbol);
-    if (nextSymbol === symbol) void loadChart();
-    else setSymbol(nextSymbol);
-  }
-
   useEffect(() => {
     // Start loading Plotly while the first candle request is in flight.
     void ensurePlotly().catch(() => undefined);
@@ -908,7 +875,7 @@ function ChartContent(): JSX.Element {
 
   useEffect(() => {
     visibleXRangeRef.current = null;
-  }, [symbol, period, interval, source, endCursorMs]);
+  }, [data?.symbol, period, interval, source, endCursorMs]);
 
   useEffect((): (() => void) => {
     setWsConnected(false);
@@ -1064,14 +1031,11 @@ function ChartContent(): JSX.Element {
             new Date(boundedVisibleRange[1]).toISOString().slice(0, 19),
           ]
         : undefined;
-      const activeRangeStartMs = boundedVisibleRange?.[0] ?? chartStartMs;
-      const activeRangeEndMs = boundedVisibleRange?.[1] ?? chartEndMs;
-      const sharedDateAxisSettings = buildSharedDateAxisSettings(activeRangeStartMs, activeRangeEndMs);
       const sharedChartMargins = {
         t: compactChartUi ? 16 : 18,
-        r: compactChartUi ? 12 : 16,
-        b: compactChartUi ? 28 : 40,
-        l: compactChartUi ? 46 : 55,
+        r: compactChartUi ? 45 : 52,
+        b: compactChartUi ? 37 : 42,
+        l: compactChartUi ? 46 : 60,
         autoexpand: false,
       };
       const plotConfig = {
@@ -1217,251 +1181,147 @@ function ChartContent(): JSX.Element {
         );
       }
 
-      if (priceChartRef.current) {
-        const chartEl = priceChartRef.current as PlotlyEventTarget;
-        const priceRender = Plotly.react(
-          chartEl,
-          traces,
-          {
-            paper_bgcolor: CHART_THEME.bg,
-            plot_bgcolor: CHART_THEME.bg,
-            font: { color: CHART_THEME.text },
-            uirevision: chartRevisionKey,
-            hovermode: "x unified",
-            xaxis: {
-              type: "date",
-              rangeslider: { visible: !compactChartUi },
-              range: initialXRange,
-              automargin: false,
-              ...sharedDateAxisSettings,
-            },
-            yaxis: { title: "Price", automargin: false },
-            showlegend: false,
-            margin: sharedChartMargins,
-            shapes: priceShapes,
-            annotations: [],
-          },
-          plotConfig
-        );
-        priceRenderRef.current = priceRender;
-        await priceRender;
-        if (cancelled) return;
-
-        chartEl.removeAllListeners?.("plotly_relayout");
-
-        const currentLevelPrices = currentLevels
-          .map((level) => level.price)
-          .filter((price): price is number => Number.isFinite(price));
-        const visibleIndicatorValues = includeIndicators
-          ? [
-              ...collectIndicatorValues(data.indicators?.ema),
-              ...collectIndicatorValues(data.indicators?.bollinger?.upper),
-              ...collectIndicatorValues(data.indicators?.bollinger?.middle),
-              ...collectIndicatorValues(data.indicators?.bollinger?.lower),
-            ]
-          : [];
-        let relayoutInProgress = false;
-
-        const syncAuxiliaryXRange = (range: [number, number] | null): void => {
-          const targets = [equityExpanded ? equityChartRef.current : null, rsiChartRef.current].filter(
-            (node): node is HTMLDivElement => node !== null && "_fullLayout" in node
-          );
-          if (!targets.length) {
-            return;
-          }
-          const syncedRange = range ?? (chartStartMs !== null && chartEndMs !== null ? [chartStartMs, chartEndMs] : null);
-          const syncedAxisSettings = buildSharedDateAxisSettings(syncedRange?.[0] ?? null, syncedRange?.[1] ?? null);
-          const payload = syncedRange
-            ? {
-                "xaxis.range": [
-                  new Date(syncedRange[0]).toISOString().slice(0, 19),
-                  new Date(syncedRange[1]).toISOString().slice(0, 19),
-                ],
-                ...(syncedAxisSettings.tick0 ? { "xaxis.tick0": syncedAxisSettings.tick0 } : {}),
-                ...(syncedAxisSettings.dtick ? { "xaxis.dtick": syncedAxisSettings.dtick } : {}),
-              }
-            : { "xaxis.autorange": true };
-          targets.forEach((target) => {
-            void Plotly.relayout(target, payload);
-          });
-        };
-
-        const rescaleVisibleY = (startMs: number, endMs: number): void => {
-          let minPrice = Number.POSITIVE_INFINITY;
-          let maxPrice = Number.NEGATIVE_INFINITY;
-          for (let index = 0; index < candleTimesMs.length; index += 1) {
-            const ts = candleTimesMs[index];
-            if (!Number.isFinite(ts) || ts < startMs || ts > endMs) {
-              continue;
-            }
-            minPrice = Math.min(minPrice, candleLow[index]);
-            maxPrice = Math.max(maxPrice, candleHigh[index]);
-          }
-          visibleIndicatorValues.forEach(({ tsMs, value }) => {
-            if (tsMs < startMs || tsMs > endMs) {
-              return;
-            }
-            minPrice = Math.min(minPrice, value);
-            maxPrice = Math.max(maxPrice, value);
-          });
-          currentLevelPrices.forEach((price) => {
-            minPrice = Math.min(minPrice, price);
-            maxPrice = Math.max(maxPrice, price);
-          });
-          if (!Number.isFinite(minPrice) || !Number.isFinite(maxPrice)) {
-            return;
-          }
-          const span = maxPrice - minPrice;
-          const padding = span > 0 ? span * 0.03 : Math.max(Math.abs(maxPrice) * 0.003, 1);
-          relayoutInProgress = true;
-          void Plotly.relayout(chartEl, { "yaxis.range": [minPrice - padding, maxPrice + padding] }).finally(() => {
-            relayoutInProgress = false;
-          });
-        };
-
-        chartEl.on?.("plotly_relayout", (eventData: PlotlyRelayoutEvent) => {
-          if (relayoutInProgress) {
-            return;
-          }
-          if (eventData["xaxis.autorange"] === true) {
-            visibleXRangeRef.current = null;
-            syncAuxiliaryXRange(null);
-            if (candleTimesMs.length) {
-              rescaleVisibleY(candleTimesMs[0], candleTimesMs[candleTimesMs.length - 1]);
-            }
-            return;
-          }
-
-          const range = parseRelayoutXRange(eventData);
-          if (!range) {
-            return;
-          }
-          visibleXRangeRef.current = range;
-          rescaleVisibleY(range[0], range[1]);
-          syncAuxiliaryXRange(range);
+      if (data.equity_curve.length) {
+        traces.push({
+          type: "scatter",
+          mode: "lines",
+          name: "Equity",
+          yaxis: "y2",
+          x: data.equity_curve.map((point) => toChartDisplayTime(point.time) ?? point.time),
+          y: data.equity_curve.map((point) => point.balance),
+          line: { color: CHART_THEME.equity, width: 1.5, shape: "hv" },
+          opacity: 0.85,
+          hovertemplate: "$%{y:,.2f}<extra>Equity</extra>",
         });
+      }
 
-        if (candleTimesMs.length) {
-          const initialRange = visibleXRangeRef.current ?? [candleTimesMs[0], candleTimesMs[candleTimesMs.length - 1]];
-          rescaleVisibleY(initialRange[0], initialRange[1]);
+      if (hasRsi && data.indicators.rsi) {
+        const rsi = pointsToXY(data.indicators.rsi);
+        traces.push({
+          type: "scatter",
+          mode: indicatorTraceMode(rsi.y),
+          name: rsiTitle,
+          yaxis: "y3",
+          x: rsi.x,
+          y: rsi.y,
+          marker: { color: CHART_THEME.rsi, size: 5 },
+          line: { color: CHART_THEME.rsi, width: 1.4 },
+        });
+      }
+
+      const chartEl = priceChartRef.current as PlotlyEventTarget | null;
+      if (!chartEl) return;
+
+      const currentLevelPrices = currentLevels.map(({ price }) => price).filter(Number.isFinite);
+      const visibleIndicatorValues = includeIndicators
+        ? [
+            ...collectIndicatorValues(data.indicators?.ema),
+            ...collectIndicatorValues(data.indicators?.bollinger?.upper),
+            ...collectIndicatorValues(data.indicators?.bollinger?.middle),
+            ...collectIndicatorValues(data.indicators?.bollinger?.lower),
+          ]
+        : [];
+
+      const visiblePriceRange = (startMs: number | null, endMs: number | null): [number, number] | undefined => {
+        if (startMs === null || endMs === null) return undefined;
+        let min = Number.POSITIVE_INFINITY;
+        let max = Number.NEGATIVE_INFINITY;
+        for (let index = 0; index < candleTimesMs.length; index += 1) {
+          const ts = candleTimesMs[index];
+          if (!Number.isFinite(ts) || ts < startMs || ts > endMs) continue;
+          min = Math.min(min, candleLow[index]);
+          max = Math.max(max, candleHigh[index]);
         }
-      }
+        visibleIndicatorValues.forEach(({ tsMs, value }) => {
+          if (tsMs < startMs || tsMs > endMs) return;
+          min = Math.min(min, value);
+          max = Math.max(max, value);
+        });
+        if (!Number.isFinite(min) || !Number.isFinite(max)) return undefined;
+        min = Math.min(min, ...currentLevelPrices);
+        max = Math.max(max, ...currentLevelPrices);
+        const padding = max > min ? (max - min) * 0.03 : Math.max(Math.abs(max) * 0.003, 1);
+        return [min - padding, max + padding];
+      };
 
-      if (equityExpanded && equityChartRef.current) {
-        await Plotly.react(
-          equityChartRef.current,
-          [
-            {
-              type: "scatter",
-              mode: "lines",
-              name: "Equity",
-              x: data.equity_curve.map((point) => toChartDisplayTime(point.time) ?? point.time),
-              y: data.equity_curve.map((point) => point.balance),
-              line: { color: CHART_THEME.equity, width: 1.8, shape: "hv" },
-            },
-          ],
-          {
-            paper_bgcolor: CHART_THEME.bg,
-            plot_bgcolor: CHART_THEME.bg,
-            font: { color: CHART_THEME.text },
-            uirevision: `${chartRevisionKey}:equity`,
-            hovermode: "x unified",
-            xaxis: {
-              type: "date",
-              range: initialXRange,
-              automargin: false,
-              ...sharedDateAxisSettings,
-            },
-            yaxis: { title: "Vault", automargin: false },
-            margin: sharedChartMargins,
-          },
-          plotConfig
-        );
-      }
-
-      if (!cancelled && rsiChartRef.current) {
-        const rsiPoints = data.indicators?.rsi ?? [];
-        const hasRsi = includeIndicators && rsiPoints.length > 0;
-        if (hasRsi) {
-          const rsi = pointsToXY(rsiPoints);
-          const rsiLongTp = data.rsi_levels?.long_tp;
-          const rsiShortTp = data.rsi_levels?.short_tp;
-          const rsiPeriod = data.indicator_spec?.rsi?.period ?? 11;
-          const rsiInterval = data.indicator_spec?.rsi?.interval;
-          const rsiLabel = rsiInterval ? `RSI (${rsiPeriod}, ${rsiInterval})` : `RSI (${rsiPeriod})`;
-          const rsiShapes = [
-            rsiLongTp === null || rsiLongTp === undefined
-              ? null
-              : {
-                  type: "line",
-                  xref: "paper",
-                  x0: 0,
-                  x1: 1,
-                  y0: rsiLongTp,
-                  y1: rsiLongTp,
-                  line: { color: CHART_THEME.rsiUpper, dash: "dot", width: 1 },
-                },
-            rsiShortTp === null || rsiShortTp === undefined
-              ? null
-              : {
-                  type: "line",
-                  xref: "paper",
-                  x0: 0,
-                  x1: 1,
-                  y0: rsiShortTp,
-                  y1: rsiShortTp,
-                  line: { color: CHART_THEME.rsiLower, dash: "dot", width: 1 },
-                },
-          ].filter(Boolean);
-          await Plotly.react(
-            rsiChartRef.current,
-            [
-              {
-                type: "scatter",
-                mode: indicatorTraceMode(rsi.y),
-                name: rsiLabel,
-                x: rsi.x,
-                y: rsi.y,
-                marker: { color: CHART_THEME.rsi, size: 5 },
-                line: { color: CHART_THEME.rsi, width: 1.4 },
-              },
+      // All traces share x; only the bottom pane anchors its time labels.
+      const priceRender = Plotly.react(
+        chartEl,
+        traces,
+        {
+          paper_bgcolor: CHART_THEME.bg,
+          plot_bgcolor: CHART_THEME.bg,
+          font: { color: CHART_THEME.text, family: "Courier Prime, Courier New, monospace" },
+          uirevision: chartRevisionKey,
+          hovermode: "x unified",
+          hoversubplots: "axis",
+          xaxis: {
+            type: "date",
+            anchor: hasRsi ? "y3" : "y",
+            range: initialXRange,
+            automargin: false,
+            tickangle: 0,
+            nticks: compactChartUi ? 4 : 8,
+            tickfont: { size: compactChartUi ? 10 : 11, color: CHART_THEME.mutedText },
+            hoverformat: "%d %b %Y, %H:%M",
+            tickformatstops: [
+              { dtickrange: [null, 86_400_000], value: "%H:%M\n%d %b" },
+              { dtickrange: [86_400_000, "M1"], value: "%d %b" },
+              { dtickrange: ["M1", null], value: "%b %y" },
             ],
-            {
-              paper_bgcolor: CHART_THEME.bg,
-              plot_bgcolor: CHART_THEME.bg,
-              font: { color: CHART_THEME.text },
-              uirevision: `${chartRevisionKey}:rsi`,
-              hovermode: "x unified",
-              xaxis: {
-                type: "date",
-                range: initialXRange,
-                automargin: false,
-                ...sharedDateAxisSettings,
-              },
-              yaxis: { title: "RSI", range: [0, 100], automargin: false },
-              margin: sharedChartMargins,
-              shapes: rsiShapes,
+          },
+          yaxis: {
+            anchor: "x",
+            side: "right",
+            domain: [hasRsi ? RSI_PANE_TOP + 0.06 : 0, 1],
+            range: visiblePriceRange(boundedVisibleRange?.[0] ?? chartStartMs, boundedVisibleRange?.[1] ?? chartEndMs),
+            tickformat: "~s",
+            nticks: 6,
+          },
+          yaxis2: {
+            anchor: "x",
+            overlaying: "y",
+            side: "left",
+            showgrid: false,
+            zeroline: false,
+            fixedrange: true,
+            tickfont: { color: CHART_THEME.equity },
+            tickprefix: "$",
+            tickformat: "~s",
+            nticks: 5,
+          },
+          ...(hasRsi ? {
+            yaxis3: {
+              anchor: "x",
+              side: "right",
+              domain: [0, RSI_PANE_TOP],
+              range: [0, 100],
+              tickvals: [0, 50, 100],
+              tickfont: { color: CHART_THEME.rsi },
+              fixedrange: true,
+              zeroline: false,
             },
-            plotConfig
-          );
-        } else {
-          await Plotly.react(
-            rsiChartRef.current,
-            [],
-            {
-              paper_bgcolor: CHART_THEME.bg,
-              plot_bgcolor: CHART_THEME.bg,
-              font: { color: CHART_THEME.mutedText },
-              uirevision: `${chartRevisionKey}:rsi-empty`,
-              margin: {
-                ...sharedChartMargins,
-                b: compactChartUi ? 24 : 30,
-              },
-            },
-            plotConfig
-          );
-        }
-      }
+          } : {}),
+          showlegend: false,
+          margin: sharedChartMargins,
+          shapes: [...priceShapes, ...buildRsiGuideShapes(data, hasRsi)],
+          annotations: [],
+        },
+        plotConfig
+      );
+      priceRenderRef.current = priceRender;
+      await priceRender;
+      if (cancelled) return;
+
+      chartEl.removeAllListeners?.("plotly_relayout");
+      chartEl.on?.("plotly_relayout", (eventData: PlotlyRelayoutEvent) => {
+        const reset = eventData["xaxis.autorange"] === true;
+        const range = reset ? null : parseRelayoutXRange(eventData);
+        if (!reset && !range) return;
+        visibleXRangeRef.current = range;
+        const yRange = visiblePriceRange(range?.[0] ?? chartStartMs, range?.[1] ?? chartEndMs);
+        if (yRange) void Plotly.relayout(chartEl, { "yaxis.range": yRange });
+      });
     };
 
     void renderCharts().catch((err: unknown) => {
@@ -1471,7 +1331,7 @@ function ChartContent(): JSX.Element {
     return () => {
       cancelled = true;
     };
-  }, [compactChartUi, data, includeIndicators, period, source, endCursorMs, isHistorical, equityExpanded, ensurePlotly]);
+  }, [compactChartUi, data, includeIndicators, period, source, endCursorMs, isHistorical, hasRsi, rsiTitle, ensurePlotly]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1518,7 +1378,7 @@ function ChartContent(): JSX.Element {
       ];
       const priceAnnotations = buildLivePriceAnnotations(overlayPrice, liveOpenTrade, data, compactChartUi);
       await Plotly.relayout(priceChartRef.current, {
-        shapes: priceShapes,
+        shapes: [...priceShapes, ...buildRsiGuideShapes(data, hasRsi)],
         annotations: [...decisionBadge.annotations, ...priceAnnotations],
       });
     };
@@ -1530,10 +1390,11 @@ function ChartContent(): JSX.Element {
     return () => {
       cancelled = true;
     };
-  }, [compactChartUi, data, liveStatus, liveSymbolMatchesChart, isHistorical, equityExpanded, ensurePlotly]);
+  }, [compactChartUi, data, liveStatus, liveSymbolMatchesChart, isHistorical, hasRsi, ensurePlotly]);
 
   return (
     <section className="panel page-shell chart-page-shell">
+      <p className="dialog-scrooge">Read-only map of candles, trades, and vault curve.</p>
       <header className="market-map-head">
         <div className="market-map-quote">
           <span className="market-map-eyebrow">Market Map</span>
@@ -1593,7 +1454,7 @@ function ChartContent(): JSX.Element {
             </button>
           </div>
           <div className="chart-toolbar-group">
-            <button type="button" className="dialog-user-btn chart-toolbar-btn" onClick={scoutNow}>
+            <button type="button" className="dialog-user-btn chart-toolbar-btn" onClick={() => void loadChart()}>
               Scout Now
             </button>
             <button
@@ -1610,22 +1471,10 @@ function ChartContent(): JSX.Element {
       <details className="chart-controls-accordion">
         <summary className="chart-controls-summary">
           <span className="chart-controls-title">Scout Controls</span>
-          <span className="chart-controls-summary-hint">Pair, candle step, feed</span>
+          <span className="chart-controls-summary-hint">Candle step, feed, indicators</span>
         </summary>
         <div className="chart-controls-body">
           <div className="form-grid chart-controls-grid">
-            <label htmlFor="chart-symbol" className="field-stack dialog-user-field chart-control-field">
-              Pair
-              <input
-                id="chart-symbol"
-                type="text"
-                value={pairDraft}
-                onChange={(event) => setPairDraft(event.target.value.toUpperCase())}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") scoutNow();
-                }}
-              />
-            </label>
             <label htmlFor="chart-interval" className="field-stack dialog-user-field chart-control-field">
               Candle Step
               <select id="chart-interval" value={interval} onChange={(event) => setInterval(event.target.value)}>
@@ -1664,11 +1513,6 @@ function ChartContent(): JSX.Element {
               />
               {isHistorical ? "Auto Scout paused" : `Auto Scout (${POLL_MS / 1000}s)`}
             </label>
-            {pairDraft !== symbol ? (
-              <button type="button" className="dialog-user-btn chart-toolbar-btn" onClick={scoutNow}>
-                Apply Pair
-              </button>
-            ) : null}
           </div>
         </div>
       </details>
@@ -1687,7 +1531,7 @@ function ChartContent(): JSX.Element {
         <section className="chart-panel chart-panel-price">
           <header className="chart-panel-head">
             <div className="chart-panel-title-wrap">
-              <h3 className="chart-panel-title">{chartsExpanded ? `${chartSymbol} Price` : "Price"}</h3>
+              <h3 className="chart-panel-title">{chartsExpanded ? `${chartSymbol} · Price & Equity` : "Price & Equity"}</h3>
               <span className="market-map-caption" role="status">
                 {loading ? "Loading candles…" : refreshing ? "Updating candles…" : ""}
               </span>
@@ -1699,34 +1543,19 @@ function ChartContent(): JSX.Element {
                     <span key={item.key} className="chart-legend-item">
                       <span className={`chart-legend-swatch ${item.swatchClassName}`} aria-hidden="true" />
                       <span className="chart-legend-label">{item.label}</span>
+                      {item.value ? <span className="chart-legend-subvalue">{item.value}</span> : null}
                     </span>
                   ))}
                 </div>
               </div>
             ) : null}
           </header>
-          <div ref={priceChartRef} className="chart-surface chart-surface-lg" style={{ visibility: data ? undefined : "hidden" }} />
+          <div
+            ref={priceChartRef}
+            className={`chart-surface chart-surface-lg${hasRsi ? " market-map-with-rsi" : ""}`}
+            style={{ visibility: data ? undefined : "hidden" }}
+          />
         </section>
-        {includeIndicators ? (
-          <section className="chart-panel">
-            <header className="chart-panel-head chart-panel-head-simple">
-              <div className="chart-panel-title-wrap">
-                <h3 className="chart-panel-title">{rsiTitle}</h3>
-                {formatChartDecimal(latestRsiValue) ? (
-                  <span className="chart-panel-title-value">{formatChartDecimal(latestRsiValue)}</span>
-                ) : null}
-              </div>
-            </header>
-            <div ref={rsiChartRef} className="chart-surface chart-surface-sm market-map-rsi" style={{ visibility: data ? undefined : "hidden" }} />
-          </section>
-        ) : null}
-        <details className="chart-controls-accordion market-map-equity" onToggle={(event) => setEquityExpanded(event.currentTarget.open)}>
-          <summary className="chart-controls-summary">
-            <span className="chart-controls-title">Equity Curve</span>
-            <span className="chart-panel-title-value">{formatChartDecimal(latestEquityValue, { prefix: "$" })}</span>
-          </summary>
-          <div ref={equityChartRef} className="chart-surface chart-surface-md" style={{ visibility: data ? undefined : "hidden" }} />
-        </details>
       </div>
 
       {data?.warnings.length ? (

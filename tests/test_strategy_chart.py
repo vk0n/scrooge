@@ -13,6 +13,7 @@ from bot.strategy_chart import StrategyChartRecorder
 from core.engine import DiscreteRowSnapshot, RealtimeStrategyProcessor, _build_realtime_snapshot
 from core.feature_engine import EMAFeature
 from core.indicator_inputs import indicator_selection_plan
+from routes.chart import get_chart
 from services import chart_service
 from core.runtime_db import list_strategy_chart_snapshots
 
@@ -117,7 +118,7 @@ class StrategyChartTests(unittest.TestCase):
         self.recorder.flush(force=True)
         self.assertEqual(self.rows()[0]["time"], "2026-09-01T11:01:02+00:00")
 
-    def build_payload(self, *, recorded=True, source="dataset"):
+    def build_payload(self, *, recorded=True, source="dataset", symbol="BTCUSDT"):
         ts = int(datetime(2026, 9, 1, 11, tzinfo=UTC).timestamp() * 1000)
         candle = dict(time=chart_service._iso_from_ts_ms(ts), ts_ms=ts,
                       open=78_000, high=78_010, low=77_990, close=78_000, volume=1)
@@ -127,7 +128,7 @@ class StrategyChartTests(unittest.TestCase):
             key: value for key, value in candle.items() if key not in {"ema", "rsi", "bbl", "bbm", "bbu"}
         }
         with (
-            patch.object(chart_service, "load_config", return_value={"strategy_mode": "realtime"}),
+            patch.object(chart_service, "load_config", return_value={"strategy_mode": "realtime", "symbol": symbol}),
             patch.object(chart_service, "load_state", return_value=({}, [])),
             patch.object(chart_service, "load_trade_history", return_value=([], [])),
             patch.object(chart_service, "load_balance_history", return_value=([], [])),
@@ -135,7 +136,10 @@ class StrategyChartTests(unittest.TestCase):
             patch.object(chart_service, "_fetch_candles_from_dataset", return_value=([candle], [])),
             patch.object(chart_service, "_fetch_candles_from_binance", side_effect=AssertionError("recalculation")),
         ):
-            return chart_service.build_chart_payload("BTCUSDT", "1d", "1m", end="2026-09-01T11:01:00Z")
+            return get_chart(period="1d", interval="1m", indicators=True, end="2026-09-01T11:01:00Z", source=source)
+
+    def test_market_map_route_uses_the_configured_futures_symbol(self):
+        self.assertEqual(self.build_payload(symbol=" ethusdt ")["symbol"], "ETHUSDT")
 
     def test_api_prefers_actual_decisions_and_extends_range(self):
         self.recorder.observe(snapshot(), self.runtime)

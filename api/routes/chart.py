@@ -9,7 +9,6 @@ router = APIRouter()
 
 @router.get("")
 def get_chart(
-    symbol: str | None = Query(default=None, min_length=3, max_length=20),
     period: str = Query(default="1d"),
     interval: str = Query(default="1m"),
     indicators: bool = Query(default=True),
@@ -18,7 +17,7 @@ def get_chart(
 ) -> dict[str, object]:
     try:
         payload = build_chart_payload(
-            symbol=symbol,
+            symbol=None,
             period=period,
             interval=interval,
             include_indicators=indicators,

@@ -52,7 +52,7 @@ An `uncertain` or `accounting_error` intent must be reconciled by Binance client
 - `GET /api/history/summary`
 - `GET /api/logs`
 - `GET /api/ledger`
-- `GET /api/chart`
+- `GET /api/chart` (Futures Market Map for the symbol configured in the bot)
 
 ### Treasury / Spot
 
