@@ -240,7 +240,7 @@ const CHART_THEME = {
   bbMiddle: "#c4b5fd",
   slLevel: "#fb7185",
   tpLevel: "#4ade80",
-  equity: "#34d399",
+  equity: "#9ca3af",
   rsi: "#f59e0b",
   bg: "#0d141d",
   text: "#e6edf6",
