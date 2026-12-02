@@ -2268,7 +2268,25 @@ function DashboardContent(): JSX.Element {
               </div>
             )}
           </div>
-          <p className="dialog-scrooge">My contract:</p>
+        </>
+      ) : null}
+
+      {controlError ? <p className="dialog-scrooge dialog-scrooge-error">{controlError}</p> : null}
+
+      {data?.warnings.length ? (
+        <>
+          <h2>Red Flags</h2>
+          <ul className="warning-list">
+            {data.warnings.map((warning) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+
+      {data ? (
+        <>
+          <p className="dialog-scrooge page-bottom-section">My contract:</p>
           <div className="section-block">
             {configLoading || !editableConfig ? (
               <p className="dialog-scrooge">Reviewing the contract...</p>
@@ -2384,19 +2402,6 @@ function DashboardContent(): JSX.Element {
             {configError ? <p className="dialog-scrooge dialog-scrooge-error">{configError}</p> : null}
             {configInfo ? <p className="dialog-scrooge">{configInfo}</p> : null}
           </div>
-        </>
-      ) : null}
-
-      {controlError ? <p className="dialog-scrooge dialog-scrooge-error">{controlError}</p> : null}
-
-      {data?.warnings.length ? (
-        <>
-          <h2>Red Flags</h2>
-          <ul className="warning-list">
-            {data.warnings.map((warning) => (
-              <li key={warning}>{warning}</li>
-            ))}
-          </ul>
         </>
       ) : null}
 

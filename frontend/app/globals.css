@@ -76,6 +76,17 @@ main {
   gap: 0.95rem;
 }
 
+.office-panel,
+.treasury-page-shell,
+.chart-page-shell {
+  display: flex;
+  flex-direction: column;
+}
+
+.page-shell > .page-bottom-section {
+  margin-top: auto;
+}
+
 .panel {
   background: linear-gradient(180deg, rgba(16, 20, 30, 0.92), rgba(9, 12, 18, 0.94));
   border: 1px solid var(--border);
@@ -1505,13 +1516,16 @@ pre {
 }
 
 .chart-stack {
+  flex: 1 0 auto;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(min-content, 1fr);
   gap: 0.58rem;
 }
 
 .chart-panel {
   display: grid;
+  grid-template-rows: auto minmax(min-content, 1fr);
   gap: 0.34rem;
 }
 
@@ -1643,6 +1657,7 @@ pre {
   position: fixed;
   inset: 0;
   z-index: 120;
+  grid-template-rows: auto minmax(min-content, 1fr);
   background: rgba(6, 9, 14, 0.98);
   padding: 0.62rem;
   overflow: auto;
@@ -5439,15 +5454,21 @@ body.logs-page-active .logs-page-panel .log-box {
 }
 
 .chart-surface-lg {
-  height: clamp(420px, 53vh, 520px);
+  position: relative;
+  min-height: clamp(420px, 53vh, 520px);
 }
 
 .chart-surface-lg.market-map-with-rsi {
-  height: clamp(500px, 65vh, 640px);
+  min-height: clamp(500px, 65vh, 640px);
+}
+
+.market-map-plot {
+  position: absolute;
+  inset: 0;
 }
 
 .chart-stack.chart-stack-fullscreen .chart-surface-lg {
-  height: max(360px, calc(100dvh - 6rem));
+  min-height: 360px;
 }
 
 .top-nav {
@@ -6509,11 +6530,11 @@ body.logs-page-active .logs-page-panel .log-box {
   }
 
   .chart-surface-lg {
-    height: 360px;
+    min-height: 360px;
   }
 
   .chart-surface-lg.market-map-with-rsi {
-    height: 430px;
+    min-height: 430px;
   }
 
   .chart-surface .modebar-container,
@@ -6984,11 +7005,11 @@ body.logs-page-active .logs-page-panel .log-box {
   }
 
   .chart-surface-lg {
-    height: 315px;
+    min-height: 315px;
   }
 
   .chart-surface-lg.market-map-with-rsi {
-    height: 395px;
+    min-height: 395px;
   }
 }
 

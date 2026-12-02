@@ -792,6 +792,7 @@ function collectIndicatorValues(points: IndicatorPoint[] | undefined): Array<{ t
 
 type PlotlyRelayoutEvent = Record<string, unknown>;
 type PlotlyEventTarget = HTMLDivElement & {
+  _fullLayout?: { yaxis?: { range?: [number, number] } };
   on?: (event: string, callback: (event: PlotlyRelayoutEvent) => void) => void;
   removeAllListeners?: (event: string) => void;
 };
@@ -1079,13 +1080,16 @@ function ChartContent(): JSX.Element {
   }, [chartsExpanded]);
 
   useEffect(() => {
-    const resizeTimer = window.setTimeout(() => {
-      window.dispatchEvent(new Event("resize"));
-    }, 120);
-    return () => {
-      window.clearTimeout(resizeTimer);
-    };
-  }, [chartsExpanded]);
+    const figure = priceChartRef.current as PlotlyEventTarget | null;
+    if (!figure || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (!figure._fullLayout || !figure.clientHeight) return;
+      // Plotly may skip a resize while the chart is detached or hidden.
+      void plotlyRef.current?.Plots.resize(figure).catch(() => {});
+    });
+    observer.observe(figure);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -1474,9 +1478,7 @@ function ChartContent(): JSX.Element {
       const overlayPrice = resolveOverlayPrice(data, liveCurrentPrice);
       const liveOpenTrade = liveSymbolMatchesChart ? liveStatus?.open_trade_info ?? null : null;
       const priceTone = resolveLivePriceTone(liveOpenTrade?.unrealized_pnl);
-      const plotNode = priceChartRef.current as HTMLDivElement & {
-        _fullLayout?: { yaxis?: { range?: [number, number] } };
-      };
+      const plotNode = priceChartRef.current as PlotlyEventTarget;
       const yRange = plotNode._fullLayout?.yaxis?.range;
       const currentPricePaper =
         typeof overlayPrice === "number" &&
@@ -1684,10 +1686,11 @@ function ChartContent(): JSX.Element {
             ) : null}
           </header>
           <div
-            ref={priceChartRef}
             className={`chart-surface chart-surface-lg${hasRsi ? " market-map-with-rsi" : ""}`}
             style={{ visibility: data ? undefined : "hidden" }}
-          />
+          >
+            <div ref={priceChartRef} className="market-map-plot" />
+          </div>
         </section>
       </div>
 

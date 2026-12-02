@@ -3848,10 +3848,6 @@ export default function TreasuryPage(): JSX.Element {
           </div>
         </section>
 
-        <p className="dialog-scrooge treasury-role-divider">My treasury rules:</p>
-
-        <TreasuryRulesPanel />
-
         {portfolio?.warnings.length ? (
           <section className="section-block">
             <h2>Red Flags</h2>
@@ -3862,6 +3858,10 @@ export default function TreasuryPage(): JSX.Element {
             </div>
           </section>
         ) : null}
+
+        <p className="dialog-scrooge page-bottom-section">My treasury rules:</p>
+
+        <TreasuryRulesPanel />
       </section>
     </AuthGate>
   );
