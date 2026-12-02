@@ -10,7 +10,7 @@ const { outputText } = ts.transpileModule(source, {
 });
 const navigation = {};
 new Function("exports", outputText)(navigation);
-const { constrainChartRange, liveChartRange, mergeChartSeries, panChartRange, zoomChartRange } = navigation;
+const { constrainChartRange, liveChartRange, mergeChartSeries, panChartRange, visibleRsiRange, zoomChartRange } = navigation;
 
 test("joining chart pages preserves distinct same-time events and refreshes overlapping points", () => {
   const older = [{ time: "01", balance: 20 }, { time: "02", balance: 21 }, { time: "03", balance: 22 }];
@@ -31,4 +31,17 @@ test("viewport allows room for history and keeps the live edge inside the chart"
   assert.deepEqual(constrainChartRange([0, 100], 100, 500, false), [97.5, 197.5]);
   assert.deepEqual(constrainChartRange([500, 600], 100, 500, false), [406, 506]);
   assert.deepEqual(liveChartRange(500, 100), [402.5, 502.5]);
+});
+
+test("RSI scale follows the visible samples without losing the strategy guides", () => {
+  const points = [{ tsMs: 10, value: 50 }, { tsMs: 20, value: 52 }, { tsMs: 100, value: 96 }];
+  assert.deepEqual(visibleRsiRange(points, [10, 20], [42, 62]), [39, 65]);
+  assert.deepEqual(visibleRsiRange(points, [100, 110]), [86, 100]);
+  assert.deepEqual(visibleRsiRange([{ tsMs: 10, value: 1 }], [0, 20]), [0, 14]);
+});
+
+test("RSI scales the line between samples and does not interpolate missing data", () => {
+  const points = [{ tsMs: 0, value: 10 }, { tsMs: 10, value: 30 }];
+  assert.deepEqual(visibleRsiRange(points, [4, 6]), [13, 27]);
+  assert.equal(visibleRsiRange([points[0], { tsMs: 5, value: null }, points[1]], [4, 6]), undefined);
 });

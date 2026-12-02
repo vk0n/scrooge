@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import AuthGate from "../../components/AuthGate";
 import { buildWebSocketUrl, fetchApi } from "../../lib/api";
 import {
-  constrainChartRange, liveChartRange, mergeChartSeries, panChartRange, zoomChartRange, type ChartRange,
+  constrainChartRange, liveChartRange, mergeChartSeries, panChartRange, visibleRsiRange, zoomChartRange, type ChartRange,
 } from "../../lib/chart-navigation";
 import { formatDateTimeEu, parseTimestampMs, toDisplayTimezoneNaiveString, toUtcIsoString } from "../../lib/datetime";
 type Candle = {
@@ -1521,8 +1521,8 @@ function ChartContent(): JSX.Element {
         });
       }
 
-      if (hasRsi && data.indicators.rsi) {
-        const rsi = pointsToXY(data.indicators.rsi);
+      const rsi = hasRsi && data.indicators.rsi ? pointsToXY(data.indicators.rsi) : null;
+      if (rsi) {
         traces.push({
           type: "scatter",
           mode: indicatorTraceMode(rsi.y),
@@ -1531,7 +1531,7 @@ function ChartContent(): JSX.Element {
           x: rsi.x,
           y: rsi.y,
           hoverinfo: "text",
-          hovertext: data.indicators.rsi.map(({ time }) => marketHover(time)),
+          hovertext: data.indicators.rsi?.map(({ time }) => marketHover(time)),
           marker: { color: CHART_THEME.rsi, size: 5 },
           line: { color: CHART_THEME.rsi, width: 1.4 },
         });
@@ -1549,6 +1549,10 @@ function ChartContent(): JSX.Element {
             ...collectIndicatorValues(data.indicators?.bollinger?.lower),
           ]
         : [];
+      const rsiPoints = rsi?.x.map((time, index) => ({ tsMs: toTimestampMs(time) ?? NaN, value: rsi.y[index] })) ?? [];
+      const rsiGuides = [data.rsi_levels?.long_tp, data.rsi_levels?.short_tp];
+      const rsiRangeFor = (range: ChartRange | null): ChartRange | undefined =>
+        range && rsi ? visibleRsiRange(rsiPoints, range, rsiGuides) : undefined;
 
       const visiblePriceRange = (startMs: number | null, endMs: number | null): [number, number] | undefined => {
         if (startMs === null || endMs === null) return undefined;
@@ -1636,8 +1640,8 @@ function ChartContent(): JSX.Element {
               anchor: "x",
               side: "right",
               domain: [0, RSI_PANE_TOP],
-              range: [0, 100],
-              tickvals: [0, 50, 100],
+              range: rsiRangeFor(shownRange) ?? [0, 100],
+              nticks: 4,
               tickfont: { color: CHART_THEME.rsi },
               fixedrange: true,
               zeroline: false,
@@ -1673,7 +1677,12 @@ function ChartContent(): JSX.Element {
             const range = queued;
             queued = null;
             const priceRange = visiblePriceRange(range[0], range[1]);
-            await Plotly.relayout(chartEl, { "xaxis.range": dateRange(range), ...(priceRange ? { "yaxis.range": priceRange } : {}) });
+            const rsiRange = rsiRangeFor(range);
+            await Plotly.relayout(chartEl, {
+              "xaxis.range": dateRange(range),
+              ...(priceRange ? { "yaxis.range": priceRange } : {}),
+              ...(rsiRange ? { "yaxis3.range": rsiRange } : {}),
+            });
           }
         } catch {
           // The figure may be replaced while Plotly is processing a gesture.
