@@ -4,6 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import AuthGate from "../../components/AuthGate";
 import { buildWebSocketUrl, fetchApi } from "../../lib/api";
+import {
+  constrainChartRange, liveChartRange, mergeChartSeries, panChartRange, zoomChartRange, type ChartRange,
+} from "../../lib/chart-navigation";
 import { formatDateTimeEu, parseTimestampMs, toDisplayTimezoneNaiveString, toUtcIsoString } from "../../lib/datetime";
 type Candle = {
   time: string;
@@ -198,6 +201,35 @@ function normalizeChartPayload(payload: ChartPayload): ChartPayload {
   };
 }
 
+function mergeChartPayload(older: ChartPayload, newer: ChartPayload): ChartPayload {
+  const candles = mergeChartSeries(older.candles, newer.candles);
+  const a = older.indicators.bollinger;
+  const b = newer.indicators.bollinger;
+  return {
+    ...newer,
+    candles,
+    range_start: candles[0]?.time ?? newer.range_start,
+    range_end: [older.range_end, newer.range_end].filter(Boolean).sort().at(-1) ?? null,
+    markers: {
+      entries: mergeChartSeries(older.markers.entries, newer.markers.entries),
+      exits: mergeChartSeries(older.markers.exits, newer.markers.exits),
+      stop_loss: mergeChartSeries(older.markers.stop_loss, newer.markers.stop_loss),
+      take_profit: mergeChartSeries(older.markers.take_profit, newer.markers.take_profit),
+      liquidation: mergeChartSeries(older.markers.liquidation, newer.markers.liquidation),
+    },
+    indicators: {
+      ema: mergeChartSeries(older.indicators.ema, newer.indicators.ema),
+      rsi: mergeChartSeries(older.indicators.rsi, newer.indicators.rsi),
+      bollinger: a || b ? {
+        upper: mergeChartSeries(a?.upper, b?.upper),
+        middle: mergeChartSeries(a?.middle, b?.middle),
+        lower: mergeChartSeries(a?.lower, b?.lower),
+      } : undefined,
+    },
+    equity_curve: mergeChartSeries(older.equity_curve, newer.equity_curve),
+  };
+}
+
 function normalizeLiveStatusPayload(payload: LiveStatusPayload): LiveStatusPayload {
   return {
     ...payload,
@@ -220,10 +252,18 @@ type ChartLegendItem = {
   description?: string;
 };
 
-const PERIOD_OPTIONS = ["15m", "30m", "1h", "2h", "3h", "4h", "6h", "12h", "1d", "3d", "1w", "2w", "4w", "12w", "26w", "52w"];
-const INTERVAL_OPTIONS = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d", "3d", "1w"];
+const CHART_WINDOWS = [
+  { label: "1H", period: "1h", interval: "1m" },
+  { label: "6H", period: "6h", interval: "1m" },
+  { label: "1D", period: "1d", interval: "1m" },
+  { label: "1W", period: "1w", interval: "15m" },
+  { label: "1M", period: "4w", interval: "1h" },
+  { label: "3M", period: "12w", interval: "4h" },
+  { label: "1Y", period: "52w", interval: "1d" },
+];
 const SOURCE_OPTIONS = ["auto", "dataset", "binance"] as const;
-const POLL_MS = 60000;
+const POLL_MS = 15000;
+const MINUTE_MS = 60000;
 const WS_RECONNECT_MS = 5000;
 const RSI_PANE_TOP = 0.22;
 const PRICE_PANE_BOTTOM = 0.30;
@@ -698,24 +738,6 @@ function parsePeriodMs(period: string): number {
   return count * (unitToMs[unit] ?? unitToMs.d);
 }
 
-function clampVisibleXRange(
-  range: [number, number] | null,
-  minMs: number,
-  maxMs: number
-): [number, number] | null {
-  if (!range) {
-    return null;
-  }
-
-  const overlapStart = Math.max(range[0], minMs);
-  const overlapEnd = Math.min(range[1], maxMs);
-  if (!Number.isFinite(overlapStart) || !Number.isFinite(overlapEnd) || overlapEnd <= overlapStart) {
-    return null;
-  }
-
-  return [overlapStart, overlapEnd];
-}
-
 function buildRsiPane(data: ChartPayload, caption: string | null) {
   if (!caption) return { shapes: [], annotations: [] };
   const levels = [
@@ -792,7 +814,10 @@ function collectIndicatorValues(points: IndicatorPoint[] | undefined): Array<{ t
 
 type PlotlyRelayoutEvent = Record<string, unknown>;
 type PlotlyEventTarget = HTMLDivElement & {
-  _fullLayout?: { yaxis?: { range?: [number, number] } };
+  _fullLayout?: {
+    yaxis?: { range?: [number, number] };
+    xaxis?: { range?: string[]; _offset: number; _length: number };
+  };
   on?: (event: string, callback: (event: PlotlyRelayoutEvent) => void) => void;
   removeAllListeners?: (event: string) => void;
 };
@@ -852,19 +877,31 @@ function buildPriceLegendItems(
 
 function ChartContent(): JSX.Element {
   const priceChartRef = useRef<HTMLDivElement | null>(null);
+  const touchLayerRef = useRef<HTMLDivElement | null>(null);
   const plotlyRef = useRef<any>(null);
   const plotlyImportPromiseRef = useRef<Promise<any> | null>(null);
-  const visibleXRangeRef = useRef<[number, number] | null>(null);
+  const visibleXRangeRef = useRef<ChartRange | null>(null);
+  const followLiveRef = useRef(true);
+  const goLivePendingRef = useRef(false);
   const chartRequestRef = useRef<AbortController | null>(null);
+  const historyRequestRef = useRef<AbortController | null>(null);
+  const latestDataRef = useRef<ChartPayload | null>(null);
+  const historyBoundaryRef = useRef(false);
+  const viewportRef = useRef<{
+    setRange: (range: ChartRange) => void;
+    goLive: () => void;
+    zoom: (factor: number, anchor?: number) => void;
+  } | null>(null);
   const priceRenderRef = useRef<Promise<unknown> | null>(null);
 
-  const [period, setPeriod] = useState<string>("1d");
-  const [interval, setInterval] = useState<string>("1m");
+  const [windowIndex, setWindowIndex] = useState(2);
+  const { period, interval } = CHART_WINDOWS[windowIndex];
+  const windowMs = parsePeriodMs(period);
   const [source, setSource] = useState<string>("auto");
   const [includeIndicators, setIncludeIndicators] = useState<boolean>(true);
-  const [autoRefresh, setAutoRefresh] = useState<boolean>(true);
-  const [scoutControlsExpanded, setScoutControlsExpanded] = useState(false);
-  const [endCursorMs, setEndCursorMs] = useState<number | null>(null);
+  const [settingsExpanded, setSettingsExpanded] = useState(false);
+  const [following, setFollowing] = useState(true);
+  const [historyMessage, setHistoryMessage] = useState("");
   const [chartsExpanded, setChartsExpanded] = useState<boolean>(false);
   const [compactChartUi, setCompactChartUi] = useState<boolean>(false);
 
@@ -874,18 +911,17 @@ function ChartContent(): JSX.Element {
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
-  const isHistorical = endCursorMs !== null;
-  const candlesAutoRefresh = autoRefresh && !isHistorical;
+  const isHistorical = !following;
   const chartQuery = new URLSearchParams({
     period, interval, source, indicators: String(includeIndicators),
-    ...(isHistorical ? { end: new Date(endCursorMs).toISOString() } : {}),
   }).toString();
   const data = response?.query === chartQuery ? response.payload : null;
   const intervalAdjusted = Boolean(data?.requested_interval && data.requested_interval !== data.interval);
   const priceLegendItems = buildPriceLegendItems(data, includeIndicators);
   const chartSymbol = response?.payload.symbol ?? "Futures";
   const liveSymbolMatchesChart =
-    !isHistorical && wsConnected && liveStatus?.symbol?.trim().toUpperCase() === chartSymbol;
+    wsConnected && liveStatus?.symbol?.trim().toUpperCase() === chartSymbol;
+  const chartLiveStatus = following && liveSymbolMatchesChart ? liveStatus : null;
   const latestPriceValue =
     liveSymbolMatchesChart && typeof liveStatus?.last_price === "number" && Number.isFinite(liveStatus.last_price)
       ? liveStatus.last_price
@@ -927,8 +963,42 @@ function ChartContent(): JSX.Element {
     else setRefreshing(true);
     setError(null);
     try {
-      const payload = await fetchApi<ChartPayload>(`/api/chart?${chartQuery}`, { signal: request.signal });
-      if (!request.signal.aborted) setResponse({ query: chartQuery, payload: normalizeChartPayload(payload) });
+      const current = latestDataRef.current;
+      const query = new URLSearchParams(chartQuery);
+      if (silent && current?.candles.length) {
+        const step = parsePeriodMs(current.interval);
+        const last = parseTimestampMs(current.candles.at(-1)?.time) ?? Date.now();
+        const tail = Math.min(windowMs, Math.max(40 * step, Date.now() - last + 4 * step));
+        query.set("period", `${Math.ceil(tail / MINUTE_MS)}m`);
+        query.set("interval", current.interval);
+      }
+      let payload = await fetchApi<ChartPayload>(`/api/chart?${query}`, { signal: request.signal });
+      if (silent && current && (current.symbol !== payload.symbol || current.interval !== payload.interval)) {
+        payload = await fetchApi<ChartPayload>(`/api/chart?${chartQuery}`, { signal: request.signal });
+      }
+      if (request.signal.aborted) return;
+      const next = normalizeChartPayload(payload);
+      if (!next.candles.length && current?.candles.length) {
+        setError(next.warnings.join(" ") || "Live candles unavailable. Keeping the last chart.");
+        return;
+      }
+      if (current && (current.symbol !== next.symbol || current.interval !== next.interval)) {
+        historyRequestRef.current?.abort();
+        historyRequestRef.current = null;
+        historyBoundaryRef.current = false;
+        visibleXRangeRef.current = null;
+        followLiveRef.current = true;
+        setHistoryMessage("");
+        setFollowing(true);
+      }
+      setResponse((previous) => {
+        const old = previous?.query === chartQuery ? previous.payload : null;
+        return {
+          query: chartQuery,
+          payload: old && old.symbol === next.symbol && old.interval === next.interval
+            ? mergeChartPayload(old, next) : next,
+        };
+      });
     } catch (err) {
       if (!request.signal.aborted) setError(err instanceof Error ? err.message : "Failed to load chart");
     } finally {
@@ -938,7 +1008,43 @@ function ChartContent(): JSX.Element {
         setRefreshing(false);
       }
     }
-  }, [chartQuery]);
+  }, [chartQuery, windowMs]);
+
+  const loadEarlier = useCallback(async (current: ChartPayload): Promise<void> => {
+    if (historyRequestRef.current || historyBoundaryRef.current) return;
+    const first = parseTimestampMs(current.candles[0]?.time);
+    if (first === null || first <= MINUTE_MS) return;
+    const request = new AbortController();
+    historyRequestRef.current = request;
+    setHistoryMessage("Loading older candles…");
+    const query = new URLSearchParams(chartQuery);
+    query.set("interval", current.interval);
+    query.set("period", `${Math.ceil(Math.min(windowMs, 720 * parsePeriodMs(current.interval)) / MINUTE_MS)}m`);
+    query.set("end", new Date(first - 1).toISOString());
+    try {
+      const page = normalizeChartPayload(await fetchApi<ChartPayload>(`/api/chart?${query}`, { signal: request.signal }));
+      if (request.signal.aborted) return;
+      if (page.symbol !== current.symbol || page.interval !== current.interval) {
+        historyBoundaryRef.current = true;
+        setHistoryMessage("Older candles require a wider timeframe.");
+        return;
+      }
+      if (!page.candles.some((candle) => (parseTimestampMs(candle.time) ?? Infinity) < first)) {
+        const unavailable = page.warnings.some((warning) => /failed|timed out|malformed|unavailable/i.test(warning));
+        historyBoundaryRef.current = !unavailable;
+        setHistoryMessage(unavailable ? "History unavailable. Drag again to retry." : "Oldest available candles");
+        return;
+      }
+      setResponse((previous) => previous?.query === chartQuery
+        && previous.payload.symbol === page.symbol && previous.payload.interval === page.interval
+        ? { query: chartQuery, payload: mergeChartPayload(page, previous.payload) } : previous);
+      setHistoryMessage("");
+    } catch {
+      if (!request.signal.aborted) setHistoryMessage("History unavailable. Drag again to retry.");
+    } finally {
+      if (historyRequestRef.current === request) historyRequestRef.current = null;
+    }
+  }, [chartQuery, windowMs]);
 
   useEffect(() => {
     // Start loading Plotly while the first candle request is in flight.
@@ -946,17 +1052,27 @@ function ChartContent(): JSX.Element {
   }, [ensurePlotly]);
 
   useEffect(() => {
+    latestDataRef.current = null;
+    visibleXRangeRef.current = null;
+    followLiveRef.current = true;
+    goLivePendingRef.current = false;
+    historyBoundaryRef.current = false;
+    setFollowing(true);
+    setHistoryMessage("");
     void loadChart();
     return () => {
       chartRequestRef.current?.abort();
       chartRequestRef.current = null;
+      historyRequestRef.current?.abort();
+      historyRequestRef.current = null;
     };
   }, [loadChart]);
 
+  useEffect(() => {
+    latestDataRef.current = data;
+  }, [data]);
+
   useEffect((): (() => void) => {
-    if (!candlesAutoRefresh) {
-      return () => undefined;
-    }
     const refresh = (): void => {
       if (document.visibilityState === "visible") void loadChart(true);
     };
@@ -966,16 +1082,11 @@ function ChartContent(): JSX.Element {
       window.clearInterval(intervalId);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [candlesAutoRefresh, loadChart]);
-
-  useEffect(() => {
-    visibleXRangeRef.current = null;
-  }, [data?.symbol, period, interval, source, endCursorMs]);
+  }, [loadChart]);
 
   useEffect((): (() => void) => {
     setWsConnected(false);
     setLiveStatus(null);
-    if (isHistorical) return () => undefined;
     let closedByUser = false;
     let reconnectTimer: number | null = null;
     let socket: WebSocket | null = null;
@@ -1029,7 +1140,7 @@ function ChartContent(): JSX.Element {
         socket.close();
       }
     };
-  }, [isHistorical]);
+  }, []);
 
   useEffect(() => {
     if (typeof window === "undefined") {
@@ -1092,6 +1203,111 @@ function ChartContent(): JSX.Element {
   }, []);
 
   useEffect(() => {
+    const layer = touchLayerRef.current;
+    const figure = priceChartRef.current as PlotlyEventTarget | null;
+    if (!layer || !figure) return;
+    const points = new Map<number, PointerEvent>();
+    let gesture: { range: ChartRange; x: number; distance: number } | null = null;
+    let moved = false;
+    let frame = 0;
+    let pending: ChartRange | null = null;
+    const geometry = () => {
+      const axis = figure._fullLayout?.xaxis;
+      const bounds = figure.getBoundingClientRect();
+      return { left: bounds.left + (axis?._offset ?? 0), width: axis?._length || bounds.width };
+    };
+    const centroid = () => {
+      const [a, b] = [...points.values()];
+      return b ? { x: (a.clientX + b.clientX) / 2, distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) }
+        : { x: a.clientX, distance: 0 };
+    };
+    const resetGesture = () => {
+      const range = visibleXRangeRef.current ?? parseRelayoutXRange({ "xaxis.range": figure._fullLayout?.xaxis?.range });
+      gesture = points.size && range ? { range, ...centroid() } : null;
+    };
+    const flush = () => {
+      frame = 0;
+      if (pending) viewportRef.current?.setRange(pending);
+      pending = null;
+    };
+    const down = (event: PointerEvent) => {
+      if (event.pointerType !== "touch" || points.size >= 2) return;
+      if (!points.size) moved = false;
+      points.set(event.pointerId, event);
+      if (points.size > 1) moved = true;
+      layer.setPointerCapture(event.pointerId);
+      resetGesture();
+    };
+    const move = (event: PointerEvent) => {
+      if (!gesture || !points.has(event.pointerId)) return;
+      points.set(event.pointerId, event);
+      const { x, distance } = centroid();
+      const { left, width } = geometry();
+      if (!width || (!moved && Math.abs(x - gesture.x) < 5)) return;
+      moved = true;
+      const factor = distance > 0 && gesture.distance > 0 ? gesture.distance / distance : 1;
+      const data = latestDataRef.current;
+      const step = parsePeriodMs(data?.interval ?? interval);
+      const zoomed = zoomChartRange(gesture.range, factor, (gesture.x - left) / width, step * 8, windowMs * 3);
+      pending = panChartRange(zoomed, (gesture.x - x) / width);
+      if (!frame) frame = requestAnimationFrame(flush);
+    };
+    const end = (event: PointerEvent) => {
+      if (!points.delete(event.pointerId)) return;
+      if (frame) cancelAnimationFrame(frame);
+      flush();
+      if (!moved && event.type === "pointerup") {
+        const target = [...figure.querySelectorAll(".nsewdrag")].find((node) => {
+          const rect = node.getBoundingClientRect();
+          return event.clientX >= rect.left && event.clientX <= rect.right
+            && event.clientY >= rect.top && event.clientY <= rect.bottom;
+        });
+        target?.dispatchEvent(new MouseEvent("mousemove", {
+          bubbles: true, clientX: event.clientX, clientY: event.clientY,
+        }));
+      }
+      resetGesture();
+    };
+    layer.addEventListener("pointerdown", down);
+    layer.addEventListener("pointermove", move);
+    layer.addEventListener("pointerup", end);
+    layer.addEventListener("pointercancel", end);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      layer.removeEventListener("pointerdown", down);
+      layer.removeEventListener("pointermove", move);
+      layer.removeEventListener("pointerup", end);
+      layer.removeEventListener("pointercancel", end);
+    };
+  }, [interval, windowMs]);
+
+  useEffect(() => {
+    const figure = priceChartRef.current as PlotlyEventTarget | null;
+    if (!figure) return;
+    const onWheel = (event: WheelEvent): void => {
+      const range = visibleXRangeRef.current;
+      const view = viewportRef.current;
+      const axis = figure._fullLayout?.xaxis;
+      if (!range || !view || !axis?._length) return;
+      event.preventDefault();
+      const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? figure.clientHeight : 1;
+      if (Math.abs(event.deltaX) > Math.abs(event.deltaY) && !event.ctrlKey) {
+        view.setRange(panChartRange(range, event.deltaX * scale / axis._length));
+        return;
+      }
+      const fraction = (event.clientX - figure.getBoundingClientRect().left - axis._offset) / axis._length;
+      view.zoom(Math.exp(Math.max(-1, Math.min(1, event.deltaY * scale / 450))), fraction);
+    };
+    figure.addEventListener("wheel", onWheel, { capture: true, passive: false });
+    return () => figure.removeEventListener("wheel", onWheel, { capture: true });
+  }, []);
+
+  const returnToLive = (): void => {
+    goLivePendingRef.current = true;
+    viewportRef.current?.goLive();
+  };
+
+  useEffect(() => {
     let cancelled = false;
 
     const renderCharts = async (): Promise<void> => {
@@ -1114,21 +1330,16 @@ function ChartContent(): JSX.Element {
       const lastCandleMs = [...candleTimesMs].reverse().find((value) => Number.isFinite(value)) ?? null;
       const payloadEndMs = toTimestampMs(toChartDisplayTime(data.range_end));
       const chartEndMs = lastCandleMs === null ? payloadEndMs : Math.max(lastCandleMs, payloadEndMs ?? lastCandleMs);
-      const boundedVisibleRange =
-        chartStartMs !== null && chartEndMs !== null
-          ? clampVisibleXRange(visibleXRangeRef.current, chartStartMs, chartEndMs)
-          : null;
-      visibleXRangeRef.current = boundedVisibleRange;
-
-      const chartRevisionKey = `${data.symbol}:${data.interval}:${period}:${source}:${endCursorMs ?? "live"}`;
-      const currentLevels = isHistorical ? [] : data.current_levels;
+      const previousRange = visibleXRangeRef.current;
+      const span = previousRange ? previousRange[1] - previousRange[0] : windowMs;
+      const shownRange = chartEndMs !== null && (followLiveRef.current || previousRange === null)
+        ? liveChartRange(chartEndMs, span)
+        : previousRange;
+      visibleXRangeRef.current = shownRange;
+      const chartRevisionKey = `${data.symbol}:${data.interval}:${period}:${source}`;
+      const currentLevels = followLiveRef.current ? data.current_levels : [];
       const priceShapes = buildCurrentLevelShapes(currentLevels, null);
-      const initialXRange = boundedVisibleRange
-        ? [
-            new Date(boundedVisibleRange[0]).toISOString().slice(0, 19),
-            new Date(boundedVisibleRange[1]).toISOString().slice(0, 19),
-          ]
-        : undefined;
+      const dateRange = (range: ChartRange) => range.map((date) => new Date(date).toISOString().slice(0, 23));
       const sharedChartMargins = {
         t: compactChartUi ? 16 : 18,
         r: compactChartUi ? 46 : 60,
@@ -1139,13 +1350,12 @@ function ChartContent(): JSX.Element {
       const plotConfig = {
         responsive: true,
         displaylogo: false,
-        displayModeBar: compactChartUi ? false : "hover",
-        scrollZoom: !compactChartUi,
-        doubleClick: "reset+autosize",
+        displayModeBar: false,
+        scrollZoom: false,
+        doubleClick: false,
       };
       const openPositionTimeMs = toTimestampMs(toChartDisplayTime(data.open_position?.time));
       const openPositionInRange =
-        !isHistorical &&
         chartStartMs !== null &&
         chartEndMs !== null &&
         typeof openPositionTimeMs === "number" &&
@@ -1356,8 +1566,10 @@ function ChartContent(): JSX.Element {
           max = Math.max(max, value);
         });
         if (!Number.isFinite(min) || !Number.isFinite(max)) return undefined;
-        min = Math.min(min, ...currentLevelPrices);
-        max = Math.max(max, ...currentLevelPrices);
+        if (followLiveRef.current) {
+          min = Math.min(min, ...currentLevelPrices);
+          max = Math.max(max, ...currentLevelPrices);
+        }
         const padding = max > min ? (max - min) * 0.03 : Math.max(Math.abs(max) * 0.003, 1);
         return [min - padding, max + padding];
       };
@@ -1372,6 +1584,7 @@ function ChartContent(): JSX.Element {
           plot_bgcolor: CHART_THEME.bg,
           font: { color: CHART_THEME.text, family: "Courier Prime, Courier New, monospace" },
           uirevision: chartRevisionKey,
+          dragmode: "pan",
           hovermode: "closest",
           hoverdistance: 18,
           hoverlabel: {
@@ -1385,7 +1598,7 @@ function ChartContent(): JSX.Element {
             type: "date",
             anchor: hasRsi ? "y3" : "y",
             rangeslider: { visible: false },
-            range: initialXRange,
+            range: shownRange ? dateRange(shownRange) : undefined,
             automargin: false,
             tickangle: 0,
             nticks: compactChartUi ? 4 : 8,
@@ -1401,7 +1614,8 @@ function ChartContent(): JSX.Element {
             anchor: "x",
             side: "left",
             domain: [hasRsi ? PRICE_PANE_BOTTOM : 0, 1],
-            range: visiblePriceRange(boundedVisibleRange?.[0] ?? chartStartMs, boundedVisibleRange?.[1] ?? chartEndMs),
+            range: visiblePriceRange(shownRange?.[0] ?? chartStartMs, shownRange?.[1] ?? chartEndMs),
+            fixedrange: true,
             tickformat: "~s",
             nticks: 6,
           },
@@ -1440,15 +1654,65 @@ function ChartContent(): JSX.Element {
       await priceRender;
       if (cancelled) return;
 
+      let applying = false;
+      let queued: ChartRange | null = null;
+      const step = parsePeriodMs(data.interval);
+      const setFollowingRange = (range: ChartRange, follow: boolean): void => {
+        visibleXRangeRef.current = range;
+        followLiveRef.current = follow;
+        setFollowing(follow);
+        if (!follow && chartStartMs !== null && range[0] < chartStartMs + (range[1] - range[0]) * 0.2) {
+          void loadEarlier(data);
+        }
+      };
+      const flushRange = async (): Promise<void> => {
+        if (applying || !queued || cancelled) return;
+        applying = true;
+        try {
+          while (queued && !cancelled) {
+            const range = queued;
+            queued = null;
+            const priceRange = visiblePriceRange(range[0], range[1]);
+            await Plotly.relayout(chartEl, { "xaxis.range": dateRange(range), ...(priceRange ? { "yaxis.range": priceRange } : {}) });
+          }
+        } catch {
+          // The figure may be replaced while Plotly is processing a gesture.
+        } finally {
+          applying = false;
+        }
+      };
+      const setRange = (requested: ChartRange): void => {
+        if (chartStartMs === null || chartEndMs === null || requested[1] <= requested[0]) return;
+        const span = Math.max(step * 8, Math.min(windowMs * 3, requested[1] - requested[0]));
+        const range = constrainChartRange([requested[0], requested[0] + span], chartStartMs, chartEndMs, !historyBoundaryRef.current);
+        setFollowingRange(range, range[1] >= chartEndMs - span * 0.018);
+        queued = range;
+        void flushRange();
+      };
+      const goLive = (): void => {
+        if (chartEndMs === null) return;
+        goLivePendingRef.current = false;
+        setRange(liveChartRange(chartEndMs, windowMs));
+      };
+      viewportRef.current = {
+        setRange,
+        goLive,
+        zoom: (factor, anchor = 0.5) => {
+          const range = visibleXRangeRef.current;
+          if (range) setRange(zoomChartRange(range, factor, anchor, step * 8, windowMs * 3));
+        },
+      };
       chartEl.removeAllListeners?.("plotly_relayout");
       chartEl.on?.("plotly_relayout", (eventData: PlotlyRelayoutEvent) => {
-        const reset = eventData["xaxis.autorange"] === true;
-        const range = reset ? null : parseRelayoutXRange(eventData);
-        if (!reset && !range) return;
-        visibleXRangeRef.current = range;
-        const yRange = visiblePriceRange(range?.[0] ?? chartStartMs, range?.[1] ?? chartEndMs);
-        if (yRange) void Plotly.relayout(chartEl, { "yaxis.range": yRange });
+        if (applying) return;
+        if (eventData["xaxis.autorange"] === true) {
+          goLive();
+          return;
+        }
+        const range = parseRelayoutXRange(eventData);
+        if (range) setRange(range);
       });
+      if (goLivePendingRef.current) goLive();
     };
 
     void renderCharts().catch((err: unknown) => {
@@ -1457,14 +1721,15 @@ function ChartContent(): JSX.Element {
 
     return () => {
       cancelled = true;
+      viewportRef.current = null;
     };
-  }, [compactChartUi, data, includeIndicators, period, source, endCursorMs, isHistorical, hasRsi, rsiTitle, rsiCaption, ensurePlotly]);
+  }, [compactChartUi, data, includeIndicators, period, source, windowMs, hasRsi, rsiTitle, rsiCaption, ensurePlotly, loadEarlier]);
 
   useEffect(() => {
     let cancelled = false;
 
     const applyLiveOverlay = async (): Promise<void> => {
-      if (isHistorical || !data || !priceChartRef.current) {
+      if (!data || !priceChartRef.current) {
         return;
       }
 
@@ -1474,9 +1739,9 @@ function ChartContent(): JSX.Element {
         return;
       }
 
-      const liveCurrentPrice = liveSymbolMatchesChart ? liveStatus?.last_price ?? null : null;
-      const overlayPrice = resolveOverlayPrice(data, liveCurrentPrice);
-      const liveOpenTrade = liveSymbolMatchesChart ? liveStatus?.open_trade_info ?? null : null;
+      const liveCurrentPrice = chartLiveStatus?.last_price ?? null;
+      const overlayPrice = isHistorical ? null : resolveOverlayPrice(data, liveCurrentPrice);
+      const liveOpenTrade = chartLiveStatus?.open_trade_info ?? null;
       const priceTone = resolveLivePriceTone(liveOpenTrade?.unrealized_pnl);
       const plotNode = priceChartRef.current as PlotlyEventTarget;
       const yRange = plotNode._fullLayout?.yaxis?.range;
@@ -1495,7 +1760,7 @@ function ChartContent(): JSX.Element {
         : { shapes: [], annotations: [] };
       const priceShapes = [
         ...buildCurrentLevelShapes(
-          resolveLiveLevels(data, liveSymbolMatchesChart ? liveStatus : null) ?? data.current_levels,
+          isHistorical ? [] : resolveLiveLevels(data, chartLiveStatus) ?? data.current_levels,
           overlayPrice,
           resolveLivePriceColor(priceTone)
         ),
@@ -1516,183 +1781,142 @@ function ChartContent(): JSX.Element {
     return () => {
       cancelled = true;
     };
-  }, [compactChartUi, data, liveStatus, liveSymbolMatchesChart, isHistorical, rsiCaption, ensurePlotly]);
+  }, [compactChartUi, data, chartLiveStatus, isHistorical, rsiCaption, ensurePlotly]);
 
   return (
     <section className="panel page-shell chart-page-shell">
       <p className="dialog-scrooge">Read-only map of candles, trades, and vault curve.</p>
-      <section className="market-map-card" aria-label="Market Map controls">
-        <header className="market-map-head">
+      <section className={`market-map-workspace${chartsExpanded ? " market-map-workspace-fullscreen" : ""}`} aria-label="Market Map">
+        <header className="market-map-header">
           <div className="market-map-quote">
-            <div className="market-map-quote-head">
-              <span className="market-map-eyebrow">Market Map</span>
-              <span
-                className={`chart-view-status${candlesAutoRefresh ? " chart-view-status-live" : ""}`}
-                title={candlesAutoRefresh ? `Candles refresh every ${POLL_MS / 1000}s` : undefined}
-              >
-                {isHistorical ? "Historical" : candlesAutoRefresh ? "Live" : "Latest · manual"}
-              </span>
-            </div>
             <div className="market-map-price">
               <h2>{chartSymbol}</h2>
               <strong>{formatChartDecimal(latestPriceValue) ?? "—"}</strong>
-            </div>
-            <span className="market-map-caption">
-              {liveSymbolMatchesChart && liveStatus?.last_price != null ? "Live quote" : "Candle close"}
-              {data?.interval ? ` · ${data.interval} candles` : ""}
-              {intervalAdjusted ? (
-                <span title={`Requested ${data?.requested_interval}; adjusted to fit the candle limit`}> · Auto</span>
-              ) : null}
-            </span>
-          </div>
-          <div className="market-map-tools">
-            <div className="market-map-time-controls" role="group" aria-label="Chart window and history">
-              <label className="market-map-window">
-                <span>Window</span>
-                <select value={period} onChange={(event) => setPeriod(event.target.value)}>
-                  {PERIOD_OPTIONS.map((option) => <option key={option} value={option}>{option}</option>)}
-                </select>
-              </label>
-              <div className="market-map-history">
-                <button
-                  type="button"
-                  className="dialog-user-btn chart-toolbar-btn"
-                  onClick={() => {
-                    const stepMs = parsePeriodMs(period);
-                    setEndCursorMs((previous) => (previous ?? Date.now()) - stepMs);
-                  }}
-                >
-                  Earlier
-                </button>
-                <button
-                  type="button"
-                  className="dialog-user-btn chart-toolbar-btn"
-                  disabled={!isHistorical}
-                  onClick={() => {
-                    const stepMs = parsePeriodMs(period);
-                    setEndCursorMs((previous) => {
-                      if (previous === null || previous + stepMs >= Date.now()) return null;
-                      return previous + stepMs;
-                    });
-                  }}
-                >
-                  Later
-                </button>
-                <button
-                  type="button"
-                  className="dialog-user-btn chart-toolbar-btn"
-                  disabled={!isHistorical}
-                  onClick={() => setEndCursorMs(null)}
-                >
-                  Now
-                </button>
-              </div>
-            </div>
-            <div className="market-map-actions" role="group" aria-label="Chart actions">
-              <button type="button" className="market-map-action" onClick={() => void loadChart()}>
-                Scout Now
-              </button>
-              <button type="button" className="market-map-action" onClick={() => setChartsExpanded(true)}>
-                Fullscreen
-              </button>
-              <button
-                type="button"
-                className="market-map-action market-map-settings-toggle"
-                aria-expanded={scoutControlsExpanded}
-                aria-controls="market-map-settings"
-                onClick={() => setScoutControlsExpanded((expanded) => !expanded)}
-              >
-                Scout Controls
-              </button>
-            </div>
-          </div>
-        </header>
-
-        <div id="market-map-settings" className="market-map-settings" hidden={!scoutControlsExpanded}>
-          <div className="market-map-feed-controls">
-            <label htmlFor="chart-interval" className="field-stack dialog-user-field chart-control-field">
-              Candle Step
-              <select id="chart-interval" value={interval} onChange={(event) => setInterval(event.target.value)}>
-                {INTERVAL_OPTIONS.map((option) => <option key={option} value={option}>{option}</option>)}
-              </select>
-            </label>
-            <label htmlFor="chart-source" className="field-stack dialog-user-field chart-control-field">
-              Feed
-              <select id="chart-source" value={source} onChange={(event) => setSource(event.target.value)}>
-                {SOURCE_OPTIONS.map((option) => <option key={option} value={option}>{option}</option>)}
-              </select>
-            </label>
-          </div>
-          <div className="market-map-options">
-            <label htmlFor="chart-indicators" className="field-inline dialog-user-toggle chart-toolbar-toggle">
-              <input
-                id="chart-indicators"
-                type="checkbox"
-                className="dialog-user-check"
-                checked={includeIndicators}
-                onChange={(event) => setIncludeIndicators(event.target.checked)}
-              />
-              Show Indicators
-            </label>
-            <label htmlFor="chart-autorefresh" className="field-inline dialog-user-toggle chart-toolbar-toggle">
-              <input
-                id="chart-autorefresh"
-                type="checkbox"
-                className="dialog-user-check"
-                checked={autoRefresh}
-                disabled={isHistorical}
-                onChange={(event) => {
-                  setAutoRefresh(event.target.checked);
-                  if (event.target.checked) void loadChart(true);
-                }}
-              />
-              {isHistorical ? "Auto Scout paused" : `Auto Scout (${POLL_MS / 1000}s)`}
-            </label>
-          </div>
-        </div>
-      </section>
-
-      {error ? <p className="dialog-scrooge dialog-scrooge-error">{error}</p> : null}
-      <div className={`chart-stack ${chartsExpanded ? "chart-stack-fullscreen" : ""}`}>
-        {chartsExpanded ? (
-          <button
-            type="button"
-            className="dialog-user-btn chart-toolbar-btn chart-fullscreen-close"
-            onClick={() => setChartsExpanded(false)}
-          >
-            Exit Fullscreen
-          </button>
-        ) : null}
-        <section className="chart-panel chart-panel-price">
-          <header className="chart-panel-head">
-            <div className="chart-panel-title-wrap">
-              <h3 className="chart-panel-title">{chartsExpanded ? `${chartSymbol} · Price & Equity` : "Price & Equity"}</h3>
-              <span className="market-map-caption" role="status">
-                {loading ? "Loading candles…" : refreshing ? "Updating candles…" : ""}
+              <span className={`chart-view-status${wsConnected ? " chart-view-status-live" : ""}`}>
+                {wsConnected ? "Live" : loading ? "Connecting" : "Polling"}
               </span>
             </div>
-            {priceLegendItems.length ? (
-              <div className="chart-panel-legend-wrap">
-                <div className="chart-panel-legend" aria-label="Price chart legend">
-                  {priceLegendItems.map((item) => (
-                    <span key={item.key} className="chart-legend-item" title={item.description}>
-                      <span className={`chart-legend-swatch ${item.swatchClassName}`} aria-hidden="true" />
-                      <span className="chart-legend-label">{item.label}</span>
-                      {item.value ? <span className="chart-legend-subvalue">{item.value}</span> : null}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            ) : null}
-          </header>
-          <div
-            className={`chart-surface chart-surface-lg${hasRsi ? " market-map-with-rsi" : ""}`}
-            style={{ visibility: data ? undefined : "hidden" }}
-          >
-            <div ref={priceChartRef} className="market-map-plot" />
+            <span className="market-map-caption">
+              {liveSymbolMatchesChart && liveStatus?.last_price != null ? "Live quote" : "Last close"}
+              {data?.interval ? ` · ${data.interval} candles` : ""}
+              {intervalAdjusted ? " · Auto" : ""}
+            </span>
           </div>
-        </section>
-      </div>
+          <div className="market-map-utilities">
+            <button
+              type="button"
+              className="market-map-tool"
+              aria-expanded={settingsExpanded}
+              aria-controls="market-map-settings"
+              onClick={() => setSettingsExpanded((open) => !open)}
+            >
+              Layers
+            </button>
+            <button type="button" className="market-map-tool" onClick={() => setChartsExpanded((open) => !open)}>
+              {chartsExpanded ? "Exit fullscreen" : "Fullscreen"}
+            </button>
+          </div>
+        </header>
+        <div className="market-map-settings" id="market-map-settings" hidden={!settingsExpanded}>
+          <label className="market-map-feed">
+            Feed
+            <select value={source} onChange={(event) => setSource(event.target.value)}>
+              {SOURCE_OPTIONS.map((option) => <option key={option} value={option}>{option}</option>)}
+            </select>
+          </label>
+          <label className="market-map-indicators">
+            <input type="checkbox" checked={includeIndicators} onChange={(event) => setIncludeIndicators(event.target.checked)} />
+            Show indicators
+          </label>
+        </div>
+
+        <div className="market-map-toolbar">
+          <div className="market-map-timeframes" role="group" aria-label="Chart timeframe">
+            {CHART_WINDOWS.map(({ label, period }, index) => (
+              <button
+                key={period}
+                type="button"
+                className="market-map-timeframe"
+                aria-pressed={index === windowIndex}
+                onClick={() => setWindowIndex(index)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="market-map-viewport-tools" role="group" aria-label="Chart view">
+            <button type="button" className="market-map-tool market-map-zoom" aria-label="Zoom out" onClick={() => viewportRef.current?.zoom(1.3)}>-</button>
+            <button type="button" className="market-map-tool market-map-zoom" aria-label="Zoom in" onClick={() => viewportRef.current?.zoom(0.77)}>+</button>
+            <button
+              type="button"
+              className="market-map-tool market-map-live-edge"
+              data-following={following}
+              onClick={returnToLive}
+            >
+              {following ? "Reset view" : "Go to live"}
+            </button>
+          </div>
+        </div>
+        <div className="chart-stack">
+          <section className="chart-panel chart-panel-price">
+            <header className="chart-panel-head">
+              <div className="chart-panel-title-wrap">
+                <h3 className="chart-panel-title">{chartsExpanded ? `${chartSymbol} · Price & Equity` : "Price & Equity"}</h3>
+                <span className="market-map-caption" role="status">
+                  {loading ? "Loading candles…" : refreshing ? "Updating candles…" : ""}
+                </span>
+              </div>
+              {priceLegendItems.length ? (
+                <div className="chart-panel-legend-wrap">
+                  <div className="chart-panel-legend" aria-label="Price chart legend">
+                    {priceLegendItems.map((item) => (
+                      <span key={item.key} className="chart-legend-item" title={item.description}>
+                        <span className={`chart-legend-swatch ${item.swatchClassName}`} aria-hidden="true" />
+                        <span className="chart-legend-label">{item.label}</span>
+                        {item.value ? <span className="chart-legend-subvalue">{item.value}</span> : null}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </header>
+            <div
+              className={`chart-surface chart-surface-lg${hasRsi ? " market-map-with-rsi" : ""}`}
+              style={{ visibility: data ? undefined : "hidden" }}
+              role="region"
+              aria-label="Price and equity chart. Arrow keys pan, plus or minus zoom, Home returns to live."
+              tabIndex={0}
+              onKeyDown={(event) => {
+                  if (event.key === "Home") {
+                    event.preventDefault();
+                    returnToLive();
+                    return;
+                  }
+                const view = viewportRef.current;
+                const range = visibleXRangeRef.current;
+                if (!view || !range) return;
+                if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+                  view.setRange(panChartRange(range, event.key === "ArrowLeft" ? -0.22 : 0.22));
+                } else if (event.key === "+" || event.key === "=") view.zoom(0.77);
+                else if (event.key === "-") view.zoom(1.3);
+                else return;
+                event.preventDefault();
+              }}
+            >
+              <div ref={priceChartRef} className="market-map-plot" />
+              <div ref={touchLayerRef} className="market-map-touch-layer" aria-hidden="true" />
+            </div>
+          </section>
+        </div>
+        <footer className="market-map-footer">
+          <span>
+            <span className="market-map-mouse-hint">Drag to pan · Scroll to zoom</span>
+            <span className="market-map-touch-hint">Swipe to pan · Pinch to zoom</span>
+          </span>
+          <span role="status">{historyMessage || (following ? "Following live" : "Browsing history · Live updating")}</span>
+        </footer>
+        {error ? <p className="dialog-scrooge dialog-scrooge-error">{error}</p> : null}
+      </section>
 
       {data?.warnings.length ? (
         <>
