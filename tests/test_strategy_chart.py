@@ -118,27 +118,24 @@ class StrategyChartTests(unittest.TestCase):
         self.recorder.flush(force=True)
         self.assertEqual(self.rows()[0]["time"], "2026-09-01T11:01:02+00:00")
 
-    def build_payload(self, *, recorded=True, source="dataset", symbol="BTCUSDT", period="1d", candle_warnings=()):
+    def build_payload(
+        self, *, recorded=True, symbol="BTCUSDT", period="1d", end="2026-09-01T11:01:00Z", missing=False,
+        candle_warnings=(),
+    ):
         ts = int(datetime(2026, 9, 1, 11, tzinfo=UTC).timestamp() * 1000)
         candle = dict(time=chart_service._iso_from_ts_ms(ts), ts_ms=ts,
                       open=78_000, high=78_010, low=77_990, close=78_000, volume=1)
         if recorded:
             candle.update(ema=99_000, rsi=90, bbl=98_000, bbm=99_000, bbu=100_000)
-        price_candle = candle if source == "dataset" else {
-            key: value for key, value in candle.items() if key not in {"ema", "rsi", "bbl", "bbm", "bbu"}
-        }
         with (
             patch.object(chart_service, "load_config", return_value={"strategy_mode": "realtime", "symbol": symbol}),
             patch.object(chart_service, "load_state", return_value=({}, [])),
             patch.object(chart_service, "load_trade_history", return_value=([], [])),
             patch.object(chart_service, "load_balance_history", return_value=([], [])),
-            patch.object(chart_service, "_fetch_candles", side_effect=lambda **options: (
-                [price_candle], list(candle_warnings), source, options["interval"]
-            )),
-            patch.object(chart_service, "_fetch_candles_from_dataset", return_value=([candle], [])),
-            patch.object(chart_service, "_fetch_candles_from_binance", side_effect=AssertionError("recalculation")),
+            patch.object(chart_service, "_fetch_candles_from_dataset",
+                         return_value=([] if missing else [candle], list(candle_warnings))),
         ):
-            return get_chart(period=period, interval="1m", indicators=True, end="2026-09-01T11:01:00Z", source=source)
+            return get_chart(period=period, interval="1m", indicators=True, end=end)
 
     def test_market_map_route_uses_the_configured_futures_symbol(self):
         self.assertEqual(self.build_payload(symbol=" ethusdt ")["symbol"], "ETHUSDT")
@@ -149,14 +146,19 @@ class StrategyChartTests(unittest.TestCase):
         self.assertEqual((payload["requested_interval"], payload["interval"]), ("1m", "5m"))
         self.assertEqual(payload["warnings"], [warning])
 
-    def test_binance_fallback_keeps_feed_warnings_but_not_interval_adjustment(self):
-        with (
-            patch.object(chart_service, "_fetch_candles_from_dataset", return_value=([], [])),
-            patch.object(chart_service, "_fetch_candles_from_binance", return_value=([], ["Feed unavailable."])),
-        ):
-            _, warnings, source, interval = chart_service._fetch_candles("auto", "BTCUSDT", 28 * 86_400_000, "5m", None)
-        self.assertEqual((source, interval), ("binance", "30m"))
-        self.assertEqual(warnings, ["Falling back to Binance candles.", "Feed unavailable."])
+    def test_missing_dataset_returns_empty_chart_without_a_fallback(self):
+        warning = "Local chart dataset unavailable: no CSV file was found."
+        payload = self.build_payload(missing=True, candle_warnings=(warning,))
+        self.assertEqual(payload["source"], "dataset")
+        self.assertEqual(payload["candles"], [])
+        self.assertEqual(payload["warnings"], [warning])
+
+    def test_live_chart_keeps_stale_dataset_with_a_warning(self):
+        with patch.object(chart_service, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime(2026, 9, 1, 12, tzinfo=UTC)
+            payload = self.build_payload(end=None)
+        self.assertEqual(len(payload["candles"]), 1)
+        self.assertTrue(any("Local chart candles are stale" in warning for warning in payload["warnings"]))
 
     def test_trade_markers_use_entry_time_and_keep_exit_details(self):
         markers = chart_service._build_markers({"trade_history": [{
@@ -208,13 +210,6 @@ class StrategyChartTests(unittest.TestCase):
         payload = self.build_payload(recorded=False)
         self.assertEqual(payload["indicator_source"], "strategy_decisions")
         self.assertEqual(payload["indicators"]["ema"][0]["value"], 77_410)
-
-    def test_binance_candles_keep_dataset_history_with_new_decisions(self):
-        self.recorder.observe(snapshot(), self.runtime)
-        self.recorder.flush(force=True)
-        payload = self.build_payload(source="binance")
-        self.assertEqual(payload["indicator_source"], "dataset+strategy_decisions")
-        self.assertEqual([point["value"] for point in payload["indicators"]["rsi"]], [90, 35])
 
     def test_legacy_history_without_recordings_is_still_returned(self):
         payload = self.build_payload()

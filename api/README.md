@@ -106,6 +106,6 @@ WebSocket payloads provide status/log updates; the frontend falls back to pollin
 
 ## Runtime Dependencies
 
-The API needs the same mounted SQLite database and YAML config as the bot, plus the same Redis command namespace. Chart behavior is controlled by `SCROOGE_CHART_SOURCE`, `SCROOGE_CHART_DATASET_PATH`, and related limits. Push behavior uses the `SCROOGE_PUSH_*` settings documented in `.env.example`.
+The API needs the same mounted SQLite database and YAML config as the bot, plus the same Redis command namespace. Chart candles come from the bot's local dataset, configured with `SCROOGE_CHART_DATASET_PATH` and `SCROOGE_CHART_DATASET_MAX_CANDLES`. Push behavior uses the `SCROOGE_PUSH_*` settings documented in `.env.example`.
 
 See [Runtime Storage](../docs/runtime-storage.md) and [Spot Treasury](../docs/spot-treasury.md) for state ownership and business semantics.

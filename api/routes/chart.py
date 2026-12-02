@@ -13,7 +13,6 @@ def get_chart(
     interval: str = Query(default="1m"),
     indicators: bool = Query(default=True),
     end: str | None = Query(default=None),
-    source: str | None = Query(default=None),
 ) -> dict[str, object]:
     try:
         payload = build_chart_payload(
@@ -22,7 +21,6 @@ def get_chart(
             interval=interval,
             include_indicators=indicators,
             end=end,
-            source=source,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

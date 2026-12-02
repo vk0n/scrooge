@@ -1,13 +1,9 @@
 from __future__ import annotations
 
 import csv
-import json
 import math
 import os
 import re
-import urllib.error
-import urllib.parse
-import urllib.request
 from bisect import bisect_right
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -20,11 +16,7 @@ from services.state_service import load_state
 from core.runtime_db import list_strategy_chart_snapshots
 
 
-BINANCE_FUTURES_KLINES_URL = os.getenv("SCROOGE_CHART_KLINES_URL", "https://fapi.binance.com/fapi/v1/klines")
-CHART_MAX_CANDLES = int(os.getenv("SCROOGE_CHART_MAX_CANDLES", "1500"))
 CHART_DATASET_MAX_CANDLES = int(os.getenv("SCROOGE_CHART_DATASET_MAX_CANDLES", "10000"))
-CHART_HTTP_TIMEOUT_SECONDS = float(os.getenv("SCROOGE_CHART_TIMEOUT_SECONDS", "10"))
-CHART_SOURCE_DEFAULT = os.getenv("SCROOGE_CHART_SOURCE", "auto").strip().lower()
 CHART_DATASET_PATH = os.getenv("SCROOGE_CHART_DATASET_PATH", "").strip()
 
 _INTERVAL_TO_MS: dict[str, int] = {
@@ -172,13 +164,6 @@ def _resolve_chart_interval(period_ms: int, requested_interval: str, max_candles
     return resolved_interval
 
 
-def _parse_chart_source(source: str | None) -> str:
-    raw = (source or CHART_SOURCE_DEFAULT or "auto").strip().lower()
-    if raw not in {"auto", "binance", "dataset"}:
-        raise ValueError("Unsupported chart source. Use auto, dataset, or binance.")
-    return raw
-
-
 def _resolve_dataset_file_path() -> tuple[Path | None, list[str]]:
     warnings: list[str] = []
     candidates: list[Path] = []
@@ -208,7 +193,7 @@ def _resolve_dataset_file_path() -> tuple[Path | None, list[str]]:
         if candidate.exists() and candidate.is_file():
             return candidate, warnings
 
-    warnings.append("Dataset source requested, but no dataset CSV file was found.")
+    warnings.append("Local chart dataset unavailable: no CSV file was found.")
     return None, warnings
 
 
@@ -611,175 +596,6 @@ def _fetch_candles_from_dataset(
     return _rows_to_candles(ranged), warnings
 
 
-def _fetch_candles_from_binance(symbol: str, period_ms: int, interval: str, end_ms: int | None = None) -> tuple[list[dict[str, Any]], list[str]]:
-    warnings: list[str] = []
-
-    interval_ms = _parse_interval_to_ms(interval)
-    requested = max(20, math.ceil(period_ms / interval_ms))
-    limit = min(CHART_MAX_CANDLES, requested)
-
-    if limit < requested:
-        warnings.append(
-            f"Requested {requested} candles, truncated to {limit} due to CHART_MAX_CANDLES={CHART_MAX_CANDLES}."
-        )
-
-    params: dict[str, Any] = {
-        "symbol": symbol,
-        "interval": interval,
-        "limit": limit,
-    }
-    if end_ms is not None:
-        start_ms = max(0, end_ms - period_ms)
-        params["startTime"] = int(start_ms)
-        params["endTime"] = int(end_ms)
-
-    query = urllib.parse.urlencode(params)
-    url = f"{BINANCE_FUTURES_KLINES_URL}?{query}"
-
-    try:
-        with urllib.request.urlopen(url, timeout=CHART_HTTP_TIMEOUT_SECONDS) as response:
-            raw_payload = response.read().decode("utf-8")
-    except urllib.error.URLError as exc:
-        warnings.append(f"Failed to fetch candles from Binance: {exc}")
-        return [], warnings
-    except TimeoutError:
-        warnings.append("Timed out while fetching candles from Binance.")
-        return [], warnings
-
-    try:
-        rows = json.loads(raw_payload)
-    except json.JSONDecodeError:
-        warnings.append("Malformed Binance candles response.")
-        return [], warnings
-
-    if not isinstance(rows, list):
-        warnings.append("Unexpected Binance candles payload shape.")
-        return [], warnings
-
-    candles: list[dict[str, Any]] = []
-    for row in rows:
-        if not isinstance(row, list) or len(row) < 6:
-            continue
-        ts_ms = _parse_time_to_ms(row[0])
-        open_price = _to_float(row[1])
-        high_price = _to_float(row[2])
-        low_price = _to_float(row[3])
-        close_price = _to_float(row[4])
-        volume = _to_float(row[5])
-        if ts_ms is None or None in (open_price, high_price, low_price, close_price, volume):
-            continue
-        candles.append(
-            {
-                "time": _iso_from_ts_ms(ts_ms),
-                "ts_ms": ts_ms,
-                "open": open_price,
-                "high": high_price,
-                "low": low_price,
-                "close": close_price,
-                "volume": volume,
-            }
-        )
-
-    if not candles:
-        warnings.append("No valid candles returned from Binance.")
-    return candles, warnings
-
-
-def _fetch_candles(
-    source: str,
-    symbol: str,
-    period_ms: int,
-    interval: str,
-    end_ms: int | None,
-) -> tuple[list[dict[str, Any]], list[str], str, str]:
-    if source == "dataset":
-        candles, warnings = _fetch_candles_from_dataset(symbol=symbol, period_ms=period_ms, interval=interval, end_ms=end_ms)
-        return candles, warnings, "dataset", interval
-
-    if source == "binance":
-        candles, warnings = _fetch_candles_from_binance(symbol=symbol, period_ms=period_ms, interval=interval, end_ms=end_ms)
-        return candles, warnings, "binance", interval
-
-    # auto
-    dataset_candles, dataset_warnings = _fetch_candles_from_dataset(
-        symbol=symbol,
-        period_ms=period_ms,
-        interval=interval,
-        end_ms=end_ms,
-    )
-    dataset_is_stale = False
-    if dataset_candles:
-        if end_ms is None:
-            interval_ms = _parse_interval_to_ms(interval)
-            stale_after_ms = max(interval_ms * 3, _INTERVAL_TO_MS["1m"] * 5)
-            dataset_last_ts_ms = int(dataset_candles[-1]["ts_ms"])
-            now_ms = int(datetime.now(UTC).timestamp() * 1000)
-            if (now_ms - dataset_last_ts_ms) <= stale_after_ms:
-                return dataset_candles, dataset_warnings, "dataset", interval
-            dataset_is_stale = True
-        else:
-            return dataset_candles, dataset_warnings, "dataset", interval
-
-    warnings = list(dataset_warnings)
-    if dataset_is_stale and end_ms is None:
-        warnings.append("Dataset candles look stale for live view; falling back to Binance candles.")
-    else:
-        warnings.append("Falling back to Binance candles.")
-    fallback_interval = _resolve_chart_interval(
-        period_ms=period_ms,
-        requested_interval=interval,
-        max_candles=CHART_MAX_CANDLES,
-    )
-    binance_candles, binance_warnings = _fetch_candles_from_binance(
-        symbol=symbol,
-        period_ms=period_ms,
-        interval=fallback_interval,
-        end_ms=end_ms,
-    )
-    warnings.extend(binance_warnings)
-    if not binance_candles and dataset_candles:
-        warnings.append("Binance candles unavailable; using stale dataset candles instead.")
-        return dataset_candles, warnings, "dataset", interval
-    return binance_candles, warnings, "binance", fallback_interval
-
-
-def _ema(values: list[float], period: int) -> list[float | None]:
-    if not values:
-        return []
-    if period < 1:
-        return [None for _ in values]
-    output: list[float | None] = [None for _ in values]
-    if len(values) < period:
-        return output
-
-    seed = sum(values[:period]) / period
-    output[period - 1] = seed
-    alpha = 2 / (period + 1)
-    ema_value = seed
-    for idx in range(period, len(values)):
-        ema_value = (values[idx] - ema_value) * alpha + ema_value
-        output[idx] = ema_value
-    return output
-
-
-def _bollinger(values: list[float], period: int, std_mult: float) -> tuple[list[float | None], list[float | None], list[float | None]]:
-    upper: list[float | None] = [None for _ in values]
-    middle: list[float | None] = [None for _ in values]
-    lower: list[float | None] = [None for _ in values]
-    if period < 1 or len(values) < period:
-        return upper, middle, lower
-
-    for idx in range(period - 1, len(values)):
-        window = values[idx - period + 1 : idx + 1]
-        mean = sum(window) / period
-        variance = sum((point - mean) ** 2 for point in window) / period
-        std = math.sqrt(variance)
-        middle[idx] = mean
-        upper[idx] = mean + std_mult * std
-        lower[idx] = mean - std_mult * std
-    return upper, middle, lower
-
-
 def _rsi(values: list[float], period: int) -> list[float | None]:
     output: list[float | None] = [None for _ in values]
     if period < 1 or len(values) <= period:
@@ -842,47 +658,6 @@ def _build_indicator_spec(config: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _align_series_to_times(
-    source_times_ms: list[int],
-    source_values: list[float | None],
-    target_times_ms: list[int],
-) -> list[float | None]:
-    aligned: list[float | None] = []
-    source_index = 0
-    current_value: float | None = None
-    source_count = min(len(source_times_ms), len(source_values))
-    for target_ts_ms in target_times_ms:
-        while source_index < source_count and source_times_ms[source_index] <= target_ts_ms:
-            current_value = source_values[source_index]
-            source_index += 1
-        aligned.append(current_value)
-    return aligned
-
-
-def _build_indicators(candles: list[dict[str, Any]], indicator_spec: dict[str, Any] | None = None) -> dict[str, Any]:
-    closes = [float(candle["close"]) for candle in candles]
-    times = [str(candle["time"]) for candle in candles]
-    spec = indicator_spec or _build_indicator_spec({})
-    ema_period = int(spec["ema"]["period"])
-    rsi_period = int(spec["rsi"]["period"])
-    bollinger_period = int(spec["bollinger"]["period"])
-    bollinger_std_mult = float(spec["bollinger"]["std_mult"])
-
-    ema_values = _ema(closes, period=ema_period)
-    bb_upper, bb_middle, bb_lower = _bollinger(closes, period=bollinger_period, std_mult=bollinger_std_mult)
-    rsi_values = _rsi(closes, period=rsi_period)
-
-    return {
-        "ema": _points_from_series(times, ema_values),
-        "bollinger": {
-            "upper": _points_from_series(times, bb_upper),
-            "middle": _points_from_series(times, bb_middle),
-            "lower": _points_from_series(times, bb_lower),
-        },
-        "rsi": _points_from_series(times, rsi_values),
-    }
-
-
 def _build_indicators_from_candle_fields(candles: list[dict[str, Any]]) -> dict[str, Any]:
     if not candles:
         return {}
@@ -938,105 +713,6 @@ def _merge_indicator_history(history: dict[str, Any], recorded: dict[str, Any]) 
             for band in ("upper", "middle", "lower")
         },
     }
-
-
-def _build_strategy_fallback_indicators(
-    symbol: str,
-    config: dict[str, Any],
-    target_candles: list[dict[str, Any]],
-    period_ms: int,
-    end_ms: int | None,
-) -> tuple[dict[str, Any], list[str]]:
-    if not target_candles:
-        return {}, []
-
-    indicator_spec = _build_indicator_spec(config)
-    target_times = [str(candle["time"]) for candle in target_candles]
-    target_times_ms = [int(candle["ts_ms"]) for candle in target_candles if candle.get("ts_ms") is not None]
-    if not target_times_ms:
-        return {}, []
-
-    warnings: list[str] = []
-    indicators: dict[str, Any] = {}
-    effective_end_ms = end_ms if end_ms is not None else target_times_ms[-1]
-
-    ema_spec = indicator_spec["ema"]
-    rsi_spec = indicator_spec["rsi"]
-    bollinger_spec = indicator_spec["bollinger"]
-
-    big_interval = str(ema_spec["interval"])
-    big_interval_ms = _parse_interval_to_ms(big_interval)
-    big_warmup_candles = max(int(ema_spec["period"]), int(rsi_spec["period"]) + 1)
-    big_candles, big_warnings = _fetch_candles_from_binance(
-        symbol=symbol,
-        period_ms=period_ms + big_warmup_candles * big_interval_ms,
-        interval=big_interval,
-        end_ms=effective_end_ms,
-    )
-    warnings.extend(big_warnings)
-    if big_candles:
-        big_closes = [float(candle["close"]) for candle in big_candles]
-        big_times_ms = [int(candle["ts_ms"]) for candle in big_candles]
-        ema_values = _align_series_to_times(
-            source_times_ms=big_times_ms,
-            source_values=_ema(big_closes, period=int(ema_spec["period"])),
-            target_times_ms=target_times_ms,
-        )
-        rsi_values = _align_series_to_times(
-            source_times_ms=big_times_ms,
-            source_values=_rsi(big_closes, period=int(rsi_spec["period"])),
-            target_times_ms=target_times_ms,
-        )
-        if any(value is not None for value in ema_values):
-            indicators["ema"] = _points_from_series(target_times, ema_values)
-        if any(value is not None for value in rsi_values):
-            indicators["rsi"] = _points_from_series(target_times, rsi_values)
-
-    medium_interval = str(bollinger_spec["interval"])
-    medium_interval_ms = _parse_interval_to_ms(medium_interval)
-    medium_warmup_candles = int(bollinger_spec["period"])
-    medium_candles, medium_warnings = _fetch_candles_from_binance(
-        symbol=symbol,
-        period_ms=period_ms + medium_warmup_candles * medium_interval_ms,
-        interval=medium_interval,
-        end_ms=effective_end_ms,
-    )
-    warnings.extend(medium_warnings)
-    if medium_candles:
-        medium_closes = [float(candle["close"]) for candle in medium_candles]
-        medium_times_ms = [int(candle["ts_ms"]) for candle in medium_candles]
-        bb_upper_values, bb_middle_values, bb_lower_values = _bollinger(
-            medium_closes,
-            period=int(bollinger_spec["period"]),
-            std_mult=float(bollinger_spec["std_mult"]),
-        )
-        aligned_upper = _align_series_to_times(
-            source_times_ms=medium_times_ms,
-            source_values=bb_upper_values,
-            target_times_ms=target_times_ms,
-        )
-        aligned_middle = _align_series_to_times(
-            source_times_ms=medium_times_ms,
-            source_values=bb_middle_values,
-            target_times_ms=target_times_ms,
-        )
-        aligned_lower = _align_series_to_times(
-            source_times_ms=medium_times_ms,
-            source_values=bb_lower_values,
-            target_times_ms=target_times_ms,
-        )
-        if any(
-            value is not None
-            for series in (aligned_upper, aligned_middle, aligned_lower)
-            for value in series
-        ):
-            indicators["bollinger"] = {
-                "upper": _points_from_series(target_times, aligned_upper),
-                "middle": _points_from_series(target_times, aligned_middle),
-                "lower": _points_from_series(target_times, aligned_lower),
-            }
-
-    return indicators, warnings
 
 
 def _build_recorded_strategy_indicators(
@@ -1423,7 +1099,6 @@ def build_chart_payload(
     interval: str,
     include_indicators: bool = True,
     end: str | None = None,
-    source: str | None = None,
 ) -> dict[str, Any]:
     warnings: list[str] = []
     config: dict[str, Any] = {}
@@ -1460,18 +1135,11 @@ def build_chart_payload(
     if not resolved_symbol:
         resolved_symbol = "BTCUSDT"
 
-    resolved_source = _parse_chart_source(source)
     period_ms = _parse_period_to_ms(period)
-    if resolved_source == "dataset":
-        max_candles_for_source = CHART_DATASET_MAX_CANDLES
-    elif resolved_source == "binance":
-        max_candles_for_source = CHART_MAX_CANDLES
-    else:
-        max_candles_for_source = max(CHART_DATASET_MAX_CANDLES, CHART_MAX_CANDLES)
-    resolved_interval = _resolve_chart_interval(
+    interval_used = _resolve_chart_interval(
         period_ms=period_ms,
         requested_interval=interval,
-        max_candles=max_candles_for_source,
+        max_candles=CHART_DATASET_MAX_CANDLES,
     )
 
     end_ms = None
@@ -1480,17 +1148,20 @@ def build_chart_payload(
         if end_ms is None:
             raise ValueError("Invalid end format. Use ISO datetime or unix timestamp.")
 
-    candles, candle_warnings, source_used, interval_used = _fetch_candles(
-        source=resolved_source,
+    candles, candle_warnings = _fetch_candles_from_dataset(
         symbol=resolved_symbol,
         period_ms=period_ms,
-        interval=resolved_interval,
+        interval=interval_used,
         end_ms=end_ms,
     )
     warnings.extend(candle_warnings)
 
     range_start_ms = candles[0]["ts_ms"] if candles else None
     range_end_ms = candles[-1]["ts_ms"] if candles else None
+    if end_ms is None and range_end_ms is not None:
+        stale_after_ms = max(3 * _parse_interval_to_ms(interval_used), 5 * _INTERVAL_TO_MS["1m"])
+        if int(datetime.now(UTC).timestamp() * 1000) - range_end_ms > stale_after_ms:
+            warnings.append("Local chart candles are stale. Showing the latest recorded candles.")
 
     open_position = _normalize_open_position(state_for_chart.get("position"))
     current_levels = _build_current_levels(open_position)
@@ -1519,24 +1190,7 @@ def build_chart_payload(
 
     if include_indicators and candles:
         recorded_indicators = indicators
-        indicator_candles = candles
-        if source_used != "dataset":
-            dataset_indicator_candles, dataset_indicator_warnings = _fetch_candles_from_dataset(
-                symbol=resolved_symbol,
-                period_ms=period_ms,
-                interval=interval_used,
-                end_ms=range_end_ms,
-            )
-            for warning in dataset_indicator_warnings:
-                if warning not in warnings:
-                    warnings.append(warning)
-            if dataset_indicator_candles:
-                indicator_candles = [
-                    candle for candle in dataset_indicator_candles
-                    if range_start_ms <= candle["ts_ms"] <= range_end_ms
-                ]
-
-        historical_indicators = _build_indicators_from_candle_fields(indicator_candles)
+        historical_indicators = _build_indicators_from_candle_fields(candles)
         indicators = _merge_indicator_history(historical_indicators, recorded_indicators)
         if recorded_indicators:
             if indicators != recorded_indicators:
@@ -1565,8 +1219,7 @@ def build_chart_payload(
         "symbol": resolved_symbol,
         "interval": interval_used,
         "requested_interval": interval,
-        "source": source_used,
-        "requested_source": resolved_source,
+        "source": "dataset",
         "period": period,
         "candles": public_candles,
         "markers": markers,

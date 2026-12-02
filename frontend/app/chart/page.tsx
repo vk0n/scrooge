@@ -34,8 +34,6 @@ type ChartPayload = {
   symbol: string;
   interval: string;
   requested_interval?: string;
-  source?: string;
-  requested_source?: string;
   period: string;
   candles: Candle[];
   rsi_levels?: {
@@ -261,7 +259,6 @@ const CHART_WINDOWS = [
   { label: "3M", period: "12w", interval: "4h" },
   { label: "1Y", period: "52w", interval: "1d" },
 ];
-const SOURCE_OPTIONS = ["auto", "dataset", "binance"] as const;
 const POLL_MS = 15000;
 const MINUTE_MS = 60000;
 const WS_RECONNECT_MS = 5000;
@@ -897,9 +894,7 @@ function ChartContent(): JSX.Element {
   const [windowIndex, setWindowIndex] = useState(2);
   const { period, interval } = CHART_WINDOWS[windowIndex];
   const windowMs = parsePeriodMs(period);
-  const [source, setSource] = useState<string>("auto");
   const [includeIndicators, setIncludeIndicators] = useState<boolean>(true);
-  const [settingsExpanded, setSettingsExpanded] = useState(false);
   const [following, setFollowing] = useState(true);
   const [historyMessage, setHistoryMessage] = useState("");
   const [chartsExpanded, setChartsExpanded] = useState<boolean>(false);
@@ -913,7 +908,7 @@ function ChartContent(): JSX.Element {
   const [error, setError] = useState<string | null>(null);
   const isHistorical = !following;
   const chartQuery = new URLSearchParams({
-    period, interval, source, indicators: String(includeIndicators),
+    period, interval, indicators: String(includeIndicators),
   }).toString();
   const data = response?.query === chartQuery ? response.payload : null;
   const intervalAdjusted = Boolean(data?.requested_interval && data.requested_interval !== data.interval);
@@ -1336,7 +1331,7 @@ function ChartContent(): JSX.Element {
         ? liveChartRange(chartEndMs, span)
         : previousRange;
       visibleXRangeRef.current = shownRange;
-      const chartRevisionKey = `${data.symbol}:${data.interval}:${period}:${source}`;
+      const chartRevisionKey = `${data.symbol}:${data.interval}:${period}`;
       const currentLevels = followLiveRef.current ? data.current_levels : [];
       const priceShapes = buildCurrentLevelShapes(currentLevels, null);
       const dateRange = (range: ChartRange) => range.map((date) => new Date(date).toISOString().slice(0, 23));
@@ -1732,7 +1727,7 @@ function ChartContent(): JSX.Element {
       cancelled = true;
       viewportRef.current = null;
     };
-  }, [compactChartUi, data, includeIndicators, period, source, windowMs, hasRsi, rsiTitle, rsiCaption, ensurePlotly, loadEarlier]);
+  }, [compactChartUi, data, includeIndicators, period, windowMs, hasRsi, rsiTitle, rsiCaption, ensurePlotly, loadEarlier]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1815,29 +1810,16 @@ function ChartContent(): JSX.Element {
             <button
               type="button"
               className="market-map-tool"
-              aria-expanded={settingsExpanded}
-              aria-controls="market-map-settings"
-              onClick={() => setSettingsExpanded((open) => !open)}
+              aria-pressed={includeIndicators}
+              onClick={() => setIncludeIndicators((visible) => !visible)}
             >
-              Layers
+              Indicators
             </button>
             <button type="button" className="market-map-tool" onClick={() => setChartsExpanded((open) => !open)}>
               {chartsExpanded ? "Exit fullscreen" : "Fullscreen"}
             </button>
           </div>
         </header>
-        <div className="market-map-settings" id="market-map-settings" hidden={!settingsExpanded}>
-          <label className="market-map-feed">
-            Feed
-            <select value={source} onChange={(event) => setSource(event.target.value)}>
-              {SOURCE_OPTIONS.map((option) => <option key={option} value={option}>{option}</option>)}
-            </select>
-          </label>
-          <label className="market-map-indicators">
-            <input type="checkbox" checked={includeIndicators} onChange={(event) => setIncludeIndicators(event.target.checked)} />
-            Show indicators
-          </label>
-        </div>
 
         <div className="market-map-toolbar">
           <div className="market-map-timeframes" role="group" aria-label="Chart timeframe">
