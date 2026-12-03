@@ -156,9 +156,18 @@ docker compose run --rm --no-deps --workdir /app bot python -m bot.spot_inventor
   --asset GRAM --repair-id fee-20261203-gram --max-shortfall 0.25 --max-extra-usdt 1 --apply
 ```
 
-The command prices both bounded fill-or-kill orders before selling. It then sizes the BUY from the confirmed SELL and rounds it **up** to a valid lot so the net inventory reaches the unchanged Target. It checks the protected inventory floor, the operator's additional USDT budget, and Spendable Cash. The Ledger keeps actual fills and cash movements without changing the owner-funded benchmark or counting the repair as a manual or Bargain result. Do not round ledger quantities or create phantom transactions to remove dust.
+The command prices both bounded fill-or-kill orders before selling. It then sizes the BUY from the confirmed SELL and rounds it **up** to a valid lot. Only the net quantity needed to reach the unchanged Target joins the managed Stack. The surplus stays unmanaged on Binance and is shown separately in Policy. The Ledger keeps the full fill and cash movement without changing the owner-funded benchmark or counting the repair as a manual or Bargain result. Already settled repairs are not reclassified. Do not round ledger quantities or create phantom trades to remove dust.
 
 The two orders are not atomic. If interrupted, use the **same repair ID** to inspect or resume; it will not sell again. If a BUY is confirmed to have no fills, preview and then explicitly apply with `--retry-buy` to retry only that leg. Do not start another repair while the previous one is unresolved. Start the live bot again after confirming `restored` or `already_at_target`, or after explicitly reconciling the outstanding operation.
+
+To reclassify surplus already included in the managed Stack, use the same module with `--reclassify-surplus` instead of the trading options. Example with the live bot stopped:
+
+```bash
+docker compose run --rm --no-deps --workdir /app bot python -m bot.spot_inventory_repair \
+  --asset FIL --repair-id unmanaged-20261203-fil --reclassify-surplus 0.01
+```
+
+The supplied amount is a safety ceiling, not the amount to subtract. The preview computes the exact recorded `Stack - Target`. Add `--apply` only after checking the preview. This appends one idempotent Ledger entry, leaves the real Binance balance and USDT untouched, and never places orders. Use a separate repair ID for each asset.
 
 ## Time And Presentation
 

@@ -17,7 +17,7 @@ from bot.spot_execution import (
     SpotOrderValidationError,
 )
 from bot.spot_reconciliation import register_corrective_sell, register_duplicate_buy
-from bot.spot_inventory_repair import InventoryRepair
+from bot.spot_inventory_repair import InventoryRepair, reclassify_surplus
 from core.runtime_db import (
     apply_spot_swing_cash_retention,
     append_spot_swing_execution,
@@ -263,7 +263,9 @@ class SpotExecutionTests(unittest.TestCase):
 
         result = repair.run(apply=True)
         self.assertEqual(result["status"], "restored")
-        self.assertGreaterEqual(result["stack"], Decimal("1.0024"))
+        self.assertAlmostEqual(float(result["stack"]), 1.0024)
+        self.assertGreater(result["unmanaged_from_this_buy"], 0)
+        self.assertAlmostEqual(float(result["binance_free"] - result["stack"]), float(result["unmanaged_from_this_buy"]))
         self.assertEqual([order["side"] for order in client.orders], ["SELL", "BUY"])
         self.assertTrue(all(order["timeInForce"] == "FOK" for order in client.orders))
         self.assertEqual(repair.run(apply=True)["status"], "restored")
@@ -271,9 +273,20 @@ class SpotExecutionTests(unittest.TestCase):
         snapshot, _ = portfolio_service.load_portfolio_snapshot()
         asset = next(row for row in snapshot["holdings"] if row["asset_symbol"] == "BTC")
         self.assertEqual(asset["target_quantity"], 1.0024)
+        self.assertAlmostEqual(asset["quantity"], 1.0024)
+        self.assertAlmostEqual(asset["binance_quantity"], 1.0024)
+        self.assertAlmostEqual(asset["binance_repair_surplus_quantity"], float(client.asset) - 1.0024)
+        self.assertAlmostEqual(asset["binance_unexplained_custody_variance"], 0)
         self.assertEqual(asset["manual_realized_gain"], 0)
         self.assertEqual(snapshot["summary"]["invested_capital"], 92)
         self.assertAlmostEqual(snapshot["summary"]["dry_powder"], float(client.cash))
+        entries = list_portfolio_transactions(asset_symbol="BTC", path=self.db_path)
+        receipt = next(row for row in entries if row.get("inventory_repair_id") and row["tx_type"] == "buy")
+        self.assertAlmostEqual(receipt["quantity"], float(Decimal(client.orders[1]["quantity"]) * Decimal("0.999")))
+        self.assertAlmostEqual(
+            receipt["quantity"],
+            receipt["inventory_repair_managed_quantity"] + receipt["inventory_repair_unmanaged_quantity"],
+        )
 
     def test_inventory_repair_checks_buy_budget_before_selling(self):
         client = RepairSpotClient()
@@ -288,8 +301,79 @@ class SpotExecutionTests(unittest.TestCase):
         portfolio_service.update_portfolio_asset_policy(
             "BTC", {"target_quantity": 0.9999, "minimum_holding_pct": 50, "trading_objective": "accumulate_cash"},
         )
-        self.assertEqual(repair.run(apply=True)["status"], "already_at_target")
+        client.asset = Decimal("1.01")
+        result = repair.run(apply=True)
+        self.assertEqual(result["status"], "already_at_target")
+        self.assertEqual(result["unexplained_custody_delta"], Decimal("0.01"))
         self.assertEqual(client.orders, [])
+
+    def test_inventory_repair_excludes_surplus_larger_than_one_step(self):
+        client = RepairSpotClient()
+        repair = self._inventory_repair(client)
+        rates = client.v3_get_account_commission()
+        rates["standardCommission"]["taker"] = "0.02"
+        with patch.object(client, "v3_get_account_commission", return_value=rates):
+            result = repair.run(apply=True)
+        self.assertEqual(result["status"], "restored")
+        self.assertAlmostEqual(float(result["stack"]), 1.0024)
+        self.assertGreater(result["known_unmanaged_surplus"], result["lot_step"])
+        self.assertAlmostEqual(float(result["unexplained_custody_delta"]), 0)
+        self.assertEqual(repair.run()["status"], "restored")
+
+    def test_inventory_reclassification_leaves_real_balances_and_cost_flow_unchanged(self):
+        for asset, target, managed, exchange, maximum, expected in (
+            ("DOLO", 20000, "20000.35", "20000.35", "0.35", "0.35"),
+            ("FIL", 1000, "1000.00562", "1000.00562096", "0.01", "0.00562"),
+        ):
+            with self.subTest(asset=asset):
+                portfolio_service.create_portfolio_transaction({
+                    "tx_type": "deposit", "asset_symbol": asset, "quantity": float(managed),
+                    "price": 1, "custody_location": "binance",
+                })
+                portfolio_service.update_portfolio_asset_policy(
+                    asset, {"target_quantity": target, "minimum_holding_pct": 50, "trading_objective": "accumulate_cash"},
+                )
+                client = RepairSpotClient()
+                account = {"balances": [{"asset": asset, "free": exchange, "locked": "0"}]}
+                settings = {"asset": asset, "repair_id": f"surplus-{asset}", "max_surplus": Decimal(maximum)}
+                before, _ = portfolio_service.load_portfolio_snapshot()
+                with patch.object(client, "get_account", return_value=account):
+                    preview = reclassify_surplus(client, self.db_path, **settings)
+                    self.assertEqual(preview["status"], "reclassification_preview")
+                    self.assertEqual(preview["unmanaged_quantity"], Decimal(expected))
+                    actual = reclassify_surplus(client, self.db_path, **settings, apply=True)
+                    replay = reclassify_surplus(client, self.db_path, **settings, apply=True)
+
+                self.assertEqual(actual["status"], "reclassified")
+                self.assertEqual(replay["status"], "already_reclassified")
+                self.assertEqual(actual["transaction_id"], replay["transaction_id"])
+                self.assertFalse(client.orders)
+                after, _ = portfolio_service.load_portfolio_snapshot()
+                holding = next(row for row in after["holdings"] if row["asset_symbol"] == asset)
+                self.assertEqual(holding["quantity"], target)
+                self.assertEqual(holding["target_quantity"], target)
+                self.assertAlmostEqual(holding["inventory_repair_unmanaged_quantity"], float(expected))
+                self.assertEqual(after["summary"]["invested_capital"], before["summary"]["invested_capital"])
+                self.assertEqual(after["summary"]["dry_powder"], before["summary"]["dry_powder"])
+                ledger, _ = list_ledger_entries(scope="treasury", path=self.db_path)
+                self.assertEqual(sum(row.get("code") == "treasury_inventory_reclassified"
+                                     and asset in row["message"] for row in ledger), 1)
+
+    def test_inventory_reclassification_rejects_larger_surplus_and_binance_shortfall(self):
+        portfolio_service.update_portfolio_asset_policy(
+            "BTC", {"target_quantity": 0.99, "minimum_holding_pct": 50, "trading_objective": "accumulate_cash"},
+        )
+        client = RepairSpotClient()
+        settings = {"asset": "BTC", "repair_id": "surplus-btc"}
+        with self.assertRaisesRegex(ValueError, "exceeds the approved maximum"):
+            reclassify_surplus(client, self.db_path, **settings, max_surplus=Decimal("0.001"), apply=True)
+        client.asset = Decimal("0.999")
+        with self.assertRaisesRegex(ValueError, "does not cover recorded custody"):
+            reclassify_surplus(client, self.db_path, **settings, max_surplus=Decimal("0.01"), apply=True)
+        self.assertFalse(client.orders)
+        self.assertFalse(any(
+            row.get("inventory_repair_reclassification") for row in list_portfolio_transactions(path=self.db_path)
+        ))
 
     def test_inventory_repair_retries_only_buy_after_confirmed_expiry(self):
         client = RepairSpotClient(expire_buy=True)

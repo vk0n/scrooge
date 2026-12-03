@@ -220,6 +220,8 @@ type PortfolioHolding = {
   exchange_binance_locked_quantity: number;
   exchange_binance_total_quantity: number;
   binance_custody_variance: number;
+  binance_repair_surplus_quantity?: number;
+  binance_unexplained_custody_variance?: number;
   target_delta_quantity: number | null;
   target_delta_pct: number | null;
   initial_quantity: number;
@@ -266,6 +268,7 @@ type PortfolioTransaction = {
   source_custody: CustodyLocation | null;
   destination_custody: CustodyLocation | null;
   spot_quote_leg?: boolean;
+  inventory_repair_reclassification?: boolean;
   swing_id?: string | null;
   office_transfer_direction?: "to_office" | "from_office" | null;
 };
@@ -1812,6 +1815,8 @@ function AssetPolicyPanel({
   const [saving, setSaving] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<boolean>(false);
+  const repairSurplus = holding.binance_repair_surplus_quantity ?? 0;
+  const unexplainedCustodyVariance = holding.binance_unexplained_custody_variance ?? holding.binance_custody_variance;
   const inventoryMessage = holding.amount_below_protected_floor > 0
     ? `Current Holding is ${formatNumber(holding.amount_below_protected_floor, 8)} ${holding.asset_symbol} below the Protected Floor.`
     : holding.amount_above_protected_floor <= 0
@@ -1929,9 +1934,14 @@ function AssetPolicyPanel({
             Policy inventory remains visible, but execution inventory requires a fresh Binance Spot snapshot.
           </p>
         ) : null}
-        {holding.sellable_inventory_is_exchange_verified && Math.abs(holding.binance_custody_variance) > 0.00000001 ? (
+        {holding.sellable_inventory_is_exchange_verified && repairSurplus > 0.00000001 ? (
+          <p className="treasury-inventory-basis">
+            Repair surplus: {formatNumber(repairSurplus, 8)} {holding.asset_symbol} outside the managed Stack.
+          </p>
+        ) : null}
+        {holding.sellable_inventory_is_exchange_verified && Math.abs(unexplainedCustodyVariance) > 0.00000001 ? (
           <p className="treasury-inventory-basis treasury-inventory-basis-warning">
-            Reconciliation needed: exchange total differs from recorded Binance custody by {formatNumber(holding.binance_custody_variance, 8)} {holding.asset_symbol}.
+            Reconciliation needed: unexplained Binance custody difference of {formatNumber(unexplainedCustodyVariance, 8)} {holding.asset_symbol}.
           </p>
         ) : null}
         <form className="treasury-policy-form" onSubmit={(event) => void submitPolicy(event)}>
@@ -2878,6 +2888,7 @@ function AssetLedger({
                         : "Asset accumulation"
                       : transactionLabel(transaction.tx_type);
               const canVoid = transaction.source === "manual";
+              const reclassified = transaction.inventory_repair_reclassification === true;
               return (
                 <article
                   key={entry.entry_id}
@@ -2885,8 +2896,8 @@ function AssetLedger({
                 >
                   <span className={isCashEntry
                     ? signedToneClass(entry.free_cash_delta, "treasury-ledger-cash-delta")
-                    : transactionToneClass(transaction.tx_type)}>
-                    {isCashEntry ? formatSignedCurrency(entry.free_cash_delta) : transactionLabel(transaction.tx_type)}
+                    : reclassified ? "treasury-ledger-type" : transactionToneClass(transaction.tx_type)}>
+                    {isCashEntry ? formatSignedCurrency(entry.free_cash_delta) : reclassified ? "Unmanaged" : transactionLabel(transaction.tx_type)}
                   </span>
                   <span className="treasury-ledger-main">
                     <span className="treasury-ledger-entry">

@@ -134,6 +134,9 @@ def spot_order_presentation_message(transaction: dict[str, Any]) -> str:
     lead = f"I {verb} {quantity} {asset}{price_suffix} on Binance Spot."
 
     if transaction.get("inventory_repair_id"):
+        unmanaged = float(transaction.get("inventory_repair_unmanaged_quantity") or 0.0)
+        if unmanaged > 0:
+            return f"{lead} Inventory repair; Target unchanged. {_number(unmanaged)} {asset} remains unmanaged."
         return f"{lead} Inventory repair; Target unchanged."
     if source in {"strategy", "binance_strategy"}:
         return f"{lead} {_strategy_reason(reason)}"
@@ -234,6 +237,13 @@ def treasury_transaction_presentation(transaction: dict[str, Any]) -> tuple[str,
     price = transaction.get("price")
     source = str(transaction.get("source") or "manual").strip().lower()
     venue_prefix = "Binance Spot " if source.startswith("binance_") else ""
+
+    if transaction.get("inventory_repair_reclassification"):
+        return (
+            "treasury_inventory_reclassified",
+            "neutral",
+            f"Reclassified {quantity} {asset} as unmanaged on Binance. No order or transfer was made.",
+        )
 
     office_direction = str(transaction.get("office_transfer_direction") or "").strip().lower()
     if office_direction in {"to_office", "from_office"}:

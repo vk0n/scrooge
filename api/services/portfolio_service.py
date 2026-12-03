@@ -204,6 +204,7 @@ def _empty_bucket(asset_symbol: str, quote_symbol: str, custody_location: str) -
         "custody_location": custody_location,
         "quantity": 0.0,
         "cost_basis": 0.0,
+        "inventory_repair_unmanaged_quantity": 0.0,
     }
 
 
@@ -218,6 +219,14 @@ def _apply_transaction(bucket: dict[str, Any], transaction: dict[str, Any]) -> N
     current_quantity = float(bucket["quantity"])
     current_cost = float(bucket["cost_basis"])
 
+    if tx_type == "buy" and transaction.get("inventory_repair_id"):
+        managed = _as_float(transaction.get("inventory_repair_managed_quantity"))
+        if managed is not None:
+            managed = min(quantity, max(0.0, managed))
+            bucket["inventory_repair_unmanaged_quantity"] += quantity - managed
+            fee_amount *= managed / quantity if quantity > 0 else 0.0
+            quantity = managed
+
     if tx_type in {"buy", "deposit", "adjustment"}:
         bucket["quantity"] = current_quantity + quantity
         effective_price = price
@@ -231,6 +240,8 @@ def _apply_transaction(bucket: dict[str, Any], transaction: dict[str, Any]) -> N
         return
 
     if tx_type in {"sell", "withdraw"}:
+        if tx_type == "withdraw" and transaction.get("inventory_repair_reclassification"):
+            bucket["inventory_repair_unmanaged_quantity"] += quantity
         average_cost = current_cost / current_quantity if current_quantity > 0 else 0.0
         next_quantity = current_quantity - quantity
         bucket["quantity"] = next_quantity
@@ -312,12 +323,14 @@ def _derive_holdings(transactions: list[dict[str, Any]]) -> tuple[list[dict[str,
                 "quote_symbol": key[1],
                 "quantity": 0.0,
                 "cost_basis": 0.0,
+                "inventory_repair_unmanaged_quantity": 0.0,
                 "custody": {location: {"quantity": 0.0, "cost_basis": 0.0} for location in CUSTODY_LOCATIONS},
             },
         )
         custody_location = str(bucket["custody_location"])
         aggregate["quantity"] += quantity
         aggregate["cost_basis"] += float(bucket["cost_basis"])
+        aggregate["inventory_repair_unmanaged_quantity"] += float(bucket["inventory_repair_unmanaged_quantity"])
         aggregate["custody"][custody_location] = {
             "quantity": quantity,
             "cost_basis": float(bucket["cost_basis"]),
@@ -358,6 +371,7 @@ def _derive_holdings(transactions: list[dict[str, Any]]) -> tuple[list[dict[str,
                 "is_dry_powder": asset_symbol in STABLE_ASSETS,
                 "custody": bucket["custody"],
                 "binance_quantity": float(bucket["custody"]["binance"]["quantity"]),
+                "inventory_repair_unmanaged_quantity": bucket["inventory_repair_unmanaged_quantity"],
                 "cold_storage_quantity": float(bucket["custody"]["cold_storage"]["quantity"]),
                 "unassigned_quantity": float(bucket["custody"]["unassigned"]["quantity"]),
             }
@@ -1023,6 +1037,8 @@ def _attach_exchange_state(holdings: list[dict[str, Any]], exchange: dict[str, A
         exchange_locked = _as_float(exchange_balance.get("locked")) or 0.0
         exchange_total = exchange_free + exchange_locked
         recorded_binance = _as_float(holding.get("binance_quantity")) or 0.0
+        variance = exchange_total - recorded_binance
+        repair_surplus = min(max(0.0, variance), holding.get("inventory_repair_unmanaged_quantity", 0.0))
         policy_sellable = _as_float(holding.get("policy_sellable_quantity")) or 0.0
         minimum_holding_pct = _as_float(holding.get("minimum_holding_pct"))
         if not execution_enabled:
@@ -1042,7 +1058,9 @@ def _attach_exchange_state(holdings: list[dict[str, Any]], exchange: dict[str, A
                 "exchange_binance_free_quantity": exchange_free,
                 "exchange_binance_locked_quantity": exchange_locked,
                 "exchange_binance_total_quantity": exchange_total,
-                "binance_custody_variance": exchange_total - recorded_binance,
+                "binance_custody_variance": variance,
+                "binance_repair_surplus_quantity": repair_surplus if balance_verified else 0.0,
+                "binance_unexplained_custody_variance": variance - repair_surplus,
                 "sellable_inventory_is_exchange_verified": balance_verified,
                 "immediately_sellable_quantity": (
                     min(policy_sellable, exchange_free)

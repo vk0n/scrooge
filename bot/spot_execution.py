@@ -463,6 +463,15 @@ class SpotOrderExecutor:
             or as_decimal(holding.get("target_quantity")) != as_decimal(request.get("inventory_repair_target"))
         ):
             raise ValueError("Inventory repair stopped: the policy changed or a Bargain is open.")
+        if inventory_repair and intent["side"] == "buy":
+            managed_cap = as_decimal(request.get("inventory_repair_managed_cap"))
+            target = as_decimal(holding.get("target_quantity"))
+            current_stack = as_decimal(holding.get("quantity"))
+            if (
+                managed_cap is None or target is None or current_stack is None
+                or abs(managed_cap - max(Decimal(0), target - current_stack)) > Decimal("1e-10")
+            ):
+                raise ValueError("Managed Stack changed or the repair BUY was prepared without a limit on managed quantity.")
         quantity_float = float(quantity)
         if intent["side"] == "sell":
             if holding is None:
@@ -693,6 +702,14 @@ class SpotOrderExecutor:
                 capital_effect="none",
                 note="Binance Spot inventory repair; Target unchanged.",
             )
+            managed_cap = as_decimal(request.get("inventory_repair_managed_cap"))
+            if intent["side"] == "buy" and managed_cap is not None:
+                net_quantity = max(Decimal(0), Decimal(str(ledger_quantity)))
+                managed = min(net_quantity, max(Decimal(0), managed_cap))
+                transaction.update(
+                    inventory_repair_managed_quantity=float(managed),
+                    inventory_repair_unmanaged_quantity=float(net_quantity - managed),
+                )
         protected_use = None
         cash_retention = None
         target_ratchet = None
@@ -885,6 +902,11 @@ class SpotOrderExecutor:
                 else 0.0
             ),
         }
+        if "inventory_repair_managed_quantity" in persisted_transaction:
+            result.update(
+                inventory_repair_managed_quantity=persisted_transaction["inventory_repair_managed_quantity"],
+                inventory_repair_unmanaged_quantity=persisted_transaction["inventory_repair_unmanaged_quantity"],
+            )
         updated = update_spot_order_intent(
             intent["intent_id"],
             {"status": "accounting_updated", "error": None, "result_json": result},
