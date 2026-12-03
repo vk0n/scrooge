@@ -133,6 +133,8 @@ def spot_order_presentation_message(transaction: dict[str, Any]) -> str:
     )
     lead = f"I {verb} {quantity} {asset}{price_suffix} on Binance Spot."
 
+    if transaction.get("inventory_repair_id"):
+        return f"{lead} Inventory repair; Target unchanged."
     if source in {"strategy", "binance_strategy"}:
         return f"{lead} {_strategy_reason(reason)}"
     if transaction.get("treasury_intake"):

@@ -29,7 +29,10 @@ from core.runtime_db import (
 )
 from core.spot_accounting import ensure_spot_quote_leg
 from core.spot_execution_rules import (
+    as_decimal,
     format_decimal as _format_decimal,
+    normalize_limit_quantity,
+    validate_market_notional,
     validate_strategy_order_candidate as _validate_strategy_candidate,
 )
 from core.spot_progression import ProgressiveSwingConfig
@@ -78,7 +81,9 @@ def _balance_map(account: dict[str, Any]) -> dict[str, dict[str, float]]:
     return output
 
 
-def _execution_summary(client: Any, symbol: str, order: dict[str, Any]) -> dict[str, Any]:
+def _execution_summary(
+    client: Any, symbol: str, order: dict[str, Any], *, require_fee_details: bool = False,
+) -> dict[str, Any]:
     order_id = order.get("orderId")
     snapshot = dict(order)
     deadline = time.monotonic() + 5.0
@@ -138,6 +143,18 @@ def _execution_summary(client: Any, symbol: str, order: dict[str, Any]) -> dict[
                     "executed_at_ms": int(trade_time) if trade_time is not None else None,
                 }
             )
+    if require_fee_details and (executed_quantity > 0 or weighted_quantity > 0) and (
+        not math.isclose(weighted_quantity, executed_quantity, abs_tol=1e-10, rel_tol=0)
+        or len(fills) != len(trades)
+        or any(
+            not str(trade.get("commissionAsset") or "").strip()
+            or _as_float(trade.get("commission")) is None
+            for trade in trades
+        )
+    ):
+        raise SpotOrderUncertainError(
+            f"Binance order {order_id} has incomplete fill or fee details. Reconcile before continuing the repair."
+        )
     if weighted_quantity > 0:
         executed_quantity = weighted_quantity
         executed_quote = weighted_quote
@@ -358,6 +375,7 @@ class SpotOrderExecutor:
         request = intent.get("request") if isinstance(intent.get("request"), dict) else {}
         treasury_intake = bool(request.get("treasury_intake"))
         use_protected_cash = bool(request.get("use_protected_cash"))
+        inventory_repair = bool(request.get("inventory_repair_id"))
         strategy_action_type = str(request.get("strategy_action_type") or "").strip().lower()
         treasury_accumulation = (
             intent["source"] == "strategy"
@@ -395,22 +413,29 @@ class SpotOrderExecutor:
             raise ValueError("Binance symbol quote asset does not match the Treasury intent.")
         minimum_opening_price = _as_float(request.get("minimum_opening_price_exclusive"))
         maximum_opening_price = _as_float(request.get("maximum_opening_price_exclusive"))
-        quantity, limit_price = _validate_strategy_candidate(
-            symbol_info,
-            requested_quantity=intent["requested_quantity"],
-            market_price=market_price,
-            side=intent["side"],
-            action_type=strategy_action_type,
-            minimum_opening_price_exclusive=minimum_opening_price,
-            maximum_opening_price_exclusive=maximum_opening_price,
-            trading_objective=(
-                str(swing.get("trading_objective") or "")
-                if swing is not None
-                else ""
-            ),
-            close_profit_pct=self.strategy_config.close_profit_pct,
-            estimated_fee_rate=self.strategy_config.estimated_fee_rate,
-        )
+        if inventory_repair:
+            if intent["source"] != "manual" or swing is not None or treasury_intake or use_protected_cash:
+                raise ValueError("Inventory repairs cannot use Bargains, intake, or Protected Cash.")
+            limit_price = as_decimal(request.get("inventory_repair_limit_price"))
+            if limit_price is None or limit_price <= 0:
+                raise ValueError("Inventory repair requires a positive price limit.")
+            quantity, _ = normalize_limit_quantity(symbol_info, intent["requested_quantity"])
+            validate_market_notional(symbol_info, quantity=quantity, price=float(limit_price))
+        else:
+            quantity, limit_price = _validate_strategy_candidate(
+                symbol_info,
+                requested_quantity=intent["requested_quantity"],
+                market_price=market_price,
+                side=intent["side"],
+                action_type=strategy_action_type,
+                minimum_opening_price_exclusive=minimum_opening_price,
+                maximum_opening_price_exclusive=maximum_opening_price,
+                trading_objective=(
+                    str(swing.get("trading_objective") or "") if swing is not None else ""
+                ),
+                close_profit_pct=self.strategy_config.close_profit_pct,
+                estimated_fee_rate=self.strategy_config.estimated_fee_rate,
+            )
         validation_price = float(limit_price) if limit_price is not None else market_price
         from api.services.portfolio_service import load_portfolio_snapshot
 
@@ -432,6 +457,12 @@ class SpotOrderExecutor:
             raise ValueError("Treasury asset disappeared before execution.")
         if treasury_accumulation and holding.get("trading_objective") != "accumulate_asset":
             raise ValueError("Treasury accumulation objective changed before execution.")
+        if inventory_repair and (
+            holding.get("trading_objective") != "accumulate_cash"
+            or holding.get("open_bargain_count") != 0
+            or as_decimal(holding.get("target_quantity")) != as_decimal(request.get("inventory_repair_target"))
+        ):
+            raise ValueError("Inventory repair stopped: the policy changed or a Bargain is open.")
         quantity_float = float(quantity)
         if intent["side"] == "sell":
             if holding is None:
@@ -440,7 +471,7 @@ class SpotOrderExecutor:
             if quantity_float > exchange_free + 0.00000001:
                 raise ValueError("Sell rejected because Binance free balance changed after preview.")
             standalone_manual_order = intent["source"] == "manual" and not intent.get("swing_id")
-            if not standalone_manual_order:
+            if not standalone_manual_order or inventory_repair:
                 immediate = _as_float(holding.get("immediately_sellable_quantity")) or 0.0
                 projected = (_as_float(holding.get("quantity")) or 0.0) - quantity_float
                 protected_floor = _as_float(holding.get("protected_floor_quantity")) or 0.0
@@ -453,6 +484,8 @@ class SpotOrderExecutor:
         else:
             quote_free = balances.get(intent["quote_symbol"], {}).get("free", 0.0)
             estimated_fee_rate = self.strategy_config.estimated_fee_rate
+            if inventory_repair:
+                estimated_fee_rate = max(estimated_fee_rate, _as_float(request.get("inventory_repair_fee_rate")) or 0.0)
             required_quote = quantity_float * validation_price * (1.0 + estimated_fee_rate)
             if required_quote > quote_free + 0.00000001:
                 raise ValueError("Buy rejected because Binance USDT balance changed after preview.")
@@ -466,7 +499,11 @@ class SpotOrderExecutor:
             if intent["source"] == "manual":
                 committed_pool = _as_float(portfolio["summary"].get("vault_reserve_committed")) or 0.0
                 exchange_spendable = max(0.0, quote_free - retained_reserve - committed_pool)
-                free_reserve = exchange_spendable
+                free_reserve = min(free_reserve, exchange_spendable) if inventory_repair else exchange_spendable
+            if inventory_repair:
+                repair_quote_cap = _as_float(request.get("inventory_repair_quote_cap"))
+                if repair_quote_cap is None or required_quote > repair_quote_cap + 1e-8:
+                    raise ValueError("Inventory repair would exceed its approved quote budget.")
             nonprotected_budget = free_reserve
             if treasury_accumulation:
                 if required_quote > free_reserve + 0.00000001:
@@ -534,7 +571,10 @@ class SpotOrderExecutor:
         return order
 
     def _confirm_fill(self, intent: dict[str, Any], order: dict[str, Any]) -> dict[str, Any]:
-        summary = _execution_summary(self.client, intent["symbol"], order)
+        summary = _execution_summary(
+            self.client, intent["symbol"], order,
+            require_fee_details=bool((intent.get("request") or {}).get("inventory_repair_id")),
+        )
         validation = intent.get("protected_cash_validation")
         if not isinstance(validation, dict) and isinstance(intent.get("result"), dict):
             validation = intent["result"].get("protected_cash_validation")
@@ -647,6 +687,12 @@ class SpotOrderExecutor:
             "treasury_intake": bool(request.get("treasury_intake")),
             "ledger_projection_deferred": True,
         }
+        if request.get("inventory_repair_id"):
+            transaction.update(
+                inventory_repair_id=request["inventory_repair_id"],
+                capital_effect="none",
+                note="Binance Spot inventory repair; Target unchanged.",
+            )
         protected_use = None
         cash_retention = None
         target_ratchet = None
@@ -709,6 +755,7 @@ class SpotOrderExecutor:
                 intent["source"] == "manual"
                 and not intent.get("swing_id")
                 and not bool(request.get("treasury_intake"))
+                and not request.get("inventory_repair_id")
             ):
                 manual_target_ratchet = apply_manual_spot_target_ratchet(
                     intent["intent_id"],
@@ -989,9 +1036,12 @@ class SpotOrderExecutor:
             self.logger.warning("spot_order_rejected intent_id=%s error=%s", intent_id, exc)
             raise
         except SpotOrderValidationError as exc:
+            validation_updates: dict[str, Any] = {"status": "failed", "error": str(exc)[:500]}
+            if (intent.get("request") or {}).get("inventory_repair_id"):
+                validation_updates["result_json"] = {"inventory_repair_validation_rejected": True}
             self._safe_error_state(
                 intent_id,
-                {"status": "failed", "error": str(exc)[:500]},
+                validation_updates,
                 expected_statuses={"processing", "validated"},
             )
             self.logger.info("spot_order_validation_failed intent_id=%s error=%s", intent_id, exc)

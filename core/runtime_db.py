@@ -4713,6 +4713,7 @@ def apply_manual_spot_target_ratchet(
             str(intent["source"]) != "manual"
             or intent["swing_id"] is not None
             or bool(request.get("treasury_intake"))
+            or bool(request.get("inventory_repair_id"))
         ):
             return None
 

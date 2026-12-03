@@ -139,6 +139,27 @@ The executor owns `stepSize`, `tickSize`, `minQty`, `maxQty`, and notional valid
 
 An intent in `uncertain` or `accounting_error` state must be reconciled by Binance client order ID. Never issue a replacement merely because the API response was lost.
 
+### One-Off Inventory Repair
+
+Use `bot.spot_inventory_repair` for an audited fee shortfall on one Accumulate Cash asset with no open Bargains. For example, first preview:
+
+```bash
+docker compose exec -T -w /app bot python -m bot.spot_inventory_repair \
+  --asset GRAM --repair-id fee-20261203-gram --max-shortfall 0.25 --max-extra-usdt 1
+```
+
+If the preview is acceptable, stop the live bot and do not trade the asset or move cash separately during the repair. Run the same options in a one-shot container:
+
+```bash
+docker compose stop bot
+docker compose run --rm --no-deps --workdir /app bot python -m bot.spot_inventory_repair \
+  --asset GRAM --repair-id fee-20261203-gram --max-shortfall 0.25 --max-extra-usdt 1 --apply
+```
+
+The command prices both bounded fill-or-kill orders before selling. It then sizes the BUY from the confirmed SELL and rounds it **up** to a valid lot so the net inventory reaches the unchanged Target. It checks the protected inventory floor, the operator's additional USDT budget, and Spendable Cash. The Ledger keeps actual fills and cash movements without changing the owner-funded benchmark or counting the repair as a manual or Bargain result. Do not round ledger quantities or create phantom transactions to remove dust.
+
+The two orders are not atomic. If interrupted, use the **same repair ID** to inspect or resume; it will not sell again. If a BUY is confirmed to have no fills, preview and then explicitly apply with `--retry-buy` to retry only that leg. Do not start another repair while the previous one is unresolved. Start the live bot again after confirming `restored` or `already_at_target`, or after explicitly reconciling the outstanding operation.
+
 ## Time And Presentation
 
 Strategy timestamps, accounting boundaries, daily snapshots, and the overview's change-since-midnight values use UTC. `NEXT_PUBLIC_DISPLAY_TIMEZONE` changes only rendered timestamps. It does not change trading or accounting boundaries.
