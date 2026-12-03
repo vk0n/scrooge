@@ -3527,6 +3527,11 @@ button.treasury-summary-card-swings:focus-visible,
   white-space: nowrap;
 }
 
+.treasury-holding-lines strong.treasury-holding-stack {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .treasury-holding-lines strong.treasury-open-bargains-summary {
   display: flex;
   align-items: baseline;

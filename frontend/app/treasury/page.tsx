@@ -561,11 +561,11 @@ function formatNumber(value: number | null | undefined, maximumFractionDigits = 
   }).format(value);
 }
 
-function formatAssetQuantity(value: number | null | undefined, assetSymbol: string): string {
+function formatStackQuantity(value: number, assetSymbol: string): string {
   if (assetSymbol !== "USDT") {
-    return formatNumber(value, 8);
+    return formatNumber(value, Math.abs(value) < 1 ? 8 : 2);
   }
-  if (typeof value !== "number" || !Number.isFinite(value)) {
+  if (!Number.isFinite(value)) {
     return "Awaiting Price";
   }
   return new Intl.NumberFormat("en-US", {
@@ -3074,10 +3074,15 @@ function HoldingCard({
           <span className="treasury-holding-lines">
             <span>
               <span>Stack</span>
-              <strong>
-                {formatAssetQuantity(holding.quantity, holding.asset_symbol)}/{holding.target_quantity === null
+              <strong
+                className="treasury-holding-stack"
+                title={`${formatNumber(holding.quantity, 8)} / ${holding.target_quantity === null
                   ? "—"
-                  : formatAssetQuantity(holding.target_quantity, holding.asset_symbol)}
+                  : formatNumber(holding.target_quantity, 8)}`}
+              >
+                {formatStackQuantity(holding.quantity, holding.asset_symbol)}/<wbr />{holding.target_quantity === null
+                  ? "—"
+                  : formatStackQuantity(holding.target_quantity, holding.asset_symbol)}
               </strong>
             </span>
             <span>
