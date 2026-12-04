@@ -6457,6 +6457,20 @@ body.logs-page-active .logs-page-panel .log-box {
     padding-inline: 0.52rem;
   }
 
+  .market-map-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 0.45rem;
+  }
+
+  .market-map-utilities {
+    display: grid;
+  }
+
+  .market-map-fullscreen-toggle {
+    grid-row: 1;
+  }
+
   .market-map-timeframes {
     overflow-x: auto;
     max-width: 100%;

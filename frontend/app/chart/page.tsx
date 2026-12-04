@@ -1815,7 +1815,11 @@ function ChartContent(): JSX.Element {
             >
               Indicators
             </button>
-            <button type="button" className="market-map-tool" onClick={() => setChartsExpanded((open) => !open)}>
+            <button
+              type="button"
+              className="market-map-tool market-map-fullscreen-toggle"
+              onClick={() => setChartsExpanded((open) => !open)}
+            >
               {chartsExpanded ? "Exit fullscreen" : "Fullscreen"}
             </button>
           </div>
