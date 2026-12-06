@@ -99,6 +99,65 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         self.assertEqual(snapshot["summary"]["prices_updated_at"], "2026-09-22 13:45:00")
         self.assertTrue(all(holding["market_price_updated_at"] for holding in snapshot["holdings"]))
 
+    def test_historical_repair_fill_keeps_cash_leg_and_surplus_outside_the_stack(self):
+        self.add("BTC", 9.75, 90, "binance")
+        self.add("USDT", 30, 1, "binance")
+        portfolio_service.update_portfolio_asset_policy(
+            "BTC", {"target_quantity": 10, "minimum_holding_pct": 50, "trading_objective": "accumulate_cash"},
+        )
+        before, _ = portfolio_service.load_portfolio_snapshot()
+        fields = {
+            "asset_symbol": "BTC", "quote_symbol": "USDT", "custody_location": "binance",
+            "source": "binance_manual", "capital_effect": "none", "inventory_repair_id": "historic-btc",
+        }
+        append_portfolio_transaction({
+            **fields, "transaction_id": "historic-sell", "tx_type": "sell",
+            "quantity": 0.5, "price": 100, "executed_quote_quantity": 50,
+        })
+        append_portfolio_transaction({
+            **fields, "transaction_id": "historic-buy", "tx_type": "buy",
+            "quantity": 0.8, "price": 95, "executed_quote_quantity": 76,
+            "inventory_repair_managed_quantity": 0.75, "inventory_repair_unmanaged_quantity": 0.05,
+        })
+        save_exchange_account_snapshot({
+            "captured_at_ms": int(time.time() * 1000), "can_trade": True,
+            "balances": [
+                {"asset_symbol": "BTC", "free": 10.05, "locked": 0},
+                {"asset_symbol": "USDT", "free": 4, "locked": 0},
+            ],
+        })
+
+        snapshot, _ = portfolio_service.load_portfolio_snapshot()
+        asset = next(holding for holding in snapshot["holdings"] if holding["asset_symbol"] == "BTC")
+        self.assertEqual(asset["quantity"], 10)
+        self.assertEqual(asset["target_quantity"], 10)
+        self.assertEqual(asset["manual_realized_gain"], 0)
+        self.assertAlmostEqual(asset["binance_repair_surplus_quantity"], 0.05)
+        self.assertAlmostEqual(asset["binance_unexplained_custody_variance"], 0)
+        self.assertEqual(snapshot["summary"]["invested_capital"], before["summary"]["invested_capital"])
+        self.assertEqual(snapshot["summary"]["dry_powder"], 4)
+        receipt = next(row for row in list_portfolio_transactions(asset_symbol="BTC")
+                       if row["transaction_id"] == "historic-buy")
+        self.assertEqual(receipt["quantity"], 0.8)
+
+    def test_historical_reclassification_does_not_change_invested_capital_or_target(self):
+        self.add("ETH", 2.00562, 15, "binance")
+        portfolio_service.update_portfolio_asset_policy(
+            "ETH", {"target_quantity": 2, "minimum_holding_pct": 50, "trading_objective": "accumulate_cash"},
+        )
+        before, _ = portfolio_service.load_portfolio_snapshot()
+        append_portfolio_transaction({
+            "tx_type": "withdraw", "asset_symbol": "ETH", "quote_symbol": "USDT",
+            "quantity": 0.00562, "custody_location": "binance", "source": "inventory_reconciliation",
+            "capital_effect": "none", "inventory_repair_reclassification": True,
+        })
+        snapshot, _ = portfolio_service.load_portfolio_snapshot()
+        asset = snapshot["holdings"][0]
+        self.assertAlmostEqual(asset["quantity"], 2)
+        self.assertEqual(asset["target_quantity"], 2)
+        self.assertEqual(asset["inventory_repair_unmanaged_quantity"], 0.00562)
+        self.assertEqual(snapshot["summary"]["invested_capital"], before["summary"]["invested_capital"])
+
     def test_portfolio_day_boundary_uses_utc_midnight(self):
         now_ms = int(datetime(2026, 9, 30, 12, 0, tzinfo=timezone.utc).timestamp() * 1000)
 

@@ -4,7 +4,6 @@ import tempfile
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
 
@@ -17,18 +16,17 @@ from bot.spot_execution import (
     SpotOrderValidationError,
 )
 from bot.spot_reconciliation import register_corrective_sell, register_duplicate_buy
-from bot.spot_inventory_repair import InventoryRepair, reclassify_surplus
 from core.runtime_db import (
     apply_spot_swing_cash_retention,
     append_spot_swing_execution,
     create_spot_swing,
+    create_spot_order_intent,
     ensure_spot_strategy_action,
     list_portfolio_asset_policies,
     list_portfolio_transactions,
     list_ledger_entries,
     list_spot_accumulation_target_ratchets,
     list_spot_order_status_events,
-    list_spot_order_intents,
     list_spot_swings,
     list_spot_swing_executions,
     load_spot_order_intent,
@@ -135,73 +133,6 @@ class FakeSpotExecutionClient:
         ]
 
 
-class RepairSpotClient(FakeSpotExecutionClient):
-    def __init__(self, *, buy_fee_asset="BNB", expire_buy=False, lose_sell_response=False):
-        super().__init__(executed_at_ms=int(time.time() * 1000) + 5_000)
-        self.asset = Decimal("1")
-        self.cash = Decimal("2")
-        self.buy_fee_asset = buy_fee_asset
-        self.expire_buy = expire_buy
-        self.lose_sell_response = lose_sell_response
-        self.orders = []
-        self.responses = {}
-        self.trades = {}
-
-    def get_account(self, **kwargs):
-        return {"canTrade": True, "balances": [
-            {"asset": "BTC", "free": str(self.asset), "locked": "0"},
-            {"asset": "USDT", "free": str(self.cash), "locked": "0"},
-        ]}
-
-    def get_order_book(self, **kwargs):
-        return {"bids": [["100", "2"]], "asks": [["101", "2"]]}
-
-    def v3_get_account_commission(self, **kwargs):
-        return {
-            "standardCommission": {"taker": "0.001", "buyer": "0", "seller": "0"},
-            "taxCommission": {"taker": "0", "buyer": "0", "seller": "0"},
-            "specialCommission": {"taker": "0", "buyer": "0", "seller": "0"},
-        }
-
-    def create_order(self, **kwargs):
-        self.orders.append(kwargs)
-        order_id = len(self.orders)
-        sell = kwargs["side"] == "SELL"
-        quantity = Decimal(kwargs["quantity"])
-        price = Decimal("100" if sell else "101")
-        expired = self.expire_buy and not sell
-        if expired:
-            self.expire_buy = False
-            quantity = Decimal("0")
-        else:
-            fee_asset = "BNB" if sell else self.buy_fee_asset
-            fee = quantity * Decimal("0.001") if fee_asset == "BTC" else Decimal("0.00001")
-            self.asset += -quantity if sell else quantity - (fee if fee_asset == "BTC" else 0)
-            self.cash += quantity * price * (1 if sell else -1)
-            self.trades[order_id] = [{
-                "id": order_id, "qty": str(quantity), "price": str(price),
-                "quoteQty": str(quantity * price), "commission": str(fee), "commissionAsset": fee_asset,
-                "time": self.executed_at_ms + order_id * 1_000,
-            }]
-        response = {
-            "orderId": order_id, "status": "EXPIRED" if expired else "FILLED",
-            "executedQty": str(quantity), "cummulativeQuoteQty": str(quantity * price),
-            "transactTime": self.executed_at_ms + order_id * 1_000,
-        }
-        self.responses[kwargs["newClientOrderId"]] = response
-        if sell and self.lose_sell_response:
-            raise TimeoutError("SELL response lost")
-        return response
-
-    def get_order(self, **kwargs):
-        if self.lose_sell_response:
-            raise TimeoutError("Order lookup unavailable")
-        return self.responses[kwargs["origClientOrderId"]]
-
-    def get_my_trades(self, **kwargs):
-        return self.trades.get(kwargs["orderId"], [])
-
-
 class SpotExecutionTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -233,180 +164,6 @@ class SpotExecutionTests(unittest.TestCase):
                 "custody_location": "binance",
             }
         )
-
-    def _inventory_repair(self, client, *, extra="1"):
-        prices = patch.object(
-            portfolio_service, "_fetch_market_price",
-            side_effect=lambda asset, quote: (1.0 if asset == quote else 100.0, None, "2026-09-23 10:00:00"),
-        )
-        prices.start()
-        self.addCleanup(prices.stop)
-        portfolio_service.update_portfolio_asset_policy(
-            "BTC", {"target_quantity": 1.0024, "minimum_holding_pct": 50, "trading_objective": "accumulate_cash"},
-        )
-        portfolio_service.create_portfolio_transaction({
-            "tx_type": "deposit", "asset_symbol": "USDT", "quantity": 2, "price": 1, "custody_location": "binance",
-        })
-        return InventoryRepair(
-            client, self.db_path, asset="BTC", repair_id="fee-repair-btc",
-            max_shortfall=Decimal("0.003"), max_extra=Decimal(extra),
-        )
-
-    def test_inventory_repair_rounds_up_records_executions_and_keeps_target(self):
-        client = RepairSpotClient(buy_fee_asset="BTC")
-        repair = self._inventory_repair(client)
-        preview = repair.run()
-        self.assertEqual(preview["status"], "preview")
-        self.assertGreater(preview["buy"]["quantity"], preview["sell"]["quantity"] + Decimal("0.0024"))
-        self.assertEqual(client.orders, [])
-        self.assertEqual(list_spot_order_intents(path=self.db_path), [])
-
-        result = repair.run(apply=True)
-        self.assertEqual(result["status"], "restored")
-        self.assertAlmostEqual(float(result["stack"]), 1.0024)
-        self.assertGreater(result["unmanaged_from_this_buy"], 0)
-        self.assertAlmostEqual(float(result["binance_free"] - result["stack"]), float(result["unmanaged_from_this_buy"]))
-        self.assertEqual([order["side"] for order in client.orders], ["SELL", "BUY"])
-        self.assertTrue(all(order["timeInForce"] == "FOK" for order in client.orders))
-        self.assertEqual(repair.run(apply=True)["status"], "restored")
-        self.assertEqual(len(client.orders), 2)
-        snapshot, _ = portfolio_service.load_portfolio_snapshot()
-        asset = next(row for row in snapshot["holdings"] if row["asset_symbol"] == "BTC")
-        self.assertEqual(asset["target_quantity"], 1.0024)
-        self.assertAlmostEqual(asset["quantity"], 1.0024)
-        self.assertAlmostEqual(asset["binance_quantity"], 1.0024)
-        self.assertAlmostEqual(asset["binance_repair_surplus_quantity"], float(client.asset) - 1.0024)
-        self.assertAlmostEqual(asset["binance_unexplained_custody_variance"], 0)
-        self.assertEqual(asset["manual_realized_gain"], 0)
-        self.assertEqual(snapshot["summary"]["invested_capital"], 92)
-        self.assertAlmostEqual(snapshot["summary"]["dry_powder"], float(client.cash))
-        entries = list_portfolio_transactions(asset_symbol="BTC", path=self.db_path)
-        receipt = next(row for row in entries if row.get("inventory_repair_id") and row["tx_type"] == "buy")
-        self.assertAlmostEqual(receipt["quantity"], float(Decimal(client.orders[1]["quantity"]) * Decimal("0.999")))
-        self.assertAlmostEqual(
-            receipt["quantity"],
-            receipt["inventory_repair_managed_quantity"] + receipt["inventory_repair_unmanaged_quantity"],
-        )
-
-    def test_inventory_repair_checks_buy_budget_before_selling(self):
-        client = RepairSpotClient()
-        repair = self._inventory_repair(client, extra="0.01")
-        with self.assertRaisesRegex(ValueError, "additional USDT budget"):
-            repair.run(apply=True)
-        self.assertEqual(client.orders, [])
-
-    def test_inventory_repair_does_not_trade_when_current_stack_already_covers_target(self):
-        client = RepairSpotClient()
-        repair = self._inventory_repair(client)
-        portfolio_service.update_portfolio_asset_policy(
-            "BTC", {"target_quantity": 0.9999, "minimum_holding_pct": 50, "trading_objective": "accumulate_cash"},
-        )
-        client.asset = Decimal("1.01")
-        result = repair.run(apply=True)
-        self.assertEqual(result["status"], "already_at_target")
-        self.assertEqual(result["unexplained_custody_delta"], Decimal("0.01"))
-        self.assertEqual(client.orders, [])
-
-    def test_inventory_repair_excludes_surplus_larger_than_one_step(self):
-        client = RepairSpotClient()
-        repair = self._inventory_repair(client)
-        rates = client.v3_get_account_commission()
-        rates["standardCommission"]["taker"] = "0.02"
-        with patch.object(client, "v3_get_account_commission", return_value=rates):
-            result = repair.run(apply=True)
-        self.assertEqual(result["status"], "restored")
-        self.assertAlmostEqual(float(result["stack"]), 1.0024)
-        self.assertGreater(result["known_unmanaged_surplus"], result["lot_step"])
-        self.assertAlmostEqual(float(result["unexplained_custody_delta"]), 0)
-        self.assertEqual(repair.run()["status"], "restored")
-
-    def test_inventory_reclassification_leaves_real_balances_and_cost_flow_unchanged(self):
-        for asset, target, managed, exchange, maximum, expected in (
-            ("DOLO", 20000, "20000.35", "20000.35", "0.35", "0.35"),
-            ("FIL", 1000, "1000.00562", "1000.00562096", "0.01", "0.00562"),
-        ):
-            with self.subTest(asset=asset):
-                portfolio_service.create_portfolio_transaction({
-                    "tx_type": "deposit", "asset_symbol": asset, "quantity": float(managed),
-                    "price": 1, "custody_location": "binance",
-                })
-                portfolio_service.update_portfolio_asset_policy(
-                    asset, {"target_quantity": target, "minimum_holding_pct": 50, "trading_objective": "accumulate_cash"},
-                )
-                client = RepairSpotClient()
-                account = {"balances": [{"asset": asset, "free": exchange, "locked": "0"}]}
-                settings = {"asset": asset, "repair_id": f"surplus-{asset}", "max_surplus": Decimal(maximum)}
-                before, _ = portfolio_service.load_portfolio_snapshot()
-                with patch.object(client, "get_account", return_value=account):
-                    preview = reclassify_surplus(client, self.db_path, **settings)
-                    self.assertEqual(preview["status"], "reclassification_preview")
-                    self.assertEqual(preview["unmanaged_quantity"], Decimal(expected))
-                    actual = reclassify_surplus(client, self.db_path, **settings, apply=True)
-                    replay = reclassify_surplus(client, self.db_path, **settings, apply=True)
-
-                self.assertEqual(actual["status"], "reclassified")
-                self.assertEqual(replay["status"], "already_reclassified")
-                self.assertEqual(actual["transaction_id"], replay["transaction_id"])
-                self.assertFalse(client.orders)
-                after, _ = portfolio_service.load_portfolio_snapshot()
-                holding = next(row for row in after["holdings"] if row["asset_symbol"] == asset)
-                self.assertEqual(holding["quantity"], target)
-                self.assertEqual(holding["target_quantity"], target)
-                self.assertAlmostEqual(holding["inventory_repair_unmanaged_quantity"], float(expected))
-                self.assertEqual(after["summary"]["invested_capital"], before["summary"]["invested_capital"])
-                self.assertEqual(after["summary"]["dry_powder"], before["summary"]["dry_powder"])
-                ledger, _ = list_ledger_entries(scope="treasury", path=self.db_path)
-                self.assertEqual(sum(row.get("code") == "treasury_inventory_reclassified"
-                                     and asset in row["message"] for row in ledger), 1)
-
-    def test_inventory_reclassification_rejects_larger_surplus_and_binance_shortfall(self):
-        portfolio_service.update_portfolio_asset_policy(
-            "BTC", {"target_quantity": 0.99, "minimum_holding_pct": 50, "trading_objective": "accumulate_cash"},
-        )
-        client = RepairSpotClient()
-        settings = {"asset": "BTC", "repair_id": "surplus-btc"}
-        with self.assertRaisesRegex(ValueError, "exceeds the approved maximum"):
-            reclassify_surplus(client, self.db_path, **settings, max_surplus=Decimal("0.001"), apply=True)
-        client.asset = Decimal("0.999")
-        with self.assertRaisesRegex(ValueError, "does not cover recorded custody"):
-            reclassify_surplus(client, self.db_path, **settings, max_surplus=Decimal("0.01"), apply=True)
-        self.assertFalse(client.orders)
-        self.assertFalse(any(
-            row.get("inventory_repair_reclassification") for row in list_portfolio_transactions(path=self.db_path)
-        ))
-
-    def test_inventory_repair_retries_only_buy_after_confirmed_expiry(self):
-        client = RepairSpotClient(expire_buy=True)
-        repair = self._inventory_repair(client)
-        with self.assertRaisesRegex(RuntimeError, "EXPIRED"):
-            repair.run(apply=True)
-        with self.assertRaisesRegex(ValueError, "confirmed zero execution"):
-            repair.run(apply=True)
-        self.assertEqual(repair.run(apply=True, retry_buy=True)["status"], "restored")
-        self.assertEqual([order["side"] for order in client.orders], ["SELL", "BUY", "BUY"])
-        self.assertEqual(len({order["newClientOrderId"] for order in client.orders}), 3)
-
-    def test_inventory_repair_recovers_uncertain_sell_without_selling_twice(self):
-        client = RepairSpotClient(lose_sell_response=True)
-        repair = self._inventory_repair(client)
-        with self.assertRaises(SpotOrderUncertainError):
-            repair.run(apply=True)
-        self.assertEqual(repair.run()["status"], "reconciliation_required")
-        self.assertEqual([order["side"] for order in client.orders], ["SELL"])
-        client.lose_sell_response = False
-        self.assertEqual(repair.run(apply=True)["status"], "restored")
-        self.assertEqual([order["side"] for order in client.orders], ["SELL", "BUY"])
-
-    def test_inventory_repair_waits_for_exact_fill_and_fee_details(self):
-        client = RepairSpotClient()
-        repair = self._inventory_repair(client)
-        with patch.object(client, "get_my_trades", return_value=[]):
-            with self.assertRaisesRegex(SpotOrderUncertainError, "incomplete fill or fee details"):
-                repair.run(apply=True)
-        self.assertEqual([order["side"] for order in client.orders], ["SELL"])
-        self.assertEqual(repair.run()["status"], "reconciliation_required")
-        self.assertEqual(repair.run(apply=True)["status"], "restored")
-        self.assertEqual([order["side"] for order in client.orders], ["SELL", "BUY"])
 
     def _preview_and_queue(self, side: str, quantity: float):
         save_exchange_account_snapshot(
@@ -441,6 +198,29 @@ class SpotExecutionTests(unittest.TestCase):
             path=self.db_path,
         )
         return preview
+
+    def test_retired_inventory_repair_cannot_run_as_an_ordinary_spot_order(self):
+        client = FakeSpotExecutionClient()
+        executor = SpotOrderExecutor(client, logger=logging.getLogger(__name__), db_path=self.db_path)
+        for status in ("queued", "uncertain", "fill_confirmed"):
+            with self.subTest(status=status):
+                intent_id = f"legacy-repair-{status}"
+                create_spot_order_intent({
+                    "intent_id": intent_id,
+                    "symbol": "BTCUSDT",
+                    "asset_symbol": "BTC",
+                    "quote_symbol": "USDT",
+                    "side": "buy",
+                    "requested_quantity": 0.1,
+                    "estimated_price": 100,
+                    "estimated_quote_value": 10,
+                    "inventory_repair_id": "retired-btc",
+                }, path=self.db_path)
+                update_spot_order_intent(intent_id, {"status": status}, path=self.db_path)
+                with self.assertRaisesRegex(ValueError, "legacy inventory repair"):
+                    executor.execute(intent_id)
+                self.assertEqual(load_spot_order_intent(intent_id, path=self.db_path)["status"], status)
+        self.assertEqual(client.create_calls, 0)
 
     def _queue_preview(self, preview: dict):
         reserved, acquired = reserve_spot_order_intent(

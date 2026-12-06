@@ -1408,14 +1408,12 @@ def _portfolio_timeline(
     )
 
 
-def load_portfolio_snapshot(
-    *, transaction_offset: int = 0, reconcile_quote_legs: bool = True,
-) -> tuple[dict[str, Any], list[str]]:
+def load_portfolio_snapshot(*, transaction_offset: int = 0) -> tuple[dict[str, Any], list[str]]:
     normalized_offset = max(0, int(transaction_offset))
     transactions = list_portfolio_transactions(
         account_key=DEFAULT_ACCOUNT_KEY, newest_first=False, include_record_timestamps=True,
     )
-    if reconcile_quote_legs and backfill_spot_quote_legs(transactions):
+    if backfill_spot_quote_legs(transactions):
         transactions = list_portfolio_transactions(
             account_key=DEFAULT_ACCOUNT_KEY, newest_first=False, include_record_timestamps=True,
         )
