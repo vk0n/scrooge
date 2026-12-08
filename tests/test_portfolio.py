@@ -1282,10 +1282,30 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         self.assertEqual(counts(recent), [(0, 0, 1), (0, 1, 0), (0, 0, 0), (1, 1, 0), (0, 0, 0), (0, 0, 0), (1, 0, 1)])
         history = flow["history"]
         self.assertEqual(history["bucket_days"], 7)
-        self.assertEqual(counts(history), [(3, 3, 0), (1, 0, 1)])
-        self.assertEqual(history["buckets"][-1]["end_date"], "2026-01-10")
+        self.assertEqual(counts(history), [(2, 1, 1), (2, 2, 1)])
+        self.assertEqual(
+            [(bucket["start_date"], bucket["end_date"]) for bucket in history["buckets"]],
+            [("2025-12-29", "2026-01-04"), ("2026-01-05", "2026-01-10")],
+        )
 
-    def test_bargain_flow_widens_buckets_without_dropping_history(self):
+    def test_bargain_flow_switches_weeks_at_monday_midnight_utc(self):
+        monday = int(datetime(2026, 1, 5, tzinfo=timezone.utc).timestamp() * 1000)
+        flow = portfolio_service._bargain_flow(
+            [{"opened_at_ms": monday - 1, "closed_at_ms": monday}], now_ms=monday,
+        )
+
+        self.assertEqual(flow["history"]["buckets"], [
+            {
+                "start_date": "2025-12-29", "end_date": "2026-01-04",
+                "opened_count": 1, "closed_count": 0, "active_count": 1,
+            },
+            {
+                "start_date": "2026-01-05", "end_date": "2026-01-05",
+                "opened_count": 0, "closed_count": 1, "active_count": 0,
+            },
+        ])
+
+    def test_bargain_flow_keeps_all_calendar_weeks_for_long_history(self):
         opened = int(datetime(2025, 1, 1, tzinfo=timezone.utc).timestamp() * 1000)
         closed = int(datetime(2026, 1, 1, tzinfo=timezone.utc).timestamp() * 1000)
         flow = portfolio_service._bargain_flow(
@@ -1293,11 +1313,15 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         )
 
         history = flow["history"]
-        self.assertEqual(history["bucket_days"], 14)
-        self.assertLessEqual(len(history["buckets"]), portfolio_service.BARGAIN_FLOW_MAX_BUCKETS)
-        self.assertEqual(history["buckets"][0]["start_date"], "2025-01-01")
+        self.assertEqual(history["bucket_days"], 7)
+        self.assertEqual(len(history["buckets"]), 53)
+        self.assertEqual(history["buckets"][0]["start_date"], "2024-12-30")
         self.assertEqual(history["buckets"][0]["opened_count"], 1)
         self.assertEqual(history["buckets"][0]["active_count"], 1)
+        self.assertEqual(history["buckets"][1]["opened_count"], 0)
+        self.assertEqual(history["buckets"][1]["closed_count"], 0)
+        self.assertEqual(history["buckets"][1]["active_count"], 1)
+        self.assertEqual(history["buckets"][-1]["start_date"], "2025-12-29")
         self.assertEqual(history["buckets"][-1]["closed_count"], 1)
         self.assertEqual(history["buckets"][-1]["active_count"], 0)
 

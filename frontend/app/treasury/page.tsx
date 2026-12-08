@@ -890,6 +890,7 @@ function BargainFlowSeries({
   const activeBase = 132;
   const slot = (right - left) / Math.max(1, buckets.length);
   const barWidth = Math.min(14, slot * 0.34);
+  const barGap = Math.min(1, slot * 0.14);
   const flowMax = Math.max(1, ...buckets.map((bucket) => Math.max(bucket.opened_count, bucket.closed_count)));
   const activeCounts = buckets.map((bucket) => bucket.active_count);
   const activeMin = buckets.length ? Math.max(0, Math.min(...activeCounts) - 1) : 0;
@@ -898,7 +899,9 @@ function BargainFlowSeries({
   const activeY = (count: number): number =>
     activeBase - ((count - activeMin) / (activeMax - activeMin)) * (activeBase - activeTop);
   const activeLine = buckets.map((bucket, index) => `${center(index)},${activeY(bucket.active_count)}`).join(" ");
-  const unit = rangeLabel === "All time" && period ? ` / ${period.bucket_days}d` : "";
+  const isWeekly = rangeLabel === "All time" && period?.bucket_days === 7;
+  const unit = isWeekly ? " / weekly" : rangeLabel === "All time" && period ? ` / ${period.bucket_days}d` : "";
+  const intervalLabel = isWeekly ? "calendar week (Mon-Sun, UTC)" : `${period?.bucket_days ?? 1}-day bucket`;
 
   return (
     <div className="treasury-timeline-series treasury-bargain-flow-series">
@@ -911,7 +914,7 @@ function BargainFlowSeries({
           <svg
             viewBox="0 0 320 150"
             role="img"
-            aria-label={`${rangeLabel}: opened and closed Bargains per ${period?.bucket_days ?? 1}-day bucket, and active positions at the end of each bucket`}
+            aria-label={`${rangeLabel}: opened and closed Bargains per ${intervalLabel}, and active positions at the end of each period`}
             preserveAspectRatio="none"
           >
             {[flowTop, flowBase, activeTop, activeBase].map((level) => (
@@ -936,10 +939,10 @@ function BargainFlowSeries({
               const dateLabel = start === end ? start : `${start} to ${end}`;
               return (
                 <g key={bucket.start_date} className="treasury-bargain-bucket">
-                  <title>{`${dateLabel} UTC: ${bucket.opened_count} opened, ${bucket.closed_count} closed, ${bucket.active_count} active (${formatSignedCount(bucket.opened_count - bucket.closed_count)})${index === buckets.length - 1 ? "; current bucket" : ""}`}</title>
+                  <title>{`${dateLabel} UTC: ${bucket.opened_count} opened, ${bucket.closed_count} closed, ${bucket.active_count} active (${formatSignedCount(bucket.opened_count - bucket.closed_count)})${index === buckets.length - 1 ? (isWeekly ? "; week to date" : "; today") : ""}`}</title>
                   <rect x={x - slot / 2} y="0" width={slot} height={activeBase} className="treasury-bargain-bucket-hit" />
-                  <rect x={x - barWidth - 0.5} y={flowBase - openHeight} width={barWidth} height={openHeight} className="treasury-bargain-opened-bar" />
-                  <rect x={x + 0.5} y={flowBase - closedHeight} width={barWidth} height={closedHeight} className="treasury-bargain-closed-bar" />
+                  <rect x={x - barWidth - barGap / 2} y={flowBase - openHeight} width={barWidth} height={openHeight} className="treasury-bargain-opened-bar" />
+                  <rect x={x + barGap / 2} y={flowBase - closedHeight} width={barWidth} height={closedHeight} className="treasury-bargain-closed-bar" />
                 </g>
               );
             })}

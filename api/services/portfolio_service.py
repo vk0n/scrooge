@@ -1075,7 +1075,6 @@ def _attach_exchange_state(holdings: list[dict[str, Any]], exchange: dict[str, A
 
 PORTFOLIO_TRANSACTION_PAGE_SIZE = 5
 PORTFOLIO_TIMELINE_DAYS = 180
-BARGAIN_FLOW_MAX_BUCKETS = 32
 UTC_DAY_MS = 86_400_000
 
 
@@ -1203,10 +1202,9 @@ def _bargain_flow(
         return {"bucket_days": bucket_days, "buckets": buckets}
 
     first_day = min((opened for opened, _ in events), default=today)
-    span_days = today - first_day + 1
-    # Widen historical buckets in whole-week increments to keep the chart legible.
-    bucket_days = 7 * ((span_days - 1) // (7 * BARGAIN_FLOW_MAX_BUCKETS) + 1)
-    return {"recent": period(today - 6, 1), "history": period(first_day, bucket_days)}
+    first_weekday = datetime.fromtimestamp(first_day * 86_400, tz=timezone.utc).weekday()
+    first_monday = first_day - first_weekday
+    return {"recent": period(today - 6, 1), "history": period(first_monday, 7)}
 
 
 def _recover_hodl_edge(
