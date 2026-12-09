@@ -596,19 +596,36 @@ function formatSignedCurrency(value: number | null | undefined): string {
 }
 
 function BargainGainComponents({
-  asset, cash, accumulation, open,
+  asset, cash, accumulation, open, detailed = false,
 }: {
   asset: number | null;
   cash: number | null;
   accumulation: number | null;
   open: number | null;
+  detailed?: boolean;
 }): JSX.Element {
   const parts = [
-    { icon: "🪙", label: "Closed Bargains asset", value: asset },
-    { icon: "💰", label: "Accumulation", value: accumulation },
-    { icon: "💵", label: "Closed Bargains cash", value: cash },
-    { icon: "⏳", label: "Open Bargains", value: open },
+    { icon: "🪙", label: "Closed Bargains asset", title: "Closed Asset", compact: "Asset", value: asset },
+    { icon: "💰", label: "Accumulation", title: "Accumulation", compact: "Accum.", value: accumulation },
+    { icon: "💵", label: "Closed Bargains cash", title: "Closed Cash", compact: "Cash", value: cash },
+    { icon: "⏳", label: "Open Bargains", title: "Open", compact: "Open", value: open },
   ];
+  if (detailed) {
+    return (
+      <dl className="treasury-asset-bargain-parts">
+        {parts.map(({ icon, label, title, compact, value }) => (
+          <div key={label}>
+            <dt>
+              <span aria-hidden="true">{icon}</span>
+              <span className="treasury-asset-bargain-label">{title}</span>
+              <abbr className="treasury-asset-bargain-compact-label" title={label}>{compact}</abbr>
+            </dt>
+            <dd><AssetGainValue value={value} /></dd>
+          </div>
+        ))}
+      </dl>
+    );
+  }
   return (
     <span className="treasury-summary-bargains-components">
       {parts.map(({ icon, label, value }) => (
@@ -618,6 +635,52 @@ function BargainGainComponents({
         </span>
       ))}
     </span>
+  );
+}
+
+function AssetGainValue({ value }: { value: number | null }): JSX.Element {
+  const display = typeof value === "number" && Number.isFinite(value)
+    ? Math.abs(value) < 0.005 ? 0 : value
+    : null;
+  return (
+    <strong className={signedToneClass(display, "")} aria-label={display === null ? "Awaiting price" : undefined}>
+      {display === null ? "—" : formatSignedCurrency(display)}
+    </strong>
+  );
+}
+
+function AssetGainComposition({ holding }: { holding: PortfolioHolding }): JSX.Element {
+  return (
+    <section className="treasury-gain-composition" aria-label="Total Gain composition">
+      <h3>Gain Composition</h3>
+      <div className="treasury-asset-gain-breakdown">
+        <div className="treasury-asset-gain-card">
+          <h4>Holdings</h4>
+          <AssetGainValue value={holding.target_holdings_gain} />
+          {typeof holding.manual_entry_cost === "number" && (
+            <small>Manual Entry {formatCurrency(holding.manual_entry_cost, 6)}</small>
+          )}
+        </div>
+        <div className="treasury-asset-gain-card">
+          <h4>Manual</h4>
+          <AssetGainValue value={holding.manual_realized_gain} />
+          <small>Realized sales</small>
+        </div>
+        <div className="treasury-asset-gain-card treasury-asset-gain-card-bargains">
+          <div className="treasury-asset-gain-card-heading">
+            <h4>Bargains</h4>
+            <AssetGainValue value={holding.bargains_total_gain} />
+          </div>
+          <BargainGainComponents
+            asset={holding.closed_bargain_asset_mark}
+            cash={holding.accumulated_cash_gain}
+            accumulation={holding.reserve_deployment_pnl}
+            open={holding.open_bargain_pnl}
+            detailed
+          />
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -3174,42 +3237,7 @@ function HoldingCard({
       </div>
       {expanded ? (
         <div className="treasury-asset-controls">
-          {!holding.is_dry_powder ? (
-            <section className="treasury-gain-composition" aria-label="Total Gain composition">
-              <h3>Gain Composition</h3>
-              <div className="treasury-asset-gain-breakdown">
-                <div className="treasury-asset-gain-row">
-                  <span>
-                    Holdings
-                    {typeof holding.manual_entry_cost === "number" ? (
-                      <small>Manual Entry {formatCurrency(holding.manual_entry_cost, 6)}</small>
-                    ) : null}
-                  </span>
-                  <strong className={signedToneClass(holding.target_holdings_gain, "")}>
-                    {formatSignedCurrency(holding.target_holdings_gain)}
-                  </strong>
-                </div>
-                <div className="treasury-asset-gain-row">
-                  <span>Manual</span>
-                  <strong className={signedToneClass(holding.manual_realized_gain, "")}>
-                    {formatSignedCurrency(holding.manual_realized_gain)}
-                  </strong>
-                </div>
-                <div className="treasury-asset-gain-row">
-                  <span>Bargains</span>
-                  <strong className={signedToneClass(holding.bargains_total_gain, "")}>
-                    {formatSignedCurrency(holding.bargains_total_gain)}
-                  </strong>
-                </div>
-                <BargainGainComponents
-                  asset={holding.closed_bargain_asset_mark}
-                  cash={holding.accumulated_cash_gain}
-                  accumulation={holding.reserve_deployment_pnl}
-                  open={holding.open_bargain_pnl}
-                />
-              </div>
-            </section>
-          ) : null}
+          {!holding.is_dry_powder ? <AssetGainComposition holding={holding} /> : null}
           <CustodyPanel
             key={`${holding.binance_quantity}:${exchange?.spot_execution_enabled ? 1 : 0}`}
             holding={holding}

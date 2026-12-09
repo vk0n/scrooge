@@ -3613,37 +3613,112 @@ button.treasury-summary-card-swings:focus-visible,
 
 .treasury-asset-gain-breakdown {
   display: grid;
-  gap: 0.35rem;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2.25fr);
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.treasury-asset-gain-card {
+  display: grid;
+  align-content: start;
+  gap: 0.34rem;
   min-width: 0;
   border: 1px solid rgba(106, 124, 150, 0.18);
   border-radius: 0.58rem;
-  padding: 0.52rem 0.6rem;
+  padding: 0.58rem 0.68rem;
   background: rgba(7, 12, 19, 0.38);
-  font-size: 0.74rem;
 }
 
-.treasury-asset-gain-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0.5rem;
+.treasury-asset-gain-card h4 {
+  margin: 0;
   color: #c4cede;
+  font-size: 0.75rem;
+  font-weight: 500;
 }
 
-.treasury-asset-gain-row > span {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.16rem 0.55rem;
+.treasury-asset-gain-card > strong,
+.treasury-asset-gain-card-heading > strong {
+  font-size: clamp(0.88rem, 2.6vw, 1.12rem);
+  font-weight: 650;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
-.treasury-asset-gain-row small {
-  color: #8290a5;
+.treasury-asset-gain-card small {
+  color: #9aa8bd;
   font-size: 0.68rem;
 }
 
-.treasury-asset-gain-breakdown strong {
-  text-align: right;
+.treasury-asset-gain-card-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.22rem 0.55rem;
+}
+
+.treasury-asset-bargain-parts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.3rem 0.68rem;
+  margin: 0;
+  padding-top: 0.44rem;
+  border-top: 1px solid rgba(106, 124, 150, 0.2);
+  font-size: 0.72rem;
+}
+
+.treasury-asset-bargain-parts > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.14rem 0.45rem;
+  min-width: 0;
+}
+
+.treasury-asset-bargain-parts > div:nth-child(even) {
+  border-left: 1px solid rgba(106, 124, 150, 0.2);
+  padding-left: 0.65rem;
+}
+
+.treasury-asset-bargain-parts dt {
+  color: #9aa8bd;
+}
+
+.treasury-asset-bargain-parts dt > span[aria-hidden] {
+  display: inline-block;
+  margin-right: 0.32rem;
+}
+
+.treasury-asset-bargain-compact-label {
+  display: none;
+  text-decoration: none;
+}
+
+.treasury-asset-bargain-parts dd {
+  margin: 0 0 0 auto;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 760px) {
+  .treasury-asset-gain-breakdown {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .treasury-asset-gain-card-bargains {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 480px) {
+  .treasury-asset-bargain-label {
+    display: none;
+  }
+
+  .treasury-asset-bargain-compact-label {
+    display: inline;
+  }
 }
 
 .treasury-custody-panel,
