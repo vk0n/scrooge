@@ -235,8 +235,6 @@ type PortfolioHolding = {
   open_bargain_count: number;
   open_bargain_pnl: number;
   settled_quantity: number;
-  effective_cost_basis: number;
-  effective_entry_cost: number | null;
   market_gain: number | null;
   floating_gain: number | null;
   total_gain: number | null;
@@ -3101,10 +3099,7 @@ function HoldingCard({
             </span>
             <span>
               <span>Entry Cost</span>
-              <strong>{formatCurrency(
-                holding.is_dry_powder ? holding.average_cost : holding.effective_entry_cost,
-                6,
-              )}</strong>
+              <strong>{formatCurrency(holding.average_cost, 6)}</strong>
             </span>
             <span>
               <span>Market Price</span>

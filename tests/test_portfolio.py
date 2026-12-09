@@ -739,6 +739,34 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         self.assertAlmostEqual(summary["strategy_vs_hodl"], 0)
         self.assertAlmostEqual(snapshot["timeline"][-1]["strategy_vs_hodl"], 0)
 
+    def test_average_cost_stays_on_sell_and_updates_on_bargain_buyback(self):
+        trade = {
+            "account_key": "manual_spot",
+            "asset_symbol": "BTC",
+            "quote_symbol": "USDT",
+            "custody_location": "binance",
+            "status": "settled",
+        }
+        transactions = [
+            {**trade, "tx_type": "buy", "quantity": 1, "price": 90, "source": "manual"},
+            {**trade, "tx_type": "sell", "quantity": 0.5, "price": 110, "source": "binance_manual"},
+            {
+                **trade, "tx_type": "sell", "quantity": 0.25, "price": 100,
+                "source": "binance_strategy", "swing_id": "btc-bargain",
+            },
+            {
+                **trade, "tx_type": "buy", "quantity": 0.25, "price": 80,
+                "source": "binance_strategy", "swing_id": "btc-bargain",
+                "fee_asset": "USDT", "fee_amount": 0.02,
+            },
+        ]
+        expected = [(1, 90), (0.5, 90), (0.25, 90), (0.5, 85.04)]
+        for count, (quantity, average_cost) in enumerate(expected, start=1):
+            with self.subTest(transaction_count=count):
+                holdings, _ = portfolio_service._derive_holdings(transactions[:count])
+                self.assertAlmostEqual(holdings[0]["quantity"], quantity)
+                self.assertAlmostEqual(holdings[0]["average_cost"], average_cost)
+
     def test_accumulated_asset_and_cash_reduce_effective_entry_cost(self):
         self.add("ETH", 1, 10, "binance")
         create_spot_swing(
