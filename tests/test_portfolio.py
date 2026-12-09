@@ -615,7 +615,7 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         self.assertAlmostEqual(after_manual_sell["summary"]["strategy_vs_hodl"], 2.5)
         self.assertAlmostEqual(after_manual_sell["timeline"][-1]["strategy_vs_hodl"], 2.5)
         remaining_btc = next(item for item in after_manual_sell["holdings"] if item["asset_symbol"] == "BTC")
-        self.assertAlmostEqual(remaining_btc["effective_entry_cost"], 85)
+        self.assertAlmostEqual(remaining_btc["effective_entry_cost"], 87.5)
 
         append_portfolio_transaction({
             "transaction_id": "spot-order:manual-btc-reduce-stack",
@@ -634,8 +634,7 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         self.assertAlmostEqual(btc["quantity"], 0.025)
         self.assertAlmostEqual(btc["initial_capital"], 2.25)
         self.assertAlmostEqual(btc["accumulated_cash_gain"], 2.5)
-        self.assertEqual(btc["effective_cost_basis"], 0)
-        self.assertEqual(btc["effective_entry_cost"], 0)
+        self.assertAlmostEqual(btc["effective_entry_cost"], 87.5)
         self.assertAlmostEqual(btc["market_gain"], 0.25)
         self.assertAlmostEqual(btc["manual_realized_gain"], -0.25)
         self.assertAlmostEqual(btc["total_gain"], 2.5)
@@ -695,6 +694,51 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         self.assertEqual(snapshot["summary"]["total_gain"], 15)
         self.assertEqual(snapshot["summary"]["bargains_total_gain"], 5)
         self.assertEqual(snapshot["summary"]["hodl_component_gain"], 10)
+
+    def test_asset_total_gain_uses_all_confirmed_near_cash_flows_once(self):
+        common = {
+            "asset_symbol": "NEAR", "quote_symbol": "USDT", "custody_location": "binance",
+            "account_key": "manual_spot",
+        }
+        trades = [
+            ("initial", "deposit", 500, 1.997, "manual", None),
+            ("bargain-sell", "sell", 100, 3.0, "binance_strategy", "closed-near"),
+            ("bargain-buy", "buy", 100, 2.5, "binance_strategy", "closed-near"),
+            ("manual-sell", "sell", 300, 2.5, "binance_manual", None),
+            ("open-sell", "sell", 100, 2.8, "binance_strategy", "open-near"),
+        ]
+        with patch.object(portfolio_service, "_fetch_market_price", side_effect=lambda asset, _: (
+            2.5 if asset == "NEAR" else 1.0, None, None,
+        )):
+            for index, (tx_id, kind, quantity, price, source, swing_id) in enumerate(trades):
+                append_portfolio_transaction({
+                    **common, "transaction_id": tx_id, "executed_at": f"2026-09-24 18:00:0{index}",
+                    "tx_type": kind, "quantity": quantity, "price": price, "source": source, "swing_id": swing_id,
+                })
+                if index >= 3:
+                    snapshot, _ = portfolio_service.load_portfolio_snapshot()
+                    near = next(item for item in snapshot["holdings"] if item["asset_symbol"] == "NEAR")
+                    self.assertAlmostEqual(near["total_gain"], 301.5 if index == 3 else 331.5)
+                    self.assertAlmostEqual(snapshot["summary"]["total_gain"], near["total_gain"])
+
+    def test_asset_cash_flow_survives_empty_custody_and_keeps_base_fees_in_stack(self):
+        common = {"asset_symbol": "BTC", "quote_symbol": "USDT", "status": "settled"}
+        holdings, _ = portfolio_service._derive_holdings([
+            {**common, "tx_type": "deposit", "quantity": 1, "price": 90, "custody_location": "binance"},
+            {
+                **common, "tx_type": "sell", "quantity": 1, "price": 110, "executed_quote_quantity": 110,
+                "commissions": {"USDT": 1}, "custody_location": "binance",
+            },
+            {
+                **common, "tx_type": "buy", "quantity": 0.99, "price": 100, "executed_quote_quantity": 100,
+                "fee_amount": 0.01, "fee_asset": "BTC", "custody_location": "cold_storage",
+            },
+            {
+                **common, "tx_type": "buy", "quantity": 1, "price": 1, "status": "voided",
+                "custody_location": "cold_storage",
+            },
+        ])
+        self.assertAlmostEqual(holdings[0]["total_gain"], 18)
 
     def test_standalone_manual_sell_reports_realized_gain_separately_from_bargains(self):
         self.add("BTC", 1, 90, "binance")
@@ -825,6 +869,9 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         self.assertAlmostEqual(eth["accumulated_asset_quantity"], 0.05)
         self.assertAlmostEqual(eth["closed_bargain_asset_mark"], 1)
         self.assertAlmostEqual(eth["accumulated_cash_gain"], 0.1)
+        self.assertAlmostEqual(eth["manual_entry_cost"], 10)
+        self.assertAlmostEqual(eth["target_holdings_gain"], 10)
+        self.assertAlmostEqual(eth["bargains_total_gain"], 1.1)
         self.assertAlmostEqual(eth["settled_quantity"], 1.05)
         self.assertAlmostEqual(eth["effective_entry_cost"], 9.9 / 1.05)
         self.assertAlmostEqual(eth["market_gain"], 11)
@@ -861,6 +908,24 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         self.assertEqual([holding["asset_symbol"] for holding in snapshot["holdings"]], ["USDT"])
         self.assertEqual(snapshot["summary"]["open_swing_count"], 1)
         self.assertEqual(snapshot["summary"]["holdings_pnl"], 10)
+
+    def test_effective_cost_replays_policy_target_before_later_manual_buy(self):
+        self.add("BTC", 1, 90, "binance")
+        result, _ = portfolio_service.update_portfolio_asset_policy(
+            "BTC", {"target_quantity": 0.75, "minimum_holding_pct": 50},
+        )
+        after_policy = datetime.fromtimestamp((result["policy"]["updated_at_ms"] + 1_000) / 1_000, tz=timezone.utc)
+        append_portfolio_transaction({
+            "transaction_id": "manual-btc-after-policy", "account_key": "manual_spot",
+            "executed_at": after_policy.isoformat(), "tx_type": "buy", "asset_symbol": "BTC",
+            "quote_symbol": "USDT", "quantity": 0.25, "price": 110,
+            "source": "binance_manual", "custody_location": "binance",
+        })
+
+        snapshot, _ = portfolio_service.load_portfolio_snapshot()
+        btc = next(item for item in snapshot["holdings"] if item["asset_symbol"] == "BTC")
+        self.assertAlmostEqual(btc["effective_entry_cost"], 95)
+        self.assertAlmostEqual(btc["manual_entry_cost"], 94)
 
     def test_closed_bargain_asset_mark_uses_signed_net_asset_change(self):
         holdings = [
@@ -956,10 +1021,10 @@ class PortfolioPhaseOneTests(unittest.TestCase):
 
         eth = holdings[0]
         self.assertAlmostEqual(eth["settled_quantity"], 1.5)
-        self.assertAlmostEqual(eth["effective_cost_basis"], 15.0)
         self.assertAlmostEqual(eth["reserve_deployment_pnl"], 5.0)
         self.assertAlmostEqual(eth["market_gain"], 15.0)
-        self.assertAlmostEqual(eth["total_gain"], 15.0)
+        self.assertAlmostEqual(eth["target_holdings_gain"], 10.0)
+        self.assertAlmostEqual(eth["bargains_total_gain"], 5.0)
         eth["market_value"] = eth["settled_quantity"] * eth["market_price"]
         summary = portfolio_service._summary_from_holdings(
             holdings,
@@ -1448,6 +1513,7 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         holding = result["portfolio"]["holdings"][0]
         self.assertEqual(holding["quantity"], before_holding["quantity"])
         self.assertEqual(holding["invested_capital"], before_holding["invested_capital"])
+        self.assertEqual(holding["total_gain"], before_holding["total_gain"])
         self.assertEqual(holding["binance_quantity"], 0.75)
         self.assertEqual(holding["unassigned_quantity"], 1.25)
         self.assertEqual(result["transaction"]["tx_type"], "custody_transfer")
@@ -1484,6 +1550,7 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         deposited_holding = deposited["portfolio"]["holdings"][0]
         self.assertEqual(deposited_holding["quantity"], 1.5)
         self.assertEqual(deposited_holding["invested_capital"], 130)
+        self.assertEqual(deposited_holding["total_gain"], 20)
         self.assertEqual(deposited_holding["cold_storage_quantity"], 0.5)
         self.assertEqual(deposited_holding["target_quantity"], 1)
         self.assertEqual(deposited_holding["minimum_holding_pct"], 75)
@@ -1500,6 +1567,7 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         withdrawn_holding = withdrawn["portfolio"]["holdings"][0]
         self.assertEqual(withdrawn_holding["quantity"], 1.25)
         self.assertEqual(withdrawn_holding["invested_capital"], 110)
+        self.assertEqual(withdrawn_holding["total_gain"], 15)
         self.assertEqual(withdrawn_holding["cold_storage_quantity"], 0.25)
         self.assertEqual(withdrawn_holding["target_quantity"], 1)
         self.assertEqual(withdrawn_holding["minimum_holding_pct"], 75)

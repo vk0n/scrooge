@@ -228,8 +228,13 @@ type PortfolioHolding = {
   initial_capital: number;
   accumulated_asset_quantity: number;
   closed_bargain_asset_mark: number | null;
+  reserve_deployment_pnl: number | null;
   accumulated_cash_gain: number;
   manual_realized_gain: number;
+  manual_entry_cost: number | null;
+  effective_entry_cost: number | null;
+  target_holdings_gain: number | null;
+  bargains_total_gain: number | null;
   manual_realized_cost_basis: number;
   performance_capital: number;
   open_bargain_count: number;
@@ -588,6 +593,32 @@ function formatSignedCurrency(value: number | null | undefined): string {
   }
   const sign = value > 0 ? "+" : value < 0 ? "-" : "";
   return `${sign}$${formatNumber(Math.abs(value), 2)}`;
+}
+
+function BargainGainComponents({
+  asset, cash, accumulation, open,
+}: {
+  asset: number | null;
+  cash: number | null;
+  accumulation: number | null;
+  open: number | null;
+}): JSX.Element {
+  const parts = [
+    { icon: "🪙", label: "Closed Bargains asset", value: asset },
+    { icon: "💰", label: "Accumulation", value: accumulation },
+    { icon: "💵", label: "Closed Bargains cash", value: cash },
+    { icon: "⏳", label: "Open Bargains", value: open },
+  ];
+  return (
+    <span className="treasury-summary-bargains-components">
+      {parts.map(({ icon, label, value }) => (
+        <span key={label}>
+          <small className="treasury-summary-bargain-icon" role="img" aria-label={label}>{icon}</small>
+          <strong className={signedToneClass(value, "")}>{formatSignedCurrency(value)}</strong>
+        </span>
+      ))}
+    </span>
+  );
 }
 
 function formatSignedAssetQuantity(
@@ -3026,10 +3057,6 @@ function HoldingCard({
     holding.open_bargain_count,
     holding.open_bargain_pnl,
   ].join(":");
-  const unrealizedGain = holding.market_gain === null
-    ? null
-    : holding.market_gain + holding.open_bargain_pnl;
-  const realizedGain = holding.manual_realized_gain + holding.accumulated_cash_gain;
 
   useEffect(() => {
     if (focusRequest <= 0) return;
@@ -3098,8 +3125,12 @@ function HoldingCard({
               </strong>
             </span>
             <span>
-              <span>Entry Cost</span>
-              <strong>{formatCurrency(holding.average_cost, 6)}</strong>
+              <span>{holding.is_dry_powder ? "Entry Cost" : "Effective Cost"}</span>
+              <strong>
+                {holding.is_dry_powder
+                  ? formatCurrency(holding.average_cost, 6)
+                  : typeof holding.effective_entry_cost === "number" ? formatCurrency(holding.effective_entry_cost, 6) : "—"}
+              </strong>
             </span>
             <span>
               <span>Market Price</span>
@@ -3146,48 +3177,36 @@ function HoldingCard({
           {!holding.is_dry_powder ? (
             <section className="treasury-gain-composition" aria-label="Total Gain composition">
               <h3>Gain Composition</h3>
-              <div className="treasury-gain-groups">
-                <div className="treasury-gain-group">
-                  <header>
-                    <span>Unrealized</span>
-                    <strong>{formatSignedCurrency(unrealizedGain)}</strong>
-                  </header>
-                  <div className="treasury-gain-components">
-                    <span>
-                      <small>Holdings</small>
-                      <strong>{formatSignedCurrency(holding.market_gain)}</strong>
-                    </span>
-                    <span>
-                      <small>Open Bargains</small>
-                      <strong className={signedToneClass(holding.open_bargain_pnl, "treasury-open-pnl-value")}>
-                        {formatSignedCurrency(holding.open_bargain_pnl)}
-                      </strong>
-                    </span>
-                    <span
-                      className="treasury-gain-component-share"
-                      title="Current USD mark of the net asset change from closed Bargains; already included in Holdings."
-                    >
-                      <small>Closed Bargains 🪙</small>
-                      <strong>{formatSignedCurrency(holding.closed_bargain_asset_mark)}</strong>
-                    </span>
-                  </div>
+              <div className="treasury-asset-gain-breakdown">
+                <div className="treasury-asset-gain-row">
+                  <span>
+                    Holdings
+                    {typeof holding.manual_entry_cost === "number" ? (
+                      <small>Manual Entry {formatCurrency(holding.manual_entry_cost, 6)}</small>
+                    ) : null}
+                  </span>
+                  <strong className={signedToneClass(holding.target_holdings_gain, "")}>
+                    {formatSignedCurrency(holding.target_holdings_gain)}
+                  </strong>
                 </div>
-                <div className="treasury-gain-group">
-                  <header>
-                    <span>Realized</span>
-                    <strong>{formatSignedCurrency(realizedGain)}</strong>
-                  </header>
-                  <div className="treasury-gain-components">
-                    <span className="treasury-gain-component-wide">
-                      <small>Manual</small>
-                      <strong>{formatSignedCurrency(holding.manual_realized_gain)}</strong>
-                    </span>
-                    <span className="treasury-gain-component-share">
-                      <small>Closed Bargains 💵</small>
-                      <strong>{formatSignedCurrency(holding.accumulated_cash_gain)}</strong>
-                    </span>
-                  </div>
+                <div className="treasury-asset-gain-row">
+                  <span>Manual</span>
+                  <strong className={signedToneClass(holding.manual_realized_gain, "")}>
+                    {formatSignedCurrency(holding.manual_realized_gain)}
+                  </strong>
                 </div>
+                <div className="treasury-asset-gain-row">
+                  <span>Bargains</span>
+                  <strong className={signedToneClass(holding.bargains_total_gain, "")}>
+                    {formatSignedCurrency(holding.bargains_total_gain)}
+                  </strong>
+                </div>
+                <BargainGainComponents
+                  asset={holding.closed_bargain_asset_mark}
+                  cash={holding.accumulated_cash_gain}
+                  accumulation={holding.reserve_deployment_pnl}
+                  open={holding.open_bargain_pnl}
+                />
               </div>
             </section>
           ) : null}
@@ -3475,32 +3494,12 @@ export default function TreasuryPage(): JSX.Element {
                         {formatSignedCurrency(summary?.bargains_total_gain ?? 0)}
                       </strong>
                     </span>
-                    <span className="treasury-summary-bargains-components">
-                      <span>
-                        <small className="treasury-summary-bargain-icon" role="img" aria-label="Closed Bargains asset">🪙</small>
-                        <strong className={signedToneClass(summary?.closed_bargain_asset_mark, "")}>
-                          {formatSignedCurrency(summary?.closed_bargain_asset_mark ?? 0)}
-                        </strong>
-                      </span>
-                      <span>
-                        <small className="treasury-summary-bargain-icon" role="img" aria-label="Accumulation">💰</small>
-                        <strong className={signedToneClass(summary?.reserve_deployment_pnl, "")}>
-                          {formatSignedCurrency(summary?.reserve_deployment_pnl ?? 0)}
-                        </strong>
-                      </span>
-                      <span>
-                        <small className="treasury-summary-bargain-icon" role="img" aria-label="Closed Bargains cash">💵</small>
-                        <strong className={signedToneClass(summary?.realized_bargain_cash_gain, "")}>
-                          {formatSignedCurrency(summary?.realized_bargain_cash_gain ?? 0)}
-                        </strong>
-                      </span>
-                      <span>
-                        <small className="treasury-summary-bargain-icon" role="img" aria-label="Open Bargains">⏳</small>
-                        <strong className={signedToneClass(summary?.open_bargain_pnl, "")}>
-                          {formatSignedCurrency(summary?.open_bargain_pnl ?? 0)}
-                        </strong>
-                      </span>
-                    </span>
+                    <BargainGainComponents
+                      asset={summary?.closed_bargain_asset_mark ?? 0}
+                      cash={summary?.realized_bargain_cash_gain ?? 0}
+                      accumulation={summary?.reserve_deployment_pnl ?? 0}
+                      open={summary?.open_bargain_pnl ?? 0}
+                    />
                   </span>
                 </span>
               </>}

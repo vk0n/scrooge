@@ -3611,92 +3611,39 @@ button.treasury-summary-card-swings:focus-visible,
   font-weight: 600;
 }
 
-.treasury-gain-groups {
+.treasury-asset-gain-breakdown {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.58rem;
-}
-
-.treasury-gain-group {
-  display: grid;
-  gap: 0.46rem;
+  gap: 0.35rem;
   min-width: 0;
   border: 1px solid rgba(106, 124, 150, 0.18);
   border-radius: 0.58rem;
   padding: 0.52rem 0.6rem;
   background: rgba(7, 12, 19, 0.38);
-}
-
-.treasury-gain-group > header,
-.treasury-gain-components > span {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0.55rem;
-  min-width: 0;
-}
-
-.treasury-gain-group > header {
-  color: #c4cede;
   font-size: 0.74rem;
 }
 
-.treasury-gain-group strong {
-  color: #d4dceb;
-  font-size: inherit;
-  font-weight: 500;
-  white-space: nowrap;
+.treasury-asset-gain-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  color: #c4cede;
 }
 
-.treasury-gain-group > header strong {
-  font-size: 0.86rem;
-  font-weight: 600;
+.treasury-asset-gain-row > span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.16rem 0.55rem;
 }
 
-.treasury-gain-components {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.42rem;
-  border-top: 1px solid rgba(106, 124, 150, 0.14);
-  padding-top: 0.42rem;
-}
-
-.treasury-gain-components > span + span {
-  border-left: 1px solid rgba(106, 124, 150, 0.14);
-  padding-left: 0.42rem;
-}
-
-.treasury-gain-components > .treasury-gain-component-share {
-  grid-column: 1 / -1;
-  border-top: 1px solid rgba(106, 124, 150, 0.14);
-  border-left: 0;
-  padding-top: 0.36rem;
-  padding-left: 0;
-}
-
-.treasury-gain-components > .treasury-gain-component-wide {
-  grid-column: 1 / -1;
-}
-
-.treasury-gain-components small {
+.treasury-asset-gain-row small {
   color: #8290a5;
   font-size: 0.68rem;
 }
 
-.treasury-gain-components strong {
-  font-size: 0.74rem;
-}
-
-.treasury-gain-composition .treasury-open-pnl-value.value-positive {
-  color: var(--value-positive-surface);
-}
-
-.treasury-gain-composition .treasury-open-pnl-value.value-negative {
-  color: var(--value-negative-surface);
-}
-
-.treasury-gain-composition .treasury-open-pnl-value.value-neutral {
-  color: #8290a5;
+.treasury-asset-gain-breakdown strong {
+  text-align: right;
 }
 
 .treasury-custody-panel,
@@ -5940,10 +5887,6 @@ body.logs-page-active .logs-page-panel .log-box {
     justify-self: center;
   }
 
-  .treasury-gain-groups {
-    grid-template-columns: 1fr;
-  }
-
   .treasury-custody-summary,
   .treasury-policy-summary {
     display: grid;
@@ -6513,17 +6456,6 @@ body.logs-page-active .logs-page-panel .log-box {
 }
 
 @media (max-width: 480px) {
-  .treasury-gain-components {
-    grid-template-columns: 1fr;
-  }
-
-  .treasury-gain-components > span + span {
-    border-top: 1px solid rgba(106, 124, 150, 0.14);
-    border-left: 0;
-    padding-top: 0.36rem;
-    padding-left: 0;
-  }
-
   .auth-shell {
     width: 100%;
     margin-top: 0.55rem;

@@ -4921,6 +4921,36 @@ def list_spot_accumulation_target_ratchets(
     return [_spot_accumulation_ratchet_from_row(row) for row in rows]
 
 
+def load_portfolio_target_history(
+    *, account_key: str = "manual_spot", path: Path | None = None,
+) -> dict[str, list[dict[str, Any]]]:
+    """Read the recorded Target changes used by the Treasury cost projection."""
+    with _connection(path) as connection:
+        manual = connection.execute(
+            "SELECT transaction_id, previous_target_quantity, next_target_quantity, applied_at_ms "
+            "FROM spot_manual_target_ratchets WHERE account_key = ?",
+            (account_key,),
+        ).fetchall()
+        swings = connection.execute(
+            "SELECT swing_id, previous_target_quantity, next_target_quantity, applied_at_ms "
+            "FROM spot_swing_target_ratchets WHERE account_key = ?",
+            (account_key,),
+        ).fetchall()
+        policy_rows = connection.execute(
+            "SELECT context_json FROM ui_log_entries "
+            "WHERE scope = 'treasury' AND code = 'treasury_policy_updated' ORDER BY id",
+        ).fetchall()
+    policies = []
+    for row in policy_rows:
+        try:
+            policy = json.loads(row["context_json"] or "{}")
+        except (TypeError, ValueError):
+            continue
+        if isinstance(policy, dict) and policy.get("account_key") == account_key:
+            policies.append(policy)
+    return {"manual": [dict(row) for row in manual], "swings": [dict(row) for row in swings], "policies": policies}
+
+
 def upsert_portfolio_daily_snapshot(
     snapshot: dict[str, Any],
     *,

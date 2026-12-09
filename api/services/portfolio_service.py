@@ -44,6 +44,7 @@ from core.runtime_db import (  # noqa: E402
     list_portfolio_daily_snapshots,
     list_portfolio_transactions,
     load_portfolio_cash_policy,
+    load_portfolio_target_history,
     load_runtime_state_snapshot,
     runtime_db_path,
     upsert_portfolio_cash_policy,
@@ -54,6 +55,7 @@ from core.runtime_db import (  # noqa: E402
 from core.spot_accounting import backfill_spot_quote_legs  # noqa: E402
 from core.spot_policy import calculate_spot_inventory_policy  # noqa: E402
 from core.spot_swing import calculate_sell_origin_committed_quote, calculate_swing_economics  # noqa: E402
+from core.treasury_effective_cost import replay_treasury_target_costs  # noqa: E402
 from core.treasury_ledger import (  # noqa: E402
     append_treasury_event,
     project_portfolio_transaction,
@@ -204,6 +206,7 @@ def _empty_bucket(asset_symbol: str, quote_symbol: str, custody_location: str) -
         "custody_location": custody_location,
         "quantity": 0.0,
         "cost_basis": 0.0,
+        "asset_cash_flow": 0.0,
         "inventory_repair_unmanaged_quantity": 0.0,
     }
 
@@ -218,13 +221,15 @@ def _apply_transaction(bucket: dict[str, Any], transaction: dict[str, Any]) -> N
     quote_symbol = _clean_symbol(transaction.get("quote_symbol"), default=DEFAULT_QUOTE)
     current_quantity = float(bucket["quantity"])
     current_cost = float(bucket["cost_basis"])
+    managed_fraction = 1.0
 
     if tx_type == "buy" and transaction.get("inventory_repair_id"):
         managed = _as_float(transaction.get("inventory_repair_managed_quantity"))
         if managed is not None:
             managed = min(quantity, max(0.0, managed))
             bucket["inventory_repair_unmanaged_quantity"] += quantity - managed
-            fee_amount *= managed / quantity if quantity > 0 else 0.0
+            managed_fraction = managed / quantity if quantity > 0 else 0.0
+            fee_amount *= managed_fraction
             quantity = managed
 
     if tx_type in {"buy", "deposit", "adjustment"}:
@@ -237,15 +242,37 @@ def _apply_transaction(bucket: dict[str, Any], transaction: dict[str, Any]) -> N
             if fee_asset == quote_symbol:
                 cost_addition += fee_amount
             bucket["cost_basis"] = current_cost + cost_addition
-        return
 
-    if tx_type in {"sell", "withdraw"}:
+    elif tx_type in {"sell", "withdraw"}:
         if tx_type == "withdraw" and transaction.get("inventory_repair_reclassification"):
             bucket["inventory_repair_unmanaged_quantity"] += quantity
         average_cost = current_cost / current_quantity if current_quantity > 0 else 0.0
         next_quantity = current_quantity - quantity
         bucket["quantity"] = next_quantity
         bucket["cost_basis"] = max(0.0, current_cost - average_cost * quantity) if next_quantity > 0 else 0.0
+
+    if asset_symbol in STABLE_ASSETS or transaction.get("spot_quote_leg") or bucket["asset_cash_flow"] is None:
+        return
+    if tx_type in {"buy", "sell"}:
+        executed_quote = _as_float(transaction.get("executed_quote_quantity"))
+        gross_quote = (
+            executed_quote * managed_fraction
+            if executed_quote is not None and executed_quote > 0
+            else quantity * price if price is not None else None
+        )
+        if gross_quote is None:
+            bucket["asset_cash_flow"] = None
+            return
+        commissions = transaction.get("commissions")
+        quote_fee = _as_float(commissions.get(quote_symbol)) if isinstance(commissions, dict) else None
+        if quote_fee is None:
+            quote_fee = fee_amount if fee_asset == quote_symbol else 0.0
+        else:
+            quote_fee *= managed_fraction
+        bucket["asset_cash_flow"] += (gross_quote if tx_type == "sell" else -gross_quote) - quote_fee
+    elif tx_type in {"deposit", "adjustment", "withdraw"} and transaction.get("capital_effect") != "none":
+        # Boundary moves carry basis; moving custody or reclassifying dust is not a cash flow.
+        bucket["asset_cash_flow"] -= float(bucket["cost_basis"]) - current_cost
 
 
 def _derive_buckets(
@@ -313,8 +340,6 @@ def _derive_holdings(transactions: list[dict[str, Any]]) -> tuple[list[dict[str,
     aggregate_buckets: dict[tuple[str, str], dict[str, Any]] = {}
     for bucket in buckets.values():
         quantity = float(bucket["quantity"])
-        if abs(quantity) < 0.00000001:
-            continue
         key = (str(bucket["asset_symbol"]), str(bucket["quote_symbol"]))
         aggregate = aggregate_buckets.setdefault(
             key,
@@ -323,10 +348,17 @@ def _derive_holdings(transactions: list[dict[str, Any]]) -> tuple[list[dict[str,
                 "quote_symbol": key[1],
                 "quantity": 0.0,
                 "cost_basis": 0.0,
+                "asset_cash_flow": 0.0,
                 "inventory_repair_unmanaged_quantity": 0.0,
                 "custody": {location: {"quantity": 0.0, "cost_basis": 0.0} for location in CUSTODY_LOCATIONS},
             },
         )
+        if bucket["asset_cash_flow"] is None:
+            aggregate["asset_cash_flow"] = None
+        elif aggregate["asset_cash_flow"] is not None:
+            aggregate["asset_cash_flow"] += bucket["asset_cash_flow"]
+        if abs(quantity) < 1e-8:
+            continue
         custody_location = str(bucket["custody_location"])
         aggregate["quantity"] += quantity
         aggregate["cost_basis"] += float(bucket["cost_basis"])
@@ -339,7 +371,7 @@ def _derive_holdings(transactions: list[dict[str, Any]]) -> tuple[list[dict[str,
     holdings: list[dict[str, Any]] = []
     priced_value_total = 0.0
     prices = _fetch_market_prices(
-        [(str(bucket["asset_symbol"]), str(bucket["quote_symbol"])) for bucket in aggregate_buckets.values()]
+        [pair for pair, bucket in aggregate_buckets.items() if abs(bucket["quantity"]) >= 1e-8]
     )
     for bucket in aggregate_buckets.values():
         quantity = float(bucket["quantity"])
@@ -355,6 +387,8 @@ def _derive_holdings(transactions: list[dict[str, Any]]) -> tuple[list[dict[str,
         if market_value is not None:
             priced_value_total += market_value
         unrealized_pnl = market_value - cost_basis if market_value is not None else None
+        asset_cash_flow = bucket["asset_cash_flow"]
+        total_gain = market_value + asset_cash_flow if market_value is not None and asset_cash_flow is not None else None
         holdings.append(
             {
                 "asset_symbol": asset_symbol,
@@ -365,6 +399,7 @@ def _derive_holdings(transactions: list[dict[str, Any]]) -> tuple[list[dict[str,
                 "market_price": market_price,
                 "market_price_updated_at": market_price_updated_at,
                 "market_value": market_value,
+                "total_gain": total_gain if asset_symbol not in STABLE_ASSETS else None,
                 "unrealized_pnl": unrealized_pnl,
                 "unrealized_pnl_pct": (unrealized_pnl / cost_basis) * 100 if unrealized_pnl is not None and cost_basis > 0 else None,
                 "allocation_pct": None,
@@ -702,23 +737,23 @@ def _attach_asset_performance(
             0.0,
             initial_quantity + accumulated_asset + reserve_deployment_asset,
         )
-        # Bargain profits can fully recover the remaining basis, but excess stays realized.
-        effective_cost_basis = max(0.0, initial_capital + reserve_deployment_cost - accumulated_cash)
-        effective_entry_cost = (
-            effective_cost_basis / settled_quantity if settled_quantity > 0.00000001 else None
-        )
         market_price = _as_float(holding.get("market_price"))
         market_gain = (
             settled_quantity * market_price - initial_capital - reserve_deployment_cost
             if market_price is not None
             else None
         )
+        manual_market_gain = _manual_position_market_gain(owner, market_price)
+        reserve_deployment_pnl = (
+            reserve_deployment_asset * market_price - reserve_deployment_cost if market_price is not None else None
+        )
+        closed_bargain_asset_mark = accumulated_asset * market_price if market_price is not None else None
         floating_gain = (
             market_gain + accumulated_cash + manual_realized_gain
             if market_gain is not None
             else None
         )
-        total_gain = floating_gain + open_bargain_pnl if floating_gain is not None else None
+        total_gain = _as_float(holding.get("total_gain"))
         holding.update(
             {
                 "initial_quantity": initial_quantity,
@@ -726,28 +761,24 @@ def _attach_asset_performance(
                 "performance_capital": performance_capital,
                 "manual_realized_gain": manual_realized_gain,
                 "manual_realized_cost_basis": manual_realized_cost_basis,
+                "manual_entry_cost": initial_capital / initial_quantity if initial_quantity > 1e-8 else None,
+                "target_holdings_gain": manual_market_gain,
                 "accumulated_asset_quantity": accumulated_asset,
                 "reserve_deployment_asset_quantity": reserve_deployment_asset,
                 "reserve_deployment_quote_cost": reserve_deployment_cost,
-                "reserve_deployment_pnl": (
-                    reserve_deployment_asset * market_price - reserve_deployment_cost
-                    if market_price is not None
-                    else None
-                ),
-                "closed_bargain_asset_mark": (
-                    accumulated_asset * market_price
-                    if market_price is not None
-                    else None
-                ),
+                "reserve_deployment_pnl": reserve_deployment_pnl,
+                "closed_bargain_asset_mark": closed_bargain_asset_mark,
                 "accumulated_cash_gain": accumulated_cash,
                 "open_bargain_count": open_bargain_count,
                 "open_bargain_pnl": open_bargain_pnl,
+                "bargains_total_gain": (
+                    open_bargain_pnl + accumulated_cash + closed_bargain_asset_mark + reserve_deployment_pnl
+                    if closed_bargain_asset_mark is not None and reserve_deployment_pnl is not None
+                    else None
+                ),
                 "settled_quantity": settled_quantity,
-                "effective_cost_basis": effective_cost_basis,
-                "effective_entry_cost": effective_entry_cost,
                 "market_gain": market_gain,
                 "floating_gain": floating_gain,
-                "total_gain": total_gain,
                 "total_gain_pct": (
                     total_gain / performance_capital * 100.0
                     if total_gain is not None and performance_capital > 0
@@ -756,6 +787,12 @@ def _attach_asset_performance(
             }
         )
     return portfolio_accumulated_cash
+
+
+def _manual_position_market_gain(position: dict[str, float], price: float | None) -> float | None:
+    if position["quantity"] <= 1e-8:
+        return 0.0
+    return position["quantity"] * price - position["basis"] if price is not None else None
 
 
 def _manual_target_market_gain(
@@ -778,10 +815,10 @@ def _manual_target_market_gain(
     })
     gain = 0.0
     for pair, position in targets.items():
-        price = prices[pair]
-        if price is None:
+        position_gain = _manual_position_market_gain(position, prices[pair])
+        if position_gain is None:
             return None
-        gain += position["quantity"] * price - position["basis"]
+        gain += position_gain
     return gain
 
 
@@ -1448,14 +1485,25 @@ def load_portfolio_snapshot(*, transaction_offset: int = 0) -> tuple[dict[str, A
     )
     economics_by_swing = _swing_economics_by_id(swings, holdings)
     owner_positions = _derive_owner_positions(transactions)
+    accumulations = list_spot_accumulation_target_ratchets(account_key=DEFAULT_ACCOUNT_KEY)
+    target_costs = replay_treasury_target_costs(
+        [row for row in transactions if row["asset_symbol"] not in STABLE_ASSETS],
+        swings,
+        economics_by_swing,
+        accumulations,
+        load_portfolio_target_history(account_key=DEFAULT_ACCOUNT_KEY),
+    )
+    for holding in holdings:
+        target_quantity = holding.get("target_quantity")
+        effective_cost = target_costs.get((holding["asset_symbol"], holding["quote_symbol"]))
+        holding["effective_entry_cost"] = effective_cost if target_quantity else None
+        holding["effective_cost_basis"] = effective_cost * target_quantity if effective_cost is not None and target_quantity else None
     realized_accumulated_cash = _attach_asset_performance(
         holdings,
         owner_positions=owner_positions,
         swings=swings,
         economics_by_swing=economics_by_swing,
-        accumulations=list_spot_accumulation_target_ratchets(
-            account_key=DEFAULT_ACCOUNT_KEY,
-        ),
+        accumulations=accumulations,
     )
     open_swings = [
         swing
