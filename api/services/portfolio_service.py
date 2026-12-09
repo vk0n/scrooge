@@ -702,7 +702,8 @@ def _attach_asset_performance(
             0.0,
             initial_quantity + accumulated_asset + reserve_deployment_asset,
         )
-        effective_cost_basis = initial_capital + reserve_deployment_cost - accumulated_cash
+        # Bargain profits can fully recover the remaining basis, but excess stays realized.
+        effective_cost_basis = max(0.0, initial_capital + reserve_deployment_cost - accumulated_cash)
         effective_entry_cost = (
             effective_cost_basis / settled_quantity if settled_quantity > 0.00000001 else None
         )

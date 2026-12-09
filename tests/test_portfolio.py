@@ -611,6 +611,32 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         self.assertAlmostEqual(after_manual_sell["summary"]["realized_manual_gain"], -5.0)
         self.assertAlmostEqual(after_manual_sell["summary"]["strategy_vs_hodl"], 2.5)
         self.assertAlmostEqual(after_manual_sell["timeline"][-1]["strategy_vs_hodl"], 2.5)
+        remaining_btc = next(item for item in after_manual_sell["holdings"] if item["asset_symbol"] == "BTC")
+        self.assertAlmostEqual(remaining_btc["effective_entry_cost"], 85)
+
+        append_portfolio_transaction({
+            "transaction_id": "spot-order:manual-btc-reduce-stack",
+            "account_key": "manual_spot",
+            "tx_type": "sell",
+            "asset_symbol": "BTC",
+            "quote_symbol": "USDT",
+            "quantity": 0.475,
+            "price": 100,
+            "source": "binance_manual",
+            "status": "settled",
+            "custody_location": "binance",
+        })
+        after_reducing_stack, _ = portfolio_service.load_portfolio_snapshot()
+        btc = next(item for item in after_reducing_stack["holdings"] if item["asset_symbol"] == "BTC")
+        self.assertAlmostEqual(btc["quantity"], 0.025)
+        self.assertAlmostEqual(btc["initial_capital"], 2.25)
+        self.assertAlmostEqual(btc["accumulated_cash_gain"], 2.5)
+        self.assertEqual(btc["effective_cost_basis"], 0)
+        self.assertEqual(btc["effective_entry_cost"], 0)
+        self.assertAlmostEqual(btc["market_gain"], 0.25)
+        self.assertAlmostEqual(btc["manual_realized_gain"], -0.25)
+        self.assertAlmostEqual(btc["total_gain"], 2.5)
+        self.assertAlmostEqual(after_reducing_stack["summary"]["total_gain"], 2.5)
 
     def test_open_bargain_pnl_is_added_once_to_asset_total_gain(self):
         self.add("BTC", 1, 90, "binance")
