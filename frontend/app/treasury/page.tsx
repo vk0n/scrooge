@@ -15,7 +15,7 @@ type PortfolioSummary = {
   total_gain_pct: number | null;
   assets_at_market: number;
   bargains_total_gain: number;
-  holdings_pnl: number;
+  holdings_pnl: number | null;
   hodl_component_gain: number;
   open_bargain_pnl: number;
   reserve_deployment_pnl: number;
@@ -3459,7 +3459,7 @@ export default function TreasuryPage(): JSX.Element {
                   <span>
                     <small>Holdings</small>
                     <strong className={signedToneClass(summary?.holdings_pnl, "")}>
-                      {formatSignedCurrency(summary?.holdings_pnl ?? 0)}
+                      {formatSignedCurrency(summary?.holdings_pnl)}
                     </strong>
                   </span>
                   <span>

@@ -758,6 +758,33 @@ def _attach_asset_performance(
     return portfolio_accumulated_cash
 
 
+def _manual_target_market_gain(
+    owner_positions: dict[tuple[str, str], dict[str, float]],
+    holdings: list[dict[str, Any]],
+) -> float | None:
+    targets = {
+        pair: position
+        for pair, position in owner_positions.items()
+        if pair[0] not in STABLE_ASSETS and position["quantity"] > 1e-8
+    }
+    prices = {
+        (str(holding["asset_symbol"]), str(holding["quote_symbol"])): _as_float(holding.get("market_price"))
+        for holding in holdings
+    }
+    # An open Bargain can temporarily leave the entire manual target outside the Stack.
+    prices.update({
+        pair: result[0]
+        for pair, result in _fetch_market_prices([pair for pair in targets if pair not in prices]).items()
+    })
+    gain = 0.0
+    for pair, position in targets.items():
+        price = prices[pair]
+        if price is None:
+            return None
+        gain += position["quantity"] * price - position["basis"]
+    return gain
+
+
 def _summary_from_holdings(
     holdings: list[dict[str, Any]],
     *,
@@ -799,11 +826,6 @@ def _summary_from_holdings(
     )
     realized_manual_gain = sum(
         _as_float(holding.get("manual_realized_gain")) or 0.0
-        for holding in managed_holdings
-    )
-    holdings_pnl = sum(
-        (_as_float(holding.get("market_gain")) or 0.0)
-        + (_as_float(holding.get("accumulated_cash_gain")) or 0.0)
         for holding in managed_holdings
     )
     bargains_total_gain = (
@@ -855,7 +877,6 @@ def _summary_from_holdings(
         "asset_total_gain": asset_total_gain,
         "asset_market_and_open_gain": asset_market_and_open_gain,
         "bargains_total_gain": bargains_total_gain,
-        "holdings_pnl": holdings_pnl,
         "hodl_component_gain": hodl_component_gain,
         "open_bargain_pnl": open_bargain_pnl,
         "reserve_deployment_pnl": reserve_deployment_pnl,
@@ -1452,6 +1473,7 @@ def load_portfolio_snapshot(*, transaction_offset: int = 0) -> tuple[dict[str, A
         open_swings=open_swings,
         economics_by_swing=economics_by_swing,
     )
+    summary["holdings_pnl"] = _manual_target_market_gain(owner_positions, holdings)
     summary["open_swing_count"] = len(open_swings)
     summary["closed_swing_count"] = len(closed_swings)
     summary["total_swing_count"] = len(swings)

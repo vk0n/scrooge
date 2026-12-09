@@ -504,6 +504,7 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         self.assertEqual(snapshot["summary"]["vault_reserve_available"], 0)
         self.assertEqual(snapshot["summary"]["assets_at_market"], 75)
         self.assertEqual(snapshot["summary"]["asset_total_gain"], 10)
+        self.assertEqual(snapshot["summary"]["holdings_pnl"], 10)
         self.assertEqual(snapshot["summary"]["realized_bargain_cash_gain"], 0)
         self.assertEqual(snapshot["summary"]["hodl_gain"], 10)
         self.assertEqual(snapshot["summary"]["strategy_vs_hodl"], 0)
@@ -563,7 +564,7 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         self.assertEqual(closed["summary"]["asset_total_gain"], 12.5)
         self.assertEqual(closed["summary"]["asset_market_and_open_gain"], 10)
         self.assertEqual(closed["summary"]["bargains_total_gain"], 2.5)
-        self.assertEqual(closed["summary"]["holdings_pnl"], 12.5)
+        self.assertEqual(closed["summary"]["holdings_pnl"], 10)
         self.assertEqual(closed["summary"]["hodl_component_gain"], 10)
         self.assertEqual(closed["summary"]["open_bargain_pnl"], 0)
         self.assertEqual(closed["summary"]["reserve_deployment_pnl"], 0)
@@ -609,6 +610,8 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         after_manual_sell, _ = portfolio_service.load_portfolio_snapshot()
 
         self.assertAlmostEqual(after_manual_sell["summary"]["realized_manual_gain"], -5.0)
+        self.assertAlmostEqual(after_manual_sell["summary"]["holdings_pnl"], 5.0)
+        self.assertAlmostEqual(after_manual_sell["summary"]["bargains_total_gain"], 2.5)
         self.assertAlmostEqual(after_manual_sell["summary"]["strategy_vs_hodl"], 2.5)
         self.assertAlmostEqual(after_manual_sell["timeline"][-1]["strategy_vs_hodl"], 2.5)
         remaining_btc = next(item for item in after_manual_sell["holdings"] if item["asset_symbol"] == "BTC")
@@ -830,11 +833,34 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         self.assertAlmostEqual(snapshot["summary"]["total_gain"], 11.1)
         self.assertAlmostEqual(snapshot["summary"]["asset_total_gain"], 11.1)
         self.assertAlmostEqual(snapshot["summary"]["bargains_total_gain"], 1.1)
-        self.assertAlmostEqual(snapshot["summary"]["holdings_pnl"], 11.1)
+        self.assertAlmostEqual(snapshot["summary"]["holdings_pnl"], 10)
         self.assertAlmostEqual(snapshot["summary"]["hodl_component_gain"], 10)
         self.assertAlmostEqual(snapshot["summary"]["realized_bargain_cash_gain"], 0.1)
         self.assertAlmostEqual(snapshot["summary"]["hodl_gain"], 10)
         self.assertAlmostEqual(snapshot["summary"]["strategy_vs_hodl"], 1.1)
+
+    def test_manual_target_still_has_market_gain_when_stack_is_out_in_a_bargain(self):
+        self.add("BTC", 1, 90, "binance")
+        swing_id = "full-stack-btc"
+        create_spot_swing({
+            "swing_id": swing_id, "asset_symbol": "BTC", "quote_symbol": "USDT",
+            "origin_side": "sell", "trading_objective": "accumulate_cash", "source": "strategy",
+        })
+        append_spot_swing_execution({
+            "execution_id": "full-stack-sell", "swing_id": swing_id, "symbol": "BTCUSDT",
+            "side": "sell", "quantity": 1, "price": 105, "quote_quantity": 105, "source": "strategy",
+        })
+        append_portfolio_transaction({
+            "transaction_id": "spot-order:full-stack-sell", "account_key": "manual_spot",
+            "tx_type": "sell", "asset_symbol": "BTC", "quote_symbol": "USDT",
+            "quantity": 1, "price": 105, "source": "binance_strategy", "swing_id": swing_id,
+            "custody_location": "binance",
+        })
+
+        snapshot, _ = portfolio_service.load_portfolio_snapshot()
+        self.assertEqual([holding["asset_symbol"] for holding in snapshot["holdings"]], ["USDT"])
+        self.assertEqual(snapshot["summary"]["open_swing_count"], 1)
+        self.assertEqual(snapshot["summary"]["holdings_pnl"], 10)
 
     def test_closed_bargain_asset_mark_uses_signed_net_asset_change(self):
         holdings = [
@@ -1390,6 +1416,7 @@ class PortfolioPhaseOneTests(unittest.TestCase):
             snapshot, warnings = portfolio_service.load_portfolio_snapshot()
 
         self.assertEqual(snapshot["timeline"], [])
+        self.assertIsNone(snapshot["summary"]["holdings_pnl"])
         self.assertTrue(any("Timeline was not updated" in warning for warning in warnings))
 
     def test_existing_entries_default_to_unassigned_custody(self):
