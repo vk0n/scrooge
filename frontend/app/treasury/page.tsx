@@ -1835,6 +1835,13 @@ function SpotOrderPanel({
               disabled={busy}
             />
           </label>
+          <button
+            type="submit"
+            className="dialog-user-btn"
+            disabled={busy || !executionReady || !resolvedAsset || (side === "sell" && !canChooseSell)}
+          >
+            {busy ? "Please wait..." : side === "sell" ? "Preview Sell" : "Preview Buy"}
+          </button>
           {side === "buy" && summary.vault_reserve_retained > 0 ? (
             <label className="treasury-protected-cash-option treasury-spot-protected-option">
               <input
@@ -1851,13 +1858,6 @@ function SpotOrderPanel({
               <span>Allow Protected Cash ({formatCurrency(summary.vault_reserve_retained)})</span>
             </label>
           ) : null}
-          <button
-            type="submit"
-            className="dialog-user-btn"
-            disabled={busy || !executionReady || !resolvedAsset || (side === "sell" && !canChooseSell)}
-          >
-            {busy ? "Please wait..." : side === "sell" ? "Preview Sell" : "Preview Buy"}
-          </button>
         </form>
         <div className="treasury-spot-order-capacity">
           {side === "buy" ? (
@@ -1909,11 +1909,9 @@ function SpotOrderPanel({
 
 function AssetPolicyPanel({
   holding,
-  exchange,
   onUpdated,
 }: {
   holding: PortfolioHolding;
-  exchange: PortfolioExchange | null;
   onUpdated: (response: UpdatePortfolioPolicyResponse) => void;
 }): JSX.Element {
   const currentTarget = holding.target_quantity ?? holding.quantity;
@@ -1926,17 +1924,6 @@ function AssetPolicyPanel({
   const [expanded, setExpanded] = useState<boolean>(false);
   const repairSurplus = holding.binance_repair_surplus_quantity ?? 0;
   const unexplainedCustodyVariance = holding.binance_unexplained_custody_variance ?? holding.binance_custody_variance;
-  const inventoryMessage = holding.amount_below_protected_floor > 0
-    ? `Current Holding is ${formatNumber(holding.amount_below_protected_floor, 8)} ${holding.asset_symbol} below the Protected Floor.`
-    : holding.amount_above_protected_floor <= 0
-      ? "The full position is currently protected by policy."
-      : !holding.sellable_inventory_is_exchange_verified
-        ? "Live Binance Spot inventory is unavailable or stale, so immediate inventory is held at zero."
-        : exchange?.can_trade !== true
-          ? "Binance reports Spot trading unavailable, so immediate inventory is held at zero."
-          : holding.immediately_sellable_quantity < holding.policy_sellable_quantity
-            ? `Binance free balance limits immediate inventory to ${formatNumber(holding.immediately_sellable_quantity, 8)} ${holding.asset_symbol}.`
-            : "The full policy-approved amount is free on Binance.";
 
   useEffect(() => {
     setTargetQuantity(targetField);
@@ -2026,9 +2013,6 @@ function AssetPolicyPanel({
             {saving ? "Saving..." : "Update Policy"}
           </button>
         </form>
-        <p className="treasury-policy-note">
-          Minimum Holding is measured against Target. Manual Spot trades also change Target.
-        </p>
         {error ? <p className="form-error">{error}</p> : null}
         <dl className="treasury-policy-key-metrics">
           <div>
@@ -2042,20 +2026,15 @@ function AssetPolicyPanel({
                 ? `${formatNumber(holding.immediately_sellable_quantity, 8)} ${holding.asset_symbol}` : "Pending"}
             </dd>
           </div>
+          {holding.amount_below_protected_floor > 0 ? (
+            <div>
+              <dt>Below Floor</dt>
+              <dd className="value-negative">
+                {formatNumber(holding.amount_below_protected_floor, 8)} {holding.asset_symbol}
+              </dd>
+            </div>
+          ) : null}
         </dl>
-        <p className={`treasury-inventory-note${holding.amount_below_protected_floor > 0 ? " treasury-inventory-note-warning" : ""}`}>
-          {inventoryMessage}
-        </p>
-        {holding.sellable_inventory_is_exchange_verified && repairSurplus > 1e-8 ? (
-          <p className="treasury-inventory-basis">
-            Repair surplus: {formatNumber(repairSurplus, 8)} {holding.asset_symbol} outside the managed Stack.
-          </p>
-        ) : null}
-        {holding.sellable_inventory_is_exchange_verified && Math.abs(unexplainedCustodyVariance) > 1e-8 ? (
-          <p className="treasury-inventory-basis treasury-inventory-basis-warning">
-            Unexplained Binance custody difference: {formatNumber(unexplainedCustodyVariance, 8)} {holding.asset_symbol}.
-          </p>
-        ) : null}
         <details className="treasury-policy-diagnostics">
           <summary>Inventory details</summary>
           <dl className="treasury-policy-key-metrics">
@@ -2073,6 +2052,18 @@ function AssetPolicyPanel({
                 <dd>{value === null ? "Pending" : `${formatNumber(value, 8)} ${holding.asset_symbol}`}</dd>
               </div>
             ))}
+            {holding.sellable_inventory_is_exchange_verified && repairSurplus > 1e-8 ? (
+              <div>
+                <dt>Repair Surplus</dt>
+                <dd>{formatNumber(repairSurplus, 8)} {holding.asset_symbol}</dd>
+              </div>
+            ) : null}
+            {holding.sellable_inventory_is_exchange_verified && Math.abs(unexplainedCustodyVariance) > 1e-8 ? (
+              <div>
+                <dt>Custody Difference</dt>
+                <dd className="treasury-policy-variance">{formatNumber(unexplainedCustodyVariance, 8)} {holding.asset_symbol}</dd>
+              </div>
+            ) : null}
           </dl>
         </details>
       </div> : null}
@@ -3278,7 +3269,7 @@ function HoldingCard({
               onExecuted={onReload}
             />
           ) : executionEnabled ? (
-            <AssetPolicyPanel holding={holding} exchange={exchange} onUpdated={onPortfolioUpdated} />
+            <AssetPolicyPanel holding={holding} onUpdated={onPortfolioUpdated} />
           ) : null}
           <CustodyPanel
             holding={holding}
