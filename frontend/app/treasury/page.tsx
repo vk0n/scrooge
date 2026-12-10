@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 
 import AuthGate from "../../components/AuthGate";
 import { fetchApi } from "../../lib/api";
@@ -1104,7 +1104,7 @@ function CustodyPanel({
   onExecuted: () => Promise<void>;
 }): JSX.Element {
   const initialSource = primaryCustody(holding);
-  const [action, setAction] = useState<CustodyAction>("move");
+  const [action, setAction] = useState<CustodyAction | null>(null);
   const [source, setSource] = useState<CustodyLocation>(initialSource);
   const [destination, setDestination] = useState<CustodyLocation>(
     initialSource === "binance" ? "cold_storage" : "binance"
@@ -1120,7 +1120,6 @@ function CustodyPanel({
   const [saving, setSaving] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<boolean>(false);
-  const [tradeExpanded, setTradeExpanded] = useState<boolean>(false);
   const [officeDirection, setOfficeDirection] = useState<"to_office" | "from_office">("to_office");
   const [officeQuantity, setOfficeQuantity] = useState<string>("");
   const [officeBusy, setOfficeBusy] = useState<boolean>(false);
@@ -1128,12 +1127,8 @@ function CustodyPanel({
   const [officeUseProtected, setOfficeUseProtected] = useState<boolean>(false);
   const available = custodyQuantity(holding, source);
   const releasable = custodyQuantity(holding, boundaryCustody);
-  const tradeAvailable = Boolean(
-    !holding.is_dry_powder &&
-    exchange?.spot_execution_enabled &&
-    holding.binance_quantity > 0.00000001
-  );
   const officeTransferAvailable = holding.is_dry_powder && holding.asset_symbol === "USDT";
+  const fundedLocations = CUSTODY_LOCATIONS.filter((location) => custodyQuantity(holding, location) > 0);
 
   async function submitOfficeTransfer(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -1206,9 +1201,10 @@ function CustodyPanel({
   }
 
   function changeAction(nextAction: CustodyAction): void {
-    setAction(nextAction);
+    setAction(action === nextAction ? null : nextAction);
     setError(null);
-    setTradeExpanded(false);
+    if (nextAction === "move" && available <= 0) changeSource(initialSource);
+    if (nextAction === "release" && releasable <= 0) setBoundaryCustody(initialSource);
     setBoundaryQuantity("");
     setEntryCost("");
     setFeeAmount("");
@@ -1257,16 +1253,13 @@ function CustodyPanel({
           type="button"
           className="treasury-asset-panel-toggle"
           aria-expanded={expanded}
-          onClick={() => {
-            setExpanded((current) => !current);
-            if (expanded) setTradeExpanded(false);
-          }}
+          onClick={() => setExpanded((current) => !current)}
         >
           <span>Custody</span>
           <span className="treasury-custody-summary">
-            {CUSTODY_LOCATIONS.map((location) => (
+            {fundedLocations.map((location) => (
               <span key={location}>
-                {CUSTODY_LABELS[location]} {formatNumber(custodyQuantity(holding, location), 8)}
+                {CUSTODY_LABELS[location]} {formatStackQuantity(custodyQuantity(holding, location), holding.asset_symbol)}
               </span>
             ))}
           </span>
@@ -1277,39 +1270,11 @@ function CustodyPanel({
         <div className="treasury-custody-breakdown">
           {CUSTODY_LOCATIONS.map((location) => (
             <div key={location} className={location === "binance" ? "treasury-custody-binance" : undefined}>
-              <span className="treasury-custody-location-head">
-                <span>{CUSTODY_LABELS[location]}</span>
-                {location === "binance" && tradeAvailable ? (
-                  <button
-                    type="button"
-                    className="treasury-custody-trade-btn"
-                    aria-expanded={tradeExpanded}
-                    onClick={() => setTradeExpanded((current) => !current)}
-                  >
-                    {tradeExpanded ? "Close" : "Trade"}
-                  </button>
-                ) : null}
-              </span>
+              <span>{CUSTODY_LABELS[location]}</span>
               <strong>{formatNumber(custodyQuantity(holding, location), 8)} {holding.asset_symbol}</strong>
             </div>
           ))}
         </div>
-        {tradeExpanded && tradeAvailable ? (
-          <SpotOrderPanel
-            key={[
-              holding.target_quantity,
-              holding.minimum_holding_pct,
-              holding.protected_floor_quantity,
-              holding.immediately_sellable_quantity,
-              holding.exchange_binance_free_quantity,
-              exchange?.captured_at,
-            ].join(":")}
-            holding={holding}
-            exchange={exchange}
-            summary={summary}
-            onExecuted={onExecuted}
-          />
-        ) : null}
         {officeTransferAvailable ? (
           <section className="treasury-office-transfer" aria-label="Treasury and Futures Office transfer">
             <header>
@@ -1381,15 +1346,16 @@ function CustodyPanel({
         ) : null}
         <div className="treasury-custody-action-bar" aria-label="Treasury custody action">
           {([
-            ["move", "Move Treasure"],
-            ["bring_in", "Bring Treasure In"],
-            ["release", "Release Treasure"],
+            ["move", "Move"],
+            ["bring_in", "Bring In"],
+            ["release", "Release"],
           ] as const).map(([value, label]) => (
             <button
               key={value}
               type="button"
               className={`treasury-custody-action-btn${action === value ? " treasury-custody-action-btn-active" : ""}`}
               aria-pressed={action === value}
+              disabled={saving}
               onClick={() => changeAction(value)}
             >
               {label}
@@ -1443,7 +1409,7 @@ function CustodyPanel({
               {saving ? "Recording..." : "Record Move"}
             </button>
           </form>
-        ) : (
+        ) : action !== null ? (
           <form className="treasury-custody-boundary-form" onSubmit={(event) => void submitBoundaryChange(event)}>
             <label className="dialog-user-field">
               Custody
@@ -1541,7 +1507,7 @@ function CustodyPanel({
                   : "Release Treasure"}
             </button>
           </form>
-        )}
+        ) : null}
         <p className="treasury-custody-disclaimer">
           Treasury accounting only. No exchange or blockchain transfer is initiated.
         </p>
@@ -1703,27 +1669,53 @@ function SpotOrderPanel({
 }): JSX.Element {
   const resolvedAsset = holding?.asset_symbol ?? assetSymbol?.trim().toUpperCase() ?? "";
   const resolvedQuote = holding?.quote_symbol ?? quoteSymbol;
-  const [side, setSide] = useState<"buy" | "sell">("buy");
+  const [tradeSide, setTradeSide] = useState<"buy" | "sell" | null>(null);
+  const side = tradeSide ?? "buy";
+  const formId = useId();
+  const quantityInput = useRef<HTMLInputElement>(null);
   const [quantity, setQuantity] = useState<string>("");
-  const [preview, setPreview] = useState<SpotOrderIntent | null>(null);
+  const [prepared, setPrepared] = useState<{ order: SpotOrderIntent; context: string } | null>(null);
   const [stage, setStage] = useState<string | null>(null);
   const [busy, setBusy] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [useProtectedCash, setUseProtectedCash] = useState<boolean>(false);
   const executionReady = Boolean(exchange?.spot_execution_enabled && exchange?.is_balance_verified && exchange?.can_trade);
+  const canChooseSell = Boolean(holding && holding.binance_quantity > 1e-8
+    && (!executionReady || holding.exchange_binance_free_quantity > 1e-8));
+  const previewContext = JSON.stringify([
+    resolvedAsset, resolvedQuote, side, quantity, useProtectedCash, executionReady,
+    holding?.quantity, holding?.target_quantity, holding?.protected_floor_quantity,
+    holding?.immediately_sellable_quantity,
+    side === "sell" ? holding?.exchange_binance_free_quantity : exchange?.usdt_free,
+    side === "buy" ? summary.vault_reserve_spendable : null,
+    side === "buy" ? summary.vault_reserve_retained : null,
+    side === "buy" ? summary.vault_reserve_committed : null,
+  ]);
+  const preview = prepared?.context === previewContext ? prepared.order : null;
 
-  function resetPreview(nextSide?: "buy" | "sell"): void {
-    if (nextSide) {
-      setSide(nextSide);
+  useEffect(() => {
+    if (tradeSide !== null) quantityInput.current?.focus({ preventScroll: true });
+  }, [tradeSide]);
+
+  useEffect(() => {
+    if (prepared && prepared.context !== previewContext) {
+      setPrepared(null);
+      setStage("Balances or policy changed. Preview the order again.");
     }
-    setPreview(null);
+  }, [prepared, previewContext]);
+
+  function toggleSide(nextSide: "buy" | "sell"): void {
+    setTradeSide(tradeSide === nextSide ? null : nextSide);
+    setQuantity("");
+    setPrepared(null);
     setStage(null);
     setError(null);
-    if (nextSide === "sell") setUseProtectedCash(false);
+    setUseProtectedCash(false);
   }
 
   async function requestPreview(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
+    if ((!treasuryIntake && tradeSide === null) || busy || !executionReady || (side === "sell" && !canChooseSell)) return;
     setBusy(true);
     setError(null);
     setStage("Checking policy and Binance inventory...");
@@ -1739,10 +1731,10 @@ function SpotOrderPanel({
           use_protected_cash: side === "buy" && useProtectedCash,
         },
       });
-      setPreview(result);
+      setPrepared({ order: result, context: previewContext });
       setStage("Preview ready. No order has been sent.");
     } catch (previewError) {
-      setPreview(null);
+      setPrepared(null);
       setStage(null);
       setError(previewError instanceof Error ? previewError.message : "Could not prepare the Spot order preview.");
     } finally {
@@ -1751,7 +1743,7 @@ function SpotOrderPanel({
   }
 
   async function executeOrder(): Promise<void> {
-    if (!preview) {
+    if (!preview || !executionReady || busy) {
       return;
     }
     const confirmed = window.confirm(
@@ -1760,6 +1752,7 @@ function SpotOrderPanel({
     if (!confirmed) {
       return;
     }
+    setPrepared(null);
     setBusy(true);
     setError(null);
     setStage("Order accepted by the Control Plane. I am preparing it...");
@@ -1779,7 +1772,6 @@ function SpotOrderPanel({
           ? `Filled ${formatNumber(executedQuantity, 8)} ${preview.asset_symbol}. Treasury Ledger updated.`
           : command.message || "Order filled. Treasury Ledger updated."
       );
-      setPreview(null);
       setQuantity("");
       await onExecuted();
     } catch (executeError) {
@@ -1795,35 +1787,49 @@ function SpotOrderPanel({
       className={`treasury-spot-order-panel${treasuryIntake ? " treasury-spot-order-panel-intake" : ""}`}
       aria-label={`Trade ${resolvedAsset || "a new treasure"} on Binance`}
     >
-      <div className="treasury-spot-order-content">
-        {!exchange?.is_balance_verified ? (
-          <p className="treasury-spot-order-lock">A fresh Binance Spot snapshot is required.</p>
+      {!treasuryIntake ? (
+        <header className="treasury-asset-trade-bar">
+          <div className="treasury-asset-trade-label">
+            <h3>Manual Trade</h3>
+            <span>Binance Spot</span>
+          </div>
+          <div className="treasury-asset-trade-actions">
+            {(["buy", "sell"] as const).map((action) => (
+              <button
+                key={action}
+                type="button"
+                className={`treasury-asset-trade-btn treasury-asset-trade-btn-${action}`}
+                aria-expanded={tradeSide === action}
+                aria-controls={formId}
+                disabled={busy || (action === "sell" && !canChooseSell && tradeSide !== "sell")}
+                onClick={() => toggleSide(action)}
+              >
+                {action === "buy" ? "Buy" : "Sell"}
+              </button>
+            ))}
+          </div>
+        </header>
+      ) : null}
+      <div id={formId} className="treasury-spot-order-content" hidden={!treasuryIntake && tradeSide === null}>
+        {!executionReady ? (
+          <p className="treasury-spot-order-lock">
+            {!exchange?.is_balance_verified ? "A fresh Binance Spot snapshot is required." : "Binance Spot trading is unavailable."}
+          </p>
         ) : null}
         <form className="treasury-spot-order-form" onSubmit={(event) => void requestPreview(event)}>
-          {treasuryIntake ? null : (
-            <label className="dialog-user-field">
-              Side
-              <select
-                value={side}
-                onChange={(event) => resetPreview(event.target.value as "buy" | "sell")}
-                disabled={busy}
-              >
-                <option value="buy">Buy</option>
-                <option value="sell">Sell</option>
-              </select>
-            </label>
-          )}
           <label className="dialog-user-field">
             Quantity ({resolvedAsset || "Coin"})
             <input
+              ref={quantityInput}
               type="number"
               min="0.00000001"
               step="any"
               value={quantity}
               onChange={(event) => {
                 setQuantity(event.target.value);
-                setPreview(null);
+                setPrepared(null);
                 setStage(null);
+                setError(null);
               }}
               required
               disabled={busy}
@@ -1836,30 +1842,36 @@ function SpotOrderPanel({
                 checked={useProtectedCash}
                 onChange={(event) => {
                   setUseProtectedCash(event.target.checked);
-                  setPreview(null);
+                  setPrepared(null);
                   setStage(null);
+                  setError(null);
                 }}
                 disabled={busy}
               />
               <span>Allow Protected Cash ({formatCurrency(summary.vault_reserve_retained)})</span>
             </label>
           ) : null}
-          <button type="submit" className="dialog-user-btn" disabled={busy || !executionReady || !resolvedAsset}>
-            {busy ? "Checking..." : treasuryIntake ? "Preview Real Buy" : "Preview Real Order"}
+          <button
+            type="submit"
+            className="dialog-user-btn"
+            disabled={busy || !executionReady || !resolvedAsset || (side === "sell" && !canChooseSell)}
+          >
+            {busy ? "Please wait..." : side === "sell" ? "Preview Sell" : "Preview Buy"}
           </button>
         </form>
         <div className="treasury-spot-order-capacity">
-          <span>Available USDT <strong>{formatCurrency(exchange?.usdt_free)}</strong></span>
-          <span>Spendable Reserve <strong>{formatCurrency(summary.vault_reserve_spendable)}</strong></span>
-          <span>Protected <strong>{formatCurrency(summary.vault_reserve_retained)}</strong></span>
-          {holding ? (
+          {side === "buy" ? (
             <>
-              <span>Binance Free <strong>{formatNumber(holding.exchange_binance_free_quantity, 8)} {holding.asset_symbol}</strong></span>
-              <span>Strategy Sellable <strong>{formatNumber(holding.immediately_sellable_quantity, 8)} {holding.asset_symbol}</strong></span>
+              <span>Spendable Reserve <strong>{formatCurrency(summary.vault_reserve_spendable)}</strong></span>
+              <span>Binance Free <strong>{formatCurrency(exchange?.is_balance_verified ? exchange.usdt_free : null)}</strong></span>
             </>
-          ) : (
+          ) : holding ? (
+            <span>Binance Free <strong>{exchange?.is_balance_verified
+              ? `${formatNumber(holding.exchange_binance_free_quantity, 8)} ${holding.asset_symbol}` : "Pending"}</strong></span>
+          ) : null}
+          {treasuryIntake ? (
             <span>New policy <strong>Target quantity · 100% protected</strong></span>
-          )}
+          ) : null}
         </div>
         {preview ? (
           <section className={`treasury-spot-order-preview treasury-spot-order-preview-${preview.side}`}>
@@ -1883,12 +1895,12 @@ function SpotOrderPanel({
                 <span>Protected Floor <strong>{formatNumber(preview.protected_floor_quantity, 8)} {preview.asset_symbol}</strong></span>
               )}
             </div>
-            <button type="button" className="dialog-user-btn treasury-spot-execute-btn" disabled={busy} onClick={() => void executeOrder()}>
+            <button type="button" className="dialog-user-btn treasury-spot-execute-btn" disabled={busy || !executionReady} onClick={() => void executeOrder()}>
               {busy ? "Executing..." : `Confirm Real ${preview.side === "buy" ? "Buy" : "Sell"}`}
             </button>
           </section>
         ) : null}
-        {stage ? <p className="treasury-spot-order-stage">{stage}</p> : null}
+        {stage ? <p className="treasury-spot-order-stage" role="status">{stage}</p> : null}
         {error ? <p className="form-error">{error}</p> : null}
       </div>
     </section>
@@ -1904,7 +1916,9 @@ function AssetPolicyPanel({
   exchange: PortfolioExchange | null;
   onUpdated: (response: UpdatePortfolioPolicyResponse) => void;
 }): JSX.Element {
-  const [targetQuantity, setTargetQuantity] = useState<string>(String(holding.target_quantity ?? holding.quantity));
+  const currentTarget = holding.target_quantity ?? holding.quantity;
+  const targetField = String(Number(currentTarget.toPrecision(15)));
+  const [targetQuantity, setTargetQuantity] = useState<string>(targetField);
   const [minimumHoldingPct, setMinimumHoldingPct] = useState<string>(String(holding.minimum_holding_pct ?? 100));
   const [tradingObjective, setTradingObjective] = useState<string>(holding.trading_objective ?? "accumulate_cash");
   const [saving, setSaving] = useState<boolean>(false);
@@ -1925,10 +1939,10 @@ function AssetPolicyPanel({
             : "The full policy-approved amount is free on Binance.";
 
   useEffect(() => {
-    setTargetQuantity(String(holding.target_quantity ?? holding.quantity));
+    setTargetQuantity(targetField);
     setMinimumHoldingPct(String(holding.minimum_holding_pct ?? 100));
     setTradingObjective(holding.trading_objective ?? "accumulate_cash");
-  }, [holding.target_quantity, holding.minimum_holding_pct, holding.trading_objective, holding.quantity]);
+  }, [targetField, holding.minimum_holding_pct, holding.trading_objective]);
 
   async function submitPolicy(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -1941,7 +1955,7 @@ function AssetPolicyPanel({
           method: "POST",
           body: {
             quote_symbol: holding.quote_symbol,
-            target_quantity: asNumber(targetQuantity),
+            target_quantity: targetQuantity === targetField ? currentTarget : asNumber(targetQuantity),
             minimum_holding_pct: asNumber(minimumHoldingPct),
             trading_objective: tradingObjective,
           },
@@ -1966,80 +1980,18 @@ function AssetPolicyPanel({
         >
           <span>Policy</span>
           <span className="treasury-policy-summary">
-            Target {formatNumber(holding.target_quantity, 8)} {holding.asset_symbol}
-            <span>Minimum {formatPercent(holding.minimum_holding_pct)}</span>
             <span>{swingObjectiveLabel(holding.trading_objective ?? "accumulate_cash")}</span>
+            <span>Min {formatPercent(holding.minimum_holding_pct)}</span>
             <strong className={holding.immediately_sellable_quantity > 0 ? "value-positive" : "value-neutral"}>
-              Sellable {formatNumber(holding.immediately_sellable_quantity, 8)}
+              Strategy Sellable {holding.sellable_inventory_is_exchange_verified
+                ? formatStackQuantity(holding.immediately_sellable_quantity, holding.asset_symbol) : "Pending"}
             </strong>
           </span>
           <span className="treasury-asset-panel-chevron" aria-hidden="true" />
         </button>
       </header>
       {expanded ? <div className="treasury-policy-content">
-        <div className="treasury-policy-metrics">
-          <div>
-            <span>Current Total</span>
-            <strong>{formatNumber(holding.quantity, 8)} {holding.asset_symbol}</strong>
-          </div>
-          <div>
-            <span>Protected Floor</span>
-            <strong>{formatNumber(holding.protected_floor_quantity, 8)} {holding.asset_symbol}</strong>
-          </div>
-          <div>
-            <span>Above Floor</span>
-            <strong>{formatNumber(holding.amount_above_protected_floor, 8)} {holding.asset_symbol}</strong>
-          </div>
-          <div>
-            <span>Recorded Binance</span>
-            <strong>{formatNumber(holding.binance_quantity, 8)} {holding.asset_symbol}</strong>
-          </div>
-          <div>
-            <span>Binance Free</span>
-            <strong>{formatNumber(holding.exchange_binance_free_quantity, 8)} {holding.asset_symbol}</strong>
-          </div>
-          <div>
-            <span>Binance Locked</span>
-            <strong>{formatNumber(holding.exchange_binance_locked_quantity, 8)} {holding.asset_symbol}</strong>
-          </div>
-          <div>
-            <span>Policy Sellable</span>
-            <strong>{formatNumber(holding.policy_sellable_quantity, 8)} {holding.asset_symbol}</strong>
-          </div>
-          <div>
-            <span>Custody Sellable</span>
-            <strong>{formatNumber(holding.custody_sellable_quantity, 8)} {holding.asset_symbol}</strong>
-          </div>
-          <div className={`treasury-policy-metric-sellable${
-            holding.amount_below_protected_floor > 0
-              ? " treasury-policy-metric-sellable-warning"
-              : holding.immediately_sellable_quantity > 0
-                ? " treasury-policy-metric-sellable-positive"
-                : ""
-          }`}>
-            <span>Immediately Sellable</span>
-            <strong>{formatNumber(holding.immediately_sellable_quantity, 8)} {holding.asset_symbol}</strong>
-          </div>
-        </div>
-        <p className={`treasury-inventory-note${holding.amount_below_protected_floor > 0 ? " treasury-inventory-note-warning" : ""}`}>
-          {inventoryMessage}
-        </p>
-        {!holding.sellable_inventory_is_exchange_verified ? (
-          <p className="treasury-inventory-basis">
-            Policy inventory remains visible, but execution inventory requires a fresh Binance Spot snapshot.
-          </p>
-        ) : null}
-        {holding.sellable_inventory_is_exchange_verified && repairSurplus > 0.00000001 ? (
-          <p className="treasury-inventory-basis">
-            Repair surplus: {formatNumber(repairSurplus, 8)} {holding.asset_symbol} outside the managed Stack.
-          </p>
-        ) : null}
-        {holding.sellable_inventory_is_exchange_verified && Math.abs(unexplainedCustodyVariance) > 0.00000001 ? (
-          <p className="treasury-inventory-basis treasury-inventory-basis-warning">
-            Reconciliation needed: unexplained Binance custody difference of {formatNumber(unexplainedCustodyVariance, 8)} {holding.asset_symbol}.
-          </p>
-        ) : null}
-        <form className="treasury-policy-form" onSubmit={(event) => void submitPolicy(event)}>
+        <form className="treasury-policy-form treasury-asset-policy-form" onSubmit={(event) => void submitPolicy(event)}>
           <label className="dialog-user-field">
             Target Holding
             <input
@@ -2075,9 +2027,54 @@ function AssetPolicyPanel({
           </button>
         </form>
         <p className="treasury-policy-note">
-          Target stays fixed when the Stack changes. Minimum Holding is always measured against Target.
+          Minimum Holding is measured against Target. Manual Spot trades also change Target.
         </p>
         {error ? <p className="form-error">{error}</p> : null}
+        <dl className="treasury-policy-key-metrics">
+          <div>
+            <dt>Protected Floor</dt>
+            <dd>{formatNumber(holding.protected_floor_quantity, 8)} {holding.asset_symbol}</dd>
+          </div>
+          <div>
+            <dt>Strategy Sellable</dt>
+            <dd className={signedToneClass(holding.immediately_sellable_quantity, "")}>
+              {holding.sellable_inventory_is_exchange_verified
+                ? `${formatNumber(holding.immediately_sellable_quantity, 8)} ${holding.asset_symbol}` : "Pending"}
+            </dd>
+          </div>
+        </dl>
+        <p className={`treasury-inventory-note${holding.amount_below_protected_floor > 0 ? " treasury-inventory-note-warning" : ""}`}>
+          {inventoryMessage}
+        </p>
+        {holding.sellable_inventory_is_exchange_verified && repairSurplus > 1e-8 ? (
+          <p className="treasury-inventory-basis">
+            Repair surplus: {formatNumber(repairSurplus, 8)} {holding.asset_symbol} outside the managed Stack.
+          </p>
+        ) : null}
+        {holding.sellable_inventory_is_exchange_verified && Math.abs(unexplainedCustodyVariance) > 1e-8 ? (
+          <p className="treasury-inventory-basis treasury-inventory-basis-warning">
+            Unexplained Binance custody difference: {formatNumber(unexplainedCustodyVariance, 8)} {holding.asset_symbol}.
+          </p>
+        ) : null}
+        <details className="treasury-policy-diagnostics">
+          <summary>Inventory details</summary>
+          <dl className="treasury-policy-key-metrics">
+            {([
+              ["Current Stack", holding.quantity],
+              ["Above Floor", holding.amount_above_protected_floor],
+              ["Recorded Binance", holding.binance_quantity],
+              ["Binance Free", holding.sellable_inventory_is_exchange_verified ? holding.exchange_binance_free_quantity : null],
+              ["Binance Locked", holding.sellable_inventory_is_exchange_verified ? holding.exchange_binance_locked_quantity : null],
+              ["Policy Sellable", holding.policy_sellable_quantity],
+              ["Custody Sellable", holding.custody_sellable_quantity],
+            ] as const).map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{value === null ? "Pending" : `${formatNumber(value, 8)} ${holding.asset_symbol}`}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
       </div> : null}
     </section>
   );
@@ -2797,15 +2794,20 @@ function AssetLedger({
   onReload: () => Promise<void>;
 }): JSX.Element {
   const [ledger, setLedger] = useState<AssetLedgerPayload | null>(null);
-  const [filter, setFilter] = useState<AssetLedgerFilter>("all");
+  const [filter, setFilter] = useState<AssetLedgerFilter>(holding.is_dry_powder ? "all" : "open");
   const [sortBy, setSortBy] = useState<BargainLedgerSort>("date");
   const [sortDirection, setSortDirection] = useState<BargainLedgerDirection>("desc");
   const [loading, setLoading] = useState<boolean>(true);
   const [updatingTransactionId, setUpdatingTransactionId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<boolean>(false);
+  const requestRef = useRef<AbortController | null>(null);
+  const offsetRef = useRef<number>(0);
 
   const loadEntries = useCallback(async (offset: number): Promise<void> => {
+    requestRef.current?.abort();
+    const request = new AbortController();
+    requestRef.current = request;
     setLoading(true);
     setError(null);
     try {
@@ -2815,38 +2817,53 @@ function AssetLedger({
         `&filter=${encodeURIComponent(filter)}` +
         `&sort=${encodeURIComponent(sortBy)}` +
         `&direction=${encodeURIComponent(sortDirection)}` +
-        `&entry_offset=${offset}`
+        `&entry_offset=${offset}`,
+        { signal: request.signal },
       );
+      if (request.signal.aborted) return;
+      if (offset > 0 && offset >= payload.entry_count) {
+        await loadEntries(Math.max(0, Math.floor((payload.entry_count - 1) / payload.entry_limit) * payload.entry_limit));
+        return;
+      }
+      offsetRef.current = payload.entry_offset;
       setLedger(payload);
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "Could not load the asset ledger.");
+      if (!request.signal.aborted) {
+        setError(loadError instanceof Error ? loadError.message : "Could not load the asset ledger.");
+      }
     } finally {
-      setLoading(false);
+      if (!request.signal.aborted) setLoading(false);
     }
   }, [filter, holding.asset_symbol, holding.quote_symbol, sortBy, sortDirection]);
 
   useEffect(() => {
-    if (expanded) void loadEntries(0);
+    if (!expanded) return;
+    void loadEntries(offsetRef.current);
+    return () => requestRef.current?.abort();
   }, [expanded, loadEntries, refreshKey]);
+
+  function resetLedgerPage(): void {
+    requestRef.current?.abort();
+    offsetRef.current = 0;
+    setLoading(true);
+    setLedger(null);
+  }
 
   function changeFilter(nextFilter: AssetLedgerFilter): void {
     if (nextFilter === filter) return;
-    setLoading(true);
+    resetLedgerPage();
     setFilter(nextFilter);
-    setLedger(null);
   }
 
   function changeSort(nextSort: BargainLedgerSort): void {
     if (nextSort === sortBy) return;
-    setLoading(true);
+    resetLedgerPage();
     setSortBy(nextSort);
-    setLedger(null);
   }
 
   function toggleSortDirection(): void {
-    setLoading(true);
+    resetLedgerPage();
     setSortDirection((current) => current === "desc" ? "asc" : "desc");
-    setLedger(null);
   }
 
   async function setTransactionStatus(transaction: PortfolioTransaction): Promise<void> {
@@ -2859,12 +2876,15 @@ function AssetLedger({
     }
     setUpdatingTransactionId(transaction.transaction_id);
     setError(null);
+    const currentRequest = requestRef.current;
     try {
       const response = await fetchApi<CreatePortfolioTransactionResponse>(
         `/api/portfolio/transactions/${encodeURIComponent(transaction.transaction_id)}/status`,
         { method: "POST", body: { status: nextStatus } }
       );
-      await loadEntries(ledger?.entry_offset ?? 0);
+      if (currentRequest === requestRef.current && !currentRequest?.signal.aborted) {
+        await loadEntries(offsetRef.current);
+      }
       onPortfolioUpdated(response);
     } catch (updateError) {
       setError(updateError instanceof Error ? updateError.message : "Could not update the Treasury entry.");
@@ -2893,7 +2913,9 @@ function AssetLedger({
         >
           <span>Asset Ledger</span>
           <span>
-            {ledger
+            {filter === "open"
+              ? `${ledger?.entry_count ?? holding.open_bargain_count} open`
+              : ledger
               ? `${count} ${count === 1 ? "entry" : "entries"}`
               : holding.is_dry_powder ? "History" : "Activity"}
           </span>
@@ -2903,7 +2925,7 @@ function AssetLedger({
       {expanded && !holding.is_dry_powder ? (
         <div className="treasury-bargain-ledger-controls treasury-asset-ledger-controls">
           <div className="treasury-ledger-filter" aria-label="Asset Ledger filter">
-            {(["all", "open", "closed"] as const).map((value) => (
+            {(["open", "closed", "all"] as const).map((value) => (
               <button
                 key={value}
                 type="button"
@@ -3237,14 +3259,16 @@ function HoldingCard({
       </div>
       {expanded ? (
         <div className="treasury-asset-controls">
+          {!holding.is_dry_powder && executionEnabled ? (
+            <SpotOrderPanel holding={holding} exchange={exchange} summary={summary} onExecuted={onReload} />
+          ) : null}
           {!holding.is_dry_powder ? <AssetGainComposition holding={holding} /> : null}
-          <CustodyPanel
-            key={`${holding.binance_quantity}:${exchange?.spot_execution_enabled ? 1 : 0}`}
+          <AssetLedger
             holding={holding}
-            exchange={exchange}
             summary={summary}
+            refreshKey={refreshKey}
             onPortfolioUpdated={onPortfolioUpdated}
-            onExecuted={onReload}
+            onReload={onReload}
           />
           {holding.is_dry_powder ? (
             <CashPolicyPanel
@@ -3256,12 +3280,12 @@ function HoldingCard({
           ) : executionEnabled ? (
             <AssetPolicyPanel holding={holding} exchange={exchange} onUpdated={onPortfolioUpdated} />
           ) : null}
-          <AssetLedger
+          <CustodyPanel
             holding={holding}
+            exchange={exchange}
             summary={summary}
-            refreshKey={refreshKey}
             onPortfolioUpdated={onPortfolioUpdated}
-            onReload={onReload}
+            onExecuted={onReload}
           />
         </div>
       ) : null}

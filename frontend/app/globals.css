@@ -3723,7 +3723,8 @@ button.treasury-summary-card-swings:focus-visible,
 
 .treasury-custody-panel,
 .treasury-policy-panel,
-.treasury-asset-ledger {
+.treasury-asset-ledger,
+.treasury-asset-controls > .treasury-custody-panel:not(:first-child) {
   min-width: 0;
 }
 
@@ -3792,6 +3793,71 @@ button.treasury-summary-card-swings:focus-visible,
   min-width: 0;
 }
 
+.treasury-asset-trade-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem;
+  border: 1px solid rgba(92, 132, 177, 0.28);
+  border-radius: 0.6rem;
+  padding: 0.38rem 0.42rem 0.38rem 0.65rem;
+  background: linear-gradient(100deg, rgba(26, 44, 65, 0.52), rgba(9, 15, 22, 0.58));
+}
+
+.treasury-asset-trade-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.18rem 0.55rem;
+  color: #94a5bc;
+  font-size: 0.68rem;
+}
+
+.treasury-asset-trade-label h3 {
+  margin: 0;
+  color: #dce6f5;
+  font-size: 0.79rem;
+  font-weight: 600;
+}
+
+.treasury-asset-trade-actions {
+  display: flex;
+  gap: 0.32rem;
+}
+
+.treasury-asset-trade-btn {
+  --trade-tone: #8be1b9;
+  --trade-border: rgba(78, 170, 128, 0.45);
+  --trade-fill: rgba(27, 83, 60, 0.3);
+  min-width: 4.35rem;
+  min-height: 2.1rem;
+  border: 1px solid var(--trade-border);
+  border-radius: 0.44rem;
+  padding: 0.25rem 0.65rem;
+  background: var(--trade-fill);
+  color: var(--trade-tone);
+  font: inherit;
+  font-size: 0.76rem;
+  cursor: pointer;
+}
+
+.treasury-asset-trade-btn-sell {
+  --trade-tone: #f2a4ae;
+  --trade-border: rgba(191, 88, 105, 0.45);
+  --trade-fill: rgba(100, 34, 47, 0.3);
+}
+
+.treasury-asset-trade-btn:not(:disabled):hover,
+.treasury-asset-trade-btn[aria-expanded="true"] {
+  border-color: var(--trade-tone);
+  box-shadow: inset 0 0 0 1px var(--trade-border);
+}
+
+.treasury-asset-trade-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .treasury-spot-order-content {
   display: grid;
   gap: 0.62rem;
@@ -3802,6 +3868,10 @@ button.treasury-summary-card-swings:focus-visible,
   background:
     radial-gradient(circle at top right, rgba(220, 171, 61, 0.08), transparent 38%),
     rgba(6, 10, 16, 0.68);
+}
+
+.treasury-spot-order-content[hidden] {
+  display: none;
 }
 
 .treasury-spot-order-lock {
@@ -3816,13 +3886,9 @@ button.treasury-summary-card-swings:focus-visible,
 
 .treasury-spot-order-form {
   display: grid;
-  grid-template-columns: minmax(7.5rem, 0.7fr) minmax(10rem, 1.2fr) minmax(13rem, auto) auto;
+  grid-template-columns: minmax(10rem, 1fr) auto auto;
   align-items: end;
   gap: 0.52rem;
-}
-
-.treasury-spot-order-panel-intake .treasury-spot-order-form {
-  grid-template-columns: minmax(10rem, 1fr) minmax(13rem, auto) auto;
 }
 
 .treasury-protected-cash-option {
@@ -3843,6 +3909,7 @@ button.treasury-summary-card-swings:focus-visible,
 }
 
 .treasury-spot-order-form .dialog-user-btn {
+  grid-column: -2 / -1;
   min-width: 11rem;
 }
 
@@ -3973,30 +4040,6 @@ button.treasury-summary-card-swings:focus-visible,
   background: rgba(17, 24, 34, 0.56);
 }
 
-.treasury-custody-location-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.45rem;
-}
-
-.treasury-custody-trade-btn {
-  border: 1px solid rgba(87, 139, 194, 0.66);
-  border-radius: 999px;
-  padding: 0.12rem 0.5rem;
-  background: rgba(26, 55, 85, 0.72);
-  color: #dceaff;
-  font: inherit;
-  font-size: 0.68rem;
-  line-height: 1.2;
-  cursor: pointer;
-}
-
-.treasury-custody-trade-btn:hover {
-  border-color: rgba(119, 178, 238, 0.86);
-  background: rgba(35, 72, 108, 0.86);
-}
-
 .treasury-custody-breakdown span,
 .treasury-custody-disclaimer {
   color: #8f9db2;
@@ -4125,6 +4168,44 @@ button.treasury-summary-card-swings:focus-visible,
   gap: 0.5rem;
 }
 
+.treasury-policy-key-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.38rem 1.1rem;
+  margin: 0;
+  font-size: 0.72rem;
+}
+
+.treasury-policy-key-metrics > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 0.5rem;
+}
+
+.treasury-policy-key-metrics dt {
+  color: #9eabbf;
+}
+
+.treasury-policy-key-metrics dd {
+  margin: 0;
+}
+
+.treasury-policy-diagnostics {
+  border-top: 1px solid rgba(106, 124, 150, 0.18);
+  padding-top: 0.42rem;
+}
+
+.treasury-policy-diagnostics summary {
+  color: #9eabbf;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.treasury-policy-diagnostics dl {
+  padding-top: 0.55rem;
+}
+
 .treasury-policy-metrics {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -4149,28 +4230,6 @@ button.treasury-summary-card-swings:focus-visible,
   color: #eef3fb;
   font-size: 0.82rem;
   font-weight: 500;
-}
-
-.treasury-policy-metric-sellable {
-  background: rgba(17, 24, 34, 0.56) !important;
-}
-
-.treasury-policy-metric-sellable-positive {
-  border-color: rgba(46, 172, 121, 0.42) !important;
-  background: rgba(24, 89, 64, 0.18) !important;
-}
-
-.treasury-policy-metric-sellable-positive strong {
-  color: var(--value-positive-surface);
-}
-
-.treasury-policy-metric-sellable-warning {
-  border-color: rgba(193, 81, 97, 0.48) !important;
-  background: rgba(101, 29, 43, 0.2) !important;
-}
-
-.treasury-policy-metric-sellable-warning strong {
-  color: var(--value-negative-surface);
 }
 
 .treasury-inventory-note {
@@ -6019,10 +6078,6 @@ body.logs-page-active .logs-page-panel .log-box {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .treasury-policy-metric-sellable {
-    grid-column: 1 / -1;
-  }
-
   .treasury-policy-form .dialog-user-btn {
     grid-column: 1 / -1;
     width: 100%;
@@ -6633,6 +6688,22 @@ body.logs-page-active .logs-page-panel .log-box {
     padding-top: 0;
   }
 
+  .treasury-asset-trade-bar + .treasury-spot-order-content .treasury-spot-order-preview > div {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .treasury-asset-trade-bar + .treasury-spot-order-content .treasury-spot-order-preview > div > span {
+    min-width: 0;
+    border-top: 0;
+    padding: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .treasury-asset-trade-bar + .treasury-spot-order-content .treasury-spot-order-preview > div > span:nth-child(even) {
+    border-left: 1px solid rgba(112, 130, 155, 0.22);
+    padding-left: 0.45rem;
+  }
+
   .treasury-spot-execute-btn {
     width: 100%;
   }
@@ -6689,7 +6760,11 @@ body.logs-page-active .logs-page-panel .log-box {
     justify-items: start;
   }
 
-  .treasury-custody-breakdown,
+  .treasury-asset-panel-toggle > .treasury-policy-summary {
+    display: flex;
+    gap: 0.28rem 0.62rem;
+  }
+
   .treasury-custody-form,
   .treasury-custody-boundary-form,
   .treasury-retained-transfer-form,
@@ -6725,8 +6800,17 @@ body.logs-page-active .logs-page-panel .log-box {
     grid-column: auto;
   }
 
-  .treasury-custody-action-bar {
-    grid-template-columns: 1fr;
+  .treasury-asset-policy-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .treasury-asset-policy-form > :nth-child(n + 3) {
+    grid-column: 1 / -1;
+  }
+
+  .treasury-custody-breakdown > div,
+  .treasury-custody-action-btn {
+    padding-inline: 0.35rem;
   }
 
   .treasury-ledger-filter {
@@ -6764,9 +6848,6 @@ body.logs-page-active .logs-page-panel .log-box {
     grid-column: 2;
   }
 
-  .treasury-policy-metric-sellable {
-    grid-column: auto;
-  }
 
   .kv-grid {
     grid-template-columns: 1fr;
