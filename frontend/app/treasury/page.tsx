@@ -3250,9 +3250,6 @@ function HoldingCard({
       </div>
       {expanded ? (
         <div className="treasury-asset-controls">
-          {!holding.is_dry_powder && executionEnabled ? (
-            <SpotOrderPanel holding={holding} exchange={exchange} summary={summary} onExecuted={onReload} />
-          ) : null}
           {!holding.is_dry_powder ? <AssetGainComposition holding={holding} /> : null}
           <AssetLedger
             holding={holding}
@@ -3278,6 +3275,9 @@ function HoldingCard({
             onPortfolioUpdated={onPortfolioUpdated}
             onExecuted={onReload}
           />
+          {!holding.is_dry_powder && executionEnabled ? (
+            <SpotOrderPanel holding={holding} exchange={exchange} summary={summary} onExecuted={onReload} />
+          ) : null}
         </div>
       ) : null}
     </article>
