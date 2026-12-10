@@ -2626,8 +2626,8 @@ function PortfolioBargainLedger({
   onBargainClosed: () => Promise<void>;
 }): JSX.Element {
   const [ledger, setLedger] = useState<BargainLedgerPayload | null>(null);
-  const [filter, setFilter] = useState<AssetLedgerFilter>("all");
-  const [sortBy, setSortBy] = useState<BargainLedgerSort>("date");
+  const [filter, setFilter] = useState<AssetLedgerFilter>("open");
+  const [sortBy, setSortBy] = useState<BargainLedgerSort>("pnl");
   const [sortDirection, setSortDirection] = useState<BargainLedgerDirection>("desc");
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -2902,7 +2902,7 @@ function AssetLedger({
           aria-expanded={expanded}
           onClick={() => setExpanded((current) => !current)}
         >
-          <span>Asset Ledger</span>
+          <span>Activity</span>
           <span>
             {filter === "open"
               ? `${ledger?.entry_count ?? holding.open_bargain_count} open`
@@ -2915,7 +2915,7 @@ function AssetLedger({
       </header>
       {expanded && !holding.is_dry_powder ? (
         <div className="treasury-bargain-ledger-controls treasury-asset-ledger-controls">
-          <div className="treasury-ledger-filter" aria-label="Asset Ledger filter">
+          <div className="treasury-ledger-filter" aria-label="Activity filter">
             {(["open", "closed", "all"] as const).map((value) => (
               <button
                 key={value}
@@ -2933,7 +2933,7 @@ function AssetLedger({
             sortDirection={sortDirection}
             onSortChange={changeSort}
             onDirectionToggle={toggleSortDirection}
-            ariaLabel="Asset Ledger"
+            ariaLabel="Activity"
           />
         </div>
       ) : null}
