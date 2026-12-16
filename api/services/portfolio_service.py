@@ -644,7 +644,7 @@ def _attach_asset_performance(
     accumulations: list[dict[str, Any]] | None = None,
 ) -> float:
     performance_by_asset: dict[tuple[str, str], dict[str, float]] = {}
-    portfolio_accumulated_cash = 0.0
+    realized_bargain_cash_gain = 0.0
     for swing in swings:
         key = (str(swing["asset_symbol"]), str(swing["quote_symbol"]))
         performance = performance_by_asset.setdefault(
@@ -665,11 +665,8 @@ def _attach_asset_performance(
             performance["accumulated_asset_quantity"] += (
                 _as_float(economics.get("realized_net_asset_change")) or 0.0
             )
-            if (
-                swing.get("trading_objective") == "accumulate_cash"
-                and swing.get("quote_symbol") == DEFAULT_QUOTE
-            ):
-                portfolio_accumulated_cash += cash_gain
+            if key[1] == DEFAULT_QUOTE:
+                realized_bargain_cash_gain += cash_gain
             continue
         performance["open_bargain_count"] += 1
         performance["open_bargain_pnl"] += (
@@ -786,7 +783,7 @@ def _attach_asset_performance(
                 ),
             }
         )
-    return portfolio_accumulated_cash
+    return realized_bargain_cash_gain
 
 
 def _manual_position_market_gain(position: dict[str, float], price: float | None) -> float | None:
@@ -826,6 +823,7 @@ def _summary_from_holdings(
     holdings: list[dict[str, Any]],
     *,
     invested_capital: float,
+    realized_bargain_cash_gain: float,
     open_swings: list[dict[str, Any]],
     economics_by_swing: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
@@ -845,7 +843,7 @@ def _summary_from_holdings(
         _as_float(holding.get("total_gain")) or 0.0
         for holding in managed_holdings
     )
-    realized_bargain_cash_gain = sum(
+    held_asset_cash_gain = sum(
         _as_float(holding.get("accumulated_cash_gain")) or 0.0
         for holding in managed_holdings
     )
@@ -873,7 +871,7 @@ def _summary_from_holdings(
     )
     hodl_component_gain = total_gain - bargains_total_gain - realized_manual_gain
     asset_market_and_open_gain = (
-        asset_total_gain - realized_bargain_cash_gain - realized_manual_gain
+        asset_total_gain - held_asset_cash_gain - realized_manual_gain
     )
     other_treasury_gain = total_gain - asset_total_gain
     hodl_prices_complete = all(holding.get("market_price") is not None for holding in managed_holdings)
@@ -919,6 +917,7 @@ def _summary_from_holdings(
         "reserve_deployment_pnl": reserve_deployment_pnl,
         "closed_bargain_asset_mark": closed_bargain_asset_mark,
         "realized_bargain_cash_gain": realized_bargain_cash_gain,
+        "realized_accumulated_cash": realized_bargain_cash_gain,
         "realized_manual_gain": realized_manual_gain,
         "other_treasury_gain": other_treasury_gain,
         "hodl_gain": hodl_gain,
@@ -1498,7 +1497,7 @@ def load_portfolio_snapshot(*, transaction_offset: int = 0) -> tuple[dict[str, A
         effective_cost = target_costs.get((holding["asset_symbol"], holding["quote_symbol"]))
         holding["effective_entry_cost"] = effective_cost if target_quantity else None
         holding["effective_cost_basis"] = effective_cost * target_quantity if effective_cost is not None and target_quantity else None
-    realized_accumulated_cash = _attach_asset_performance(
+    realized_bargain_cash_gain = _attach_asset_performance(
         holdings,
         owner_positions=owner_positions,
         swings=swings,
@@ -1518,6 +1517,7 @@ def load_portfolio_snapshot(*, transaction_offset: int = 0) -> tuple[dict[str, A
     summary = _summary_from_holdings(
         holdings,
         invested_capital=_derive_invested_capital(transactions),
+        realized_bargain_cash_gain=realized_bargain_cash_gain,
         open_swings=open_swings,
         economics_by_swing=economics_by_swing,
     )
@@ -1536,7 +1536,6 @@ def load_portfolio_snapshot(*, transaction_offset: int = 0) -> tuple[dict[str, A
     summary["open_swing_asset_count"] = len(
         {(swing["asset_symbol"], swing["quote_symbol"]) for swing in open_swings}
     )
-    summary["realized_accumulated_cash"] = realized_accumulated_cash
     summary["binance_spot_usdt_free"] = exchange["usdt_free"]
     summary["binance_spot_usdt_locked"] = exchange["usdt_locked"]
     timeline = _portfolio_timeline(summary, holdings, swings, warnings, transactions)

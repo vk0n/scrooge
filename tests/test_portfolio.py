@@ -237,6 +237,7 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         self.assertEqual(snapshot["summary"]["total_swing_count"], 2)
         self.assertEqual(snapshot["summary"]["open_swing_asset_count"], 1)
         self.assertEqual(snapshot["summary"]["realized_accumulated_cash"], 2)
+        self.assertEqual(snapshot["summary"]["realized_bargain_cash_gain"], 2)
 
         ledger = portfolio_service.load_portfolio_bargain_ledger()
         self.assertEqual(ledger["open_count"], 1)
@@ -278,6 +279,38 @@ class PortfolioPhaseOneTests(unittest.TestCase):
             [entry["swing"]["swing_id"] for entry in pnl_ascending["entries"]],
             ["closed-eth-swing", "open-btc-swing"],
         )
+
+    def test_portfolio_cash_gain_counts_only_settled_usdt_regardless_of_holdings(self):
+        for swing_id, quote, buyback_price in (
+            ("usdt-loss", "USDT", 103),
+            ("usdc-profit", "USDC", 90),
+            ("usdt-open", "USDT", None),
+        ):
+            create_spot_swing({
+                "swing_id": swing_id, "asset_symbol": "BTC", "quote_symbol": quote,
+                "origin_side": "sell", "trading_objective": "accumulate_asset",
+            })
+            append_spot_swing_execution({
+                "execution_id": f"{swing_id}-sell", "swing_id": swing_id,
+                "symbol": f"BTC{quote}", "side": "sell", "quantity": 1, "price": 100,
+            })
+            if buyback_price is not None:
+                append_spot_swing_execution({
+                    "execution_id": f"{swing_id}-buy", "swing_id": swing_id,
+                    "symbol": f"BTC{quote}", "side": "buy", "quantity": 1, "price": buyback_price,
+                    "fee_asset": quote, "fee_amount": 0.5,
+                })
+
+        snapshot, _ = portfolio_service.load_portfolio_snapshot()
+        summary = snapshot["summary"]
+
+        self.assertEqual(snapshot["holdings"], [])
+        self.assertEqual(summary["closed_swing_count"], 2)
+        self.assertEqual(summary["open_swing_count"], 1)
+        self.assertAlmostEqual(summary["realized_bargain_cash_gain"], -3.5)
+        self.assertAlmostEqual(summary["realized_accumulated_cash"], -3.5)
+        self.assertAlmostEqual(summary["bargains_total_gain"], -3.5)
+        self.assertAlmostEqual(summary["asset_market_and_open_gain"], 0)
 
     def test_bargain_count_day_changes_tracks_open_closed_and_total(self):
         now_ms = int(datetime(2026, 9, 30, 12, 0, tzinfo=timezone.utc).timestamp() * 1000)
@@ -883,6 +916,7 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         self.assertAlmostEqual(snapshot["summary"]["holdings_pnl"], 10)
         self.assertAlmostEqual(snapshot["summary"]["hodl_component_gain"], 10)
         self.assertAlmostEqual(snapshot["summary"]["realized_bargain_cash_gain"], 0.1)
+        self.assertAlmostEqual(snapshot["summary"]["realized_accumulated_cash"], 0.1)
         self.assertAlmostEqual(snapshot["summary"]["hodl_gain"], 10)
         self.assertAlmostEqual(snapshot["summary"]["strategy_vs_hodl"], 1.1)
 
@@ -982,6 +1016,7 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         summary = portfolio_service._summary_from_holdings(
             holdings,
             invested_capital=10.0,
+            realized_bargain_cash_gain=0.0,
             open_swings=[],
             economics_by_swing={},
         )
@@ -1029,6 +1064,7 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         summary = portfolio_service._summary_from_holdings(
             holdings,
             invested_capital=15.0,
+            realized_bargain_cash_gain=0.0,
             open_swings=[],
             economics_by_swing={},
         )

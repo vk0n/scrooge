@@ -43,7 +43,6 @@ type PortfolioSummary = {
   closed_swing_count_day_change: number;
   total_swing_count_day_change: number;
   open_swing_asset_count: number;
-  realized_accumulated_cash: number;
   prices_updated_at: string | null;
   binance_spot_usdt_free: number | null;
   binance_spot_usdt_locked: number | null;
@@ -3882,7 +3881,7 @@ export default function TreasuryPage(): JSX.Element {
                   holding={holding}
                   exchange={exchange}
                   summary={summary!}
-                  realizedAccumulatedCash={summary?.realized_accumulated_cash ?? 0}
+                  realizedAccumulatedCash={summary?.realized_bargain_cash_gain ?? 0}
                   focusRequest={holding.is_dry_powder && holding.asset_symbol === "USDT" ? reserveFocusRequest : 0}
                   onPortfolioUpdated={(response) => {
                     setPortfolio(mergePortfolioPayload(response.portfolio, response.warnings));
