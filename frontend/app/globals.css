@@ -6333,22 +6333,38 @@ body.logs-page-active .logs-page-panel .log-box {
   }
 
   body {
+    --bottom-nav-inset: 0.62rem;
+    --bottom-nav-padding: 0.42rem;
+    --bottom-nav-link-height: 2.2rem;
+    --bottom-nav-safe-area: 0px;
     --bottom-nav-space: calc(5.35rem + env(safe-area-inset-bottom, 0px));
     padding-bottom: var(--bottom-nav-space);
+  }
+
+  body:has(.app-shell > .chart-page-shell) {
+    --bottom-nav-safe-area: env(safe-area-inset-bottom, 0px);
+    --bottom-nav-space: calc(
+      var(--bottom-nav-inset) + var(--bottom-nav-safe-area) + var(--bottom-nav-link-height)
+      + 2 * var(--bottom-nav-padding) + 2px
+    );
+  }
+
+  .app-shell:has(> .chart-page-shell) {
+    padding-bottom: 0;
   }
 
   .bottom-nav {
     position: fixed;
     left: 0.62rem;
     right: 0.62rem;
-    bottom: 0.62rem;
+    bottom: calc(var(--bottom-nav-inset) + var(--bottom-nav-safe-area));
     z-index: 45;
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 0.4rem;
     border: 1px solid var(--border-strong);
     border-radius: 14px;
-    padding: 0.42rem;
+    padding: var(--bottom-nav-padding);
     background: rgba(8, 10, 15, 0.96);
     backdrop-filter: blur(14px);
   }
@@ -6360,7 +6376,7 @@ body.logs-page-active .logs-page-panel .log-box {
     text-align: center;
     border: 1px solid var(--border);
     border-radius: 10px;
-    min-height: 2.2rem;
+    min-height: var(--bottom-nav-link-height);
     padding: 0.15rem 0.25rem;
     color: var(--muted);
     font-size: 0.74rem;
