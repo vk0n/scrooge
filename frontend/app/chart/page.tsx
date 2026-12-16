@@ -1846,9 +1846,27 @@ function ChartContent(): JSX.Element {
               type="button"
               className="market-map-tool market-map-live-edge"
               data-following={following}
+              aria-label={following ? "Reset view" : "Go to live"}
+              title={following ? "Reset view" : "Go to live"}
               onClick={returnToLive}
             >
-              {following ? "Reset view" : "Go to live"}
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                {following ? (
+                  <path d="M3 11a9 9 0 1 1 2 7M3 5v6h6" />
+                ) : (
+                  <path d="M3 12h13m-5-5 5 5-5 5M21 5v14" />
+                )}
+              </svg>
             </button>
           </div>
         </div>
