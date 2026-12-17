@@ -27,6 +27,7 @@ from core.spot_strategy import (
 )
 
 DEFAULT_DB_FILENAME = "scrooge.sqlite3"
+RuntimeDb = Path | sqlite3.Connection
 TIMESTAMP_FORMAT = "%Y-%m-%d %H:%M:%S"
 STATE_SNAPSHOT_KEY = "current"
 RUNTIME_DB_SCHEMA_VERSION = 24
@@ -1184,7 +1185,26 @@ def _ensure_schema(connection: sqlite3.Connection) -> None:
 
 
 @contextmanager
-def _connection(path: Path | None = None) -> Iterator[sqlite3.Connection]:
+def read_runtime_db(path: RuntimeDb | None = None) -> Iterator[sqlite3.Connection]:
+    """Read a consistent snapshot without creating the database or running migrations."""
+    if isinstance(path, sqlite3.Connection):
+        yield path
+        return
+    uri = (path or runtime_db_path()).expanduser().resolve().as_uri()
+    with closing(sqlite3.connect(f"{uri}?mode=ro", uri=True)) as connection:
+        connection.row_factory = sqlite3.Row
+        connection.execute("BEGIN")
+        yield connection
+
+
+@contextmanager
+def _connection(path: RuntimeDb | None = None) -> Iterator[sqlite3.Connection]:
+    # A caller-owned transaction controls its own schema checks, commit and rollback.
+    if isinstance(path, sqlite3.Connection):
+        if not path.in_transaction:
+            raise RuntimeDbError("Expected an active runtime transaction.")
+        yield path
+        return
     resolved_path = (path or runtime_db_path()).expanduser()
     resolved_path.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -1565,7 +1585,7 @@ def event_history_row_count(path: Path | None = None) -> int:
     return int(row["count"]) if row is not None else 0
 
 
-def append_event_record(event: dict[str, Any], path: Path | None = None) -> None:
+def append_event_record(event: dict[str, Any], path: RuntimeDb | None = None) -> None:
     with _connection(path) as connection:
         connection.execute(
             """
@@ -1625,7 +1645,7 @@ def ui_log_row_count(path: Path | None = None) -> int:
 def append_ui_log_entry(
     ts: str,
     line: str,
-    path: Path | None = None,
+    path: RuntimeDb | None = None,
     *,
     entry_id: str | None = None,
     scope: str = "trades",
@@ -1675,20 +1695,6 @@ def append_ui_log_entry(
             ),
         )
     return cursor.rowcount > 0
-
-
-def list_ui_log_lines(*, limit: int, path: Path | None = None) -> list[str]:
-    with _connection(path) as connection:
-        rows = connection.execute(
-            """
-            SELECT line_text
-            FROM ui_log_entries
-            ORDER BY sort_ts_ms DESC, id DESC
-            LIMIT ?
-            """,
-            (limit,),
-        ).fetchall()
-    return [str(row["line_text"]) for row in reversed(rows)]
 
 
 def list_ledger_entries(
@@ -1771,10 +1777,8 @@ def list_ledger_entries(
 
 
 def get_ledger_revision(*, path: Path | None = None) -> int:
-    # Checking whether a page is stale must not run migrations or open a write transaction.
-    db_uri = (path or runtime_db_path()).expanduser().resolve().as_uri()
     try:
-        with closing(sqlite3.connect(f"{db_uri}?mode=ro", uri=True)) as connection:
+        with read_runtime_db(path) as connection:
             return int(connection.execute("SELECT COALESCE(MAX(id), 0) FROM ui_log_entries").fetchone()[0])
     except sqlite3.Error as exc:
         raise RuntimeDbError(f"Failed to read Ledger revision: {exc}") from exc
@@ -1837,7 +1841,7 @@ def ensure_portfolio_account(
         )
 
 
-def append_portfolio_transaction(transaction: dict[str, Any], path: Path | None = None) -> dict[str, Any]:
+def append_portfolio_transaction(transaction: dict[str, Any], path: RuntimeDb | None = None) -> dict[str, Any]:
     record = _portfolio_transaction_record(transaction)
     account_key = str(record[1])
     with _connection(path) as connection:
@@ -1944,7 +1948,7 @@ def list_portfolio_transactions(
     quote_symbol: str | None = None,
     include_record_timestamps: bool = False,
     ledger_unprojected_only: bool = False,
-    path: Path | None = None,
+    path: RuntimeDb | None = None,
 ) -> list[dict[str, Any]]:
     sql = f"""
         SELECT
@@ -3804,11 +3808,13 @@ def create_spot_order_intent(intent: dict[str, Any], path: Path | None = None) -
     return created
 
 
-def load_spot_order_intent(intent_id: str, path: Path | None = None) -> dict[str, Any] | None:
+def load_spot_order_intent(
+    intent_id: str, path: RuntimeDb | None = None, *, read_only: bool = False,
+) -> dict[str, Any] | None:
     normalized_id = str(intent_id or "").strip()
     if not normalized_id:
         return None
-    with _connection(path) as connection:
+    with (read_runtime_db(path) if read_only else _connection(path)) as connection:
         row = connection.execute(
             "SELECT * FROM spot_order_intents WHERE intent_id = ? LIMIT 1",
             (normalized_id,),
@@ -3921,7 +3927,7 @@ def update_spot_order_intent(
     updates: dict[str, Any],
     *,
     expected_statuses: set[str] | None = None,
-    path: Path | None = None,
+    path: RuntimeDb | None = None,
 ) -> dict[str, Any] | None:
     allowed_fields = {
         "status",
@@ -4685,8 +4691,6 @@ def apply_manual_spot_target_ratchet(
     transaction_id: str,
     *,
     path: Path | None = None,
-    cancelled_corrective_order_id: str | None = None,
-    confirm_sell_cancelled_unfilled: bool = False,
     apply: bool = True,
 ) -> dict[str, Any] | None:
     """Move Target with one standalone manual Spot fill exactly once."""
@@ -4694,184 +4698,140 @@ def apply_manual_spot_target_ratchet(
     normalized_transaction = str(transaction_id or "").strip()
     if not normalized_intent or not normalized_transaction:
         raise ValueError("Manual Spot Target ratchet requires intent and transaction identities.")
-    adopting_duplicate = cancelled_corrective_order_id is not None or confirm_sell_cancelled_unfilled
 
-    with _connection(path) as connection:
+    with (_connection(path) if apply else read_runtime_db(path)) as connection:
         existing = connection.execute(
             "SELECT * FROM spot_manual_target_ratchets WHERE intent_id = ?",
             (normalized_intent,),
         ).fetchone()
-        if existing is not None and not adopting_duplicate:
+        if existing is not None:
             return {**_spot_manual_target_ratchet_from_row(existing), "idempotent_replay": True}
 
-        intent = connection.execute(
-            "SELECT * FROM spot_order_intents WHERE intent_id = ?",
-            (normalized_intent,),
-        ).fetchone()
-        if intent is None:
-            raise ValueError("Manual Spot order intent was not found for Target settlement.")
-        request = json.loads(intent["request_json"])
-        if not isinstance(request, dict):
-            request = {}
-        if (
-            str(intent["source"]) != "manual"
-            or intent["swing_id"] is not None
-            or (bool(request.get("treasury_intake")) and not adopting_duplicate)
-            or bool(request.get("inventory_repair_id"))
-        ):
+        inputs = manual_spot_target_inputs(connection, normalized_intent, normalized_transaction)
+        if inputs is None:
             return None
+        return record_manual_spot_target(connection, *inputs, apply=apply)
 
-        transaction = connection.execute(
-            "SELECT * FROM portfolio_transactions WHERE transaction_id = ?",
-            (normalized_transaction,),
-        ).fetchone()
-        if transaction is None:
-            raise ValueError("Manual Spot ledger transaction was not found for Target settlement.")
-        transaction_payload = json.loads(transaction["payload_json"])
-        if not isinstance(transaction_payload, dict):
-            transaction_payload = {}
-        if (
-            str(transaction["source"]) != "binance_manual"
-            or str(transaction["status"]) != "settled"
-            or str(transaction_payload.get("spot_order_intent_id") or "") != normalized_intent
-            or str(transaction["account_key"]) != str(intent["account_key"])
-            or str(transaction["asset_symbol"]) != str(intent["asset_symbol"])
-            or str(transaction["quote_symbol"]) != str(intent["quote_symbol"])
-            or str(transaction["tx_type"]) != str(intent["side"])
-        ):
-            raise ValueError("Manual Spot transaction does not match its order intent.")
 
-        settled_quantity = float(transaction["quantity"])
-        if not math.isfinite(settled_quantity) or settled_quantity <= 0:
-            raise ValueError("Manual Spot Target ratchet requires a positive settled quantity.")
-        if adopting_duplicate:
-            result = json.loads(intent["result_json"] or "{}")
-            reconciliation = result.get("reconciliation") or {}
-            duplicate = reconciliation.get("duplicate_fill") or {}
-            duplicate_id = str(duplicate.get("order_id") or "")
-            if (
-                intent["status"] != "filled"
-                or intent["side"] != "buy"
-                or not duplicate_id
-                or duplicate.get("status") != "FILLED"
-                or duplicate_id == str(intent["exchange_order_id"])
-                or duplicate_id != str(transaction["external_order_id"])
-                or normalized_transaction != f"spot-reconciliation:{normalized_intent}:duplicate-buy:{duplicate_id}"
-                or transaction_payload.get("reconciliation_role") != "duplicate-buy"
-                or not math.isclose(settled_quantity, float(duplicate["executed_quantity"]), rel_tol=0, abs_tol=1e-8)
-            ):
-                raise ValueError("The transaction is not the confirmed, registered duplicate BUY.")
-            commissions = transaction_payload.get("commissions") or {}
-            if commissions.get(intent["asset_symbol"]) or transaction["fee_asset"] == intent["asset_symbol"]:
-                raise ValueError("A duplicate BUY with a base-asset fee requires separate reconciliation.")
-            if existing is not None:
-                if (
-                    existing["transaction_id"] == normalized_transaction
-                    and reconciliation.get("duplicate_position_status") == "adopted"
-                    and reconciliation.get("cancelled_corrective_order_id") == cancelled_corrective_order_id
-                ):
-                    return {**_spot_manual_target_ratchet_from_row(existing), "idempotent_replay": True}
-                raise ValueError("The intent already has a different Target settlement.")
-            if reconciliation.get("duplicate_position_status") != "open":
-                raise ValueError("Only an open duplicate reconciliation can be adopted.")
-            prefix = f"spot-reconciliation:{normalized_intent}:corrective-sell:"
-            corrective = connection.execute(
-                "SELECT 1 FROM portfolio_transactions WHERE substr(transaction_id, 1, ?) = ? LIMIT 1",
-                (len(prefix), prefix),
-            ).fetchone()
-            quote_leg = connection.execute(
-                "SELECT * FROM portfolio_transactions WHERE transaction_id = ?",
-                (f"{normalized_transaction}:quote",),
-            ).fetchone()
-            if corrective is not None:
-                raise ValueError("A corrective SELL is already registered in the ledger.")
-            if (
-                quote_leg is None or quote_leg["status"] != "settled" or quote_leg["tx_type"] != "sell"
-                or quote_leg["account_key"] != intent["account_key"] or quote_leg["asset_symbol"] != intent["quote_symbol"]
-                or not math.isclose(
-                    float(quote_leg["quantity"]),
-                    float(transaction_payload["executed_quote_quantity"]) + float(commissions.get(intent["quote_symbol"]) or 0),
-                    rel_tol=0, abs_tol=1e-8,
-                )
-            ):
-                raise ValueError("The original quote debit is missing or does not match the duplicate BUY.")
-        policy = connection.execute(
-            """
-            SELECT * FROM portfolio_asset_policies
-            WHERE account_key = ? AND asset_symbol = ? AND quote_symbol = ?
-            """,
-            (intent["account_key"], intent["asset_symbol"], intent["quote_symbol"]),
-        ).fetchone()
-        if policy is None:
-            raise ValueError("Manual Spot Target policy was not found for settlement.")
+def manual_spot_target_inputs(
+    connection: sqlite3.Connection, normalized_intent: str, normalized_transaction: str, *,
+    allow_treasury_intake: bool = False,
+) -> tuple[sqlite3.Row, sqlite3.Row] | None:
+    intent = connection.execute(
+        "SELECT * FROM spot_order_intents WHERE intent_id = ?",
+        (normalized_intent,),
+    ).fetchone()
+    if intent is None:
+        raise ValueError("Manual Spot order intent was not found for Target settlement.")
+    request = json.loads(intent["request_json"])
+    if not isinstance(request, dict):
+        request = {}
+    if (
+        str(intent["source"]) != "manual"
+        or intent["swing_id"] is not None
+        or (bool(request.get("treasury_intake")) and not allow_treasury_intake)
+        or bool(request.get("inventory_repair_id"))
+    ):
+        return None
 
-        side = str(intent["side"])
-        target_delta = settled_quantity if side == "buy" else -settled_quantity
-        previous_target = float(policy["target_quantity"])
-        next_target = max(0.0, previous_target + target_delta)
-        if next_target < 1e-12:
-            next_target = 0.0
-        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
-        if not apply:
-            return {
-                "transaction_id": normalized_transaction,
-                "previous_target_quantity": previous_target,
-                "settled_quantity": settled_quantity,
-                "target_delta_quantity": target_delta,
-                "next_target_quantity": next_target,
-                "idempotent_replay": False,
-            }
-        connection.execute(
-            """
-            UPDATE portfolio_asset_policies
-            SET target_quantity = ?, updated_at_ms = ?
-            WHERE account_key = ? AND asset_symbol = ? AND quote_symbol = ?
-            """,
-            (
-                next_target,
-                now_ms,
-                intent["account_key"],
-                intent["asset_symbol"],
-                intent["quote_symbol"],
-            ),
-        )
-        connection.execute(
-            """
-            INSERT INTO spot_manual_target_ratchets (
-                intent_id, transaction_id, account_key, asset_symbol, quote_symbol,
-                side, previous_target_quantity, settled_quantity,
-                target_delta_quantity, next_target_quantity, applied_at_ms
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                normalized_intent,
-                normalized_transaction,
-                intent["account_key"],
-                intent["asset_symbol"],
-                intent["quote_symbol"],
-                side,
-                previous_target,
-                settled_quantity,
-                target_delta,
-                next_target,
-                now_ms,
-            ),
-        )
-        if adopting_duplicate:
-            reconciliation.update({
-                "duplicate_position_status": "adopted",
-                "cancelled_corrective_order_id": cancelled_corrective_order_id,
-                "corrective_sell_confirmation": "operator" if confirm_sell_cancelled_unfilled else "binance",
-            })
-            result["reconciliation"] = reconciliation
-            connection.execute(
-                "UPDATE spot_order_intents SET result_json = ?, updated_at_ms = ? WHERE intent_id = ?",
-                (_json_text(result), now_ms, normalized_intent),
-            )
-        saved = connection.execute(
-            "SELECT * FROM spot_manual_target_ratchets WHERE intent_id = ?",
-            (normalized_intent,),
-        ).fetchone()
+    transaction = connection.execute(
+        "SELECT * FROM portfolio_transactions WHERE transaction_id = ?",
+        (normalized_transaction,),
+    ).fetchone()
+    if transaction is None:
+        raise ValueError("Manual Spot ledger transaction was not found for Target settlement.")
+    transaction_payload = json.loads(transaction["payload_json"])
+    if not isinstance(transaction_payload, dict):
+        transaction_payload = {}
+    if (
+        str(transaction["source"]) != "binance_manual"
+        or str(transaction["status"]) != "settled"
+        or str(transaction_payload.get("spot_order_intent_id") or "") != normalized_intent
+        or str(transaction["account_key"]) != str(intent["account_key"])
+        or str(transaction["asset_symbol"]) != str(intent["asset_symbol"])
+        or str(transaction["quote_symbol"]) != str(intent["quote_symbol"])
+        or str(transaction["tx_type"]) != str(intent["side"])
+    ):
+        raise ValueError("Manual Spot transaction does not match its order intent.")
+
+    settled_quantity = float(transaction["quantity"])
+    if not math.isfinite(settled_quantity) or settled_quantity <= 0:
+        raise ValueError("Manual Spot Target ratchet requires a positive settled quantity.")
+    return intent, transaction
+
+
+def record_manual_spot_target(
+    connection: sqlite3.Connection, intent: sqlite3.Row, transaction: sqlite3.Row, *, apply: bool,
+) -> dict[str, Any]:
+    normalized_intent = intent["intent_id"]
+    normalized_transaction = transaction["transaction_id"]
+    settled_quantity = float(transaction["quantity"])
+    policy = connection.execute(
+        """
+        SELECT * FROM portfolio_asset_policies
+        WHERE account_key = ? AND asset_symbol = ? AND quote_symbol = ?
+        """,
+        (intent["account_key"], intent["asset_symbol"], intent["quote_symbol"]),
+    ).fetchone()
+    if policy is None:
+        raise ValueError("Manual Spot Target policy was not found for settlement.")
+
+    side = str(intent["side"])
+    target_delta = settled_quantity if side == "buy" else -settled_quantity
+    previous_target = float(policy["target_quantity"])
+    next_target = max(0.0, previous_target + target_delta)
+    if next_target < 1e-12:
+        next_target = 0.0
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    if not apply:
+        return {
+            "transaction_id": normalized_transaction,
+            "previous_target_quantity": previous_target,
+            "settled_quantity": settled_quantity,
+            "target_delta_quantity": target_delta,
+            "next_target_quantity": next_target,
+            "idempotent_replay": False,
+        }
+    connection.execute(
+        """
+        UPDATE portfolio_asset_policies
+        SET target_quantity = ?, updated_at_ms = ?
+        WHERE account_key = ? AND asset_symbol = ? AND quote_symbol = ?
+        """,
+        (
+            next_target,
+            now_ms,
+            intent["account_key"],
+            intent["asset_symbol"],
+            intent["quote_symbol"],
+        ),
+    )
+    connection.execute(
+        """
+        INSERT INTO spot_manual_target_ratchets (
+            intent_id, transaction_id, account_key, asset_symbol, quote_symbol,
+            side, previous_target_quantity, settled_quantity,
+            target_delta_quantity, next_target_quantity, applied_at_ms
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            normalized_intent,
+            normalized_transaction,
+            intent["account_key"],
+            intent["asset_symbol"],
+            intent["quote_symbol"],
+            side,
+            previous_target,
+            settled_quantity,
+            target_delta,
+            next_target,
+            now_ms,
+        ),
+    )
+    saved = connection.execute(
+        "SELECT * FROM spot_manual_target_ratchets WHERE intent_id = ?",
+        (normalized_intent,),
+    ).fetchone()
     if saved is None:
         raise RuntimeDbError("Manual Spot Target ratchet was not persisted.")
     return {**_spot_manual_target_ratchet_from_row(saved), "idempotent_replay": False}

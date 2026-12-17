@@ -9,14 +9,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 from api.services import portfolio_service
-from bot import spot_execution, spot_reconciliation
+from bot import spot_execution
 from bot.spot_execution import (
     SpotOrderAccountingError,
     SpotOrderExecutor,
     SpotOrderUncertainError,
     SpotOrderValidationError,
 )
-from bot.spot_reconciliation import adopt_duplicate_buy, register_corrective_sell, register_duplicate_buy
 from core.runtime_db import (
     apply_spot_swing_cash_retention,
     append_spot_swing_execution,
@@ -40,6 +39,10 @@ from core.runtime_db import (
     upsert_portfolio_cash_policy,
 )
 from core.spot_swing import calculate_swing_economics
+from ops import spot_reconciliation
+from core.runtime_lock import acquire_runtime_lock
+from ops.__main__ import main as ops_main
+from ops.spot_reconciliation import adopt_duplicate_buy, register_corrective_sell, register_duplicate_buy
 
 
 class FakeSpotExecutionClient:
@@ -554,8 +557,13 @@ class SpotExecutionTests(unittest.TestCase):
             path=self.db_path,
         )
 
+        acquire_runtime_lock(self.db_path, live=True).close()
+        approval = register_duplicate_buy(
+            preview["intent_id"], expected_duplicate_order_id="43", path=self.db_path,
+        )
         duplicate_report = register_duplicate_buy(
             preview["intent_id"],
+            preview_id=approval["preview_id"],
             expected_duplicate_order_id="43",
             path=self.db_path,
             apply=True,
@@ -580,9 +588,11 @@ class SpotExecutionTests(unittest.TestCase):
             "fills": [],
             "executed_at_ms": 1_790_120_002_000,
         }
+        approval = register_corrective_sell(preview["intent_id"], correction, path=self.db_path)
         correction_report = register_corrective_sell(
             preview["intent_id"],
             correction,
+            preview_id=approval["preview_id"],
             path=self.db_path,
             apply=True,
         )
@@ -643,7 +653,10 @@ class SpotExecutionTests(unittest.TestCase):
         update_spot_order_intent(intent_id, {
             "status": "accounting_error", "exchange_order_id": "42", "result_json": duplicate,
         }, path=self.db_path)
-        register_duplicate_buy(intent_id, expected_duplicate_order_id="43", path=self.db_path, apply=True)
+        acquire_runtime_lock(self.db_path, live=True).close()
+        approval = register_duplicate_buy(intent_id, expected_duplicate_order_id="43", path=self.db_path)
+        register_duplicate_buy(intent_id, expected_duplicate_order_id="43", path=self.db_path,
+                               apply=True, preview_id=approval["preview_id"])
 
         before, _ = portfolio_service.load_portfolio_snapshot()
         btc_before = next(row for row in before["holdings"] if row["asset_symbol"] == "BTC")
@@ -664,16 +677,16 @@ class SpotExecutionTests(unittest.TestCase):
             "duplicate_position_status"
         ], "open")
 
+        approval = adopt_duplicate_buy(intent_id, path=self.db_path, confirm_sell_cancelled_unfilled=True)
         args = [
-            "spot_reconciliation", "--db-path", str(self.db_path), "--apply", "adopt-duplicate-buy",
+            "repair", "spot", "--db-path", str(self.db_path), "--apply", approval["preview_id"], "adopt-duplicate-buy",
             "--intent-id", intent_id, "--confirm-sell-cancelled-unfilled",
         ]
         with (
-            patch("sys.argv", args),
             patch.object(spot_reconciliation, "create_binance_client", side_effect=AssertionError("Binance called")),
             patch("builtins.print") as output,
         ):
-            spot_reconciliation.main()
+            self.assertEqual(ops_main(args), 0)
         report = json.loads(output.call_args.args[0])
         self.assertEqual(report["corrective_sell_confirmation"], "operator")
         self.assertIsNone(report["cancelled_corrective_order_id"])

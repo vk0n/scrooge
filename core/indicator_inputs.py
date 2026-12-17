@@ -19,15 +19,6 @@ INDICATOR_KEY_BY_COLUMN = {
     for key, columns in INDICATOR_GROUP_COLUMNS.items()
     for column in columns
 }
-LEGACY_INDICATOR_GROUP_ALIASES = {
-    "bbl": "bb",
-    "bbm": "bb",
-    "bbu": "bb",
-}
-LEGACY_INDICATOR_MODE_ALIASES = {
-    "discrete": "closed",
-    "realtime": "intrabar",
-}
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,8 +55,7 @@ def normalize_indicator_inputs(
     if not isinstance(raw_value, dict):
         raise ValueError("indicator_inputs must be an object mapping indicator names to closed/intrabar.")
 
-    supported_keys = set(INDICATOR_INPUT_KEYS) | set(LEGACY_INDICATOR_GROUP_ALIASES)
-    unknown_keys = sorted(set(raw_value) - supported_keys)
+    unknown_keys = sorted(str(key) for key in raw_value if key not in INDICATOR_INPUT_KEYS)
     if unknown_keys:
         unknown_joined = ", ".join(unknown_keys)
         raise ValueError(
@@ -73,21 +63,13 @@ def normalize_indicator_inputs(
             f"{unknown_joined}. Allowed keys: {', '.join(INDICATOR_INPUT_KEYS)}"
         )
 
-    seen_modes_by_key: dict[str, str] = {}
     for key, value in raw_value.items():
-        canonical_key = LEGACY_INDICATOR_GROUP_ALIASES.get(key, key)
-        mode = LEGACY_INDICATOR_MODE_ALIASES.get(str(value or "").strip().lower(), str(value or "").strip().lower())
+        mode = str(value or "").strip().lower()
         if mode not in INDICATOR_INPUT_MODES:
             raise ValueError(
-                f"indicator_inputs.{canonical_key} must be one of: {', '.join(sorted(INDICATOR_INPUT_MODES))}"
+                f"indicator_inputs.{key} must be one of: {', '.join(sorted(INDICATOR_INPUT_MODES))}"
             )
-        previous_mode = seen_modes_by_key.get(canonical_key)
-        if previous_mode is not None and previous_mode != mode:
-            raise ValueError(
-                f"indicator_inputs.{canonical_key} has conflicting values; use a single mode for the full indicator group."
-            )
-        normalized[canonical_key] = mode
-        seen_modes_by_key[canonical_key] = mode
+        normalized[key] = mode
 
     return normalized
 
@@ -96,8 +78,7 @@ def indicator_input_mode_for_column(indicator_inputs: dict[str, str] | None, col
     key = INDICATOR_KEY_BY_COLUMN[column]
     if indicator_inputs is None:
         return "closed"
-    mode = str(indicator_inputs.get(key, "closed")).strip().lower() or "closed"
-    return LEGACY_INDICATOR_MODE_ALIASES.get(mode, mode)
+    return str(indicator_inputs.get(key, "closed")).strip().lower() or "closed"
 
 
 def indicator_selection_plan(indicator_inputs: dict[str, str] | None) -> IndicatorSelectionPlan:
@@ -105,10 +86,7 @@ def indicator_selection_plan(indicator_inputs: dict[str, str] | None) -> Indicat
         mode_key = tuple("closed" for _ in INDICATOR_INPUT_KEYS)
     else:
         mode_key = tuple(
-            LEGACY_INDICATOR_MODE_ALIASES.get(
-                str(indicator_inputs.get(key, "closed")).strip().lower() or "closed",
-                str(indicator_inputs.get(key, "closed")).strip().lower() or "closed",
-            )
+            str(indicator_inputs.get(key, "closed")).strip().lower() or "closed"
             for key in INDICATOR_INPUT_KEYS
         )
     return _cached_indicator_selection_plan(mode_key)

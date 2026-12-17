@@ -151,10 +151,6 @@ def plan_treasury_accumulation(
             and 1 <= level <= len(accumulation_tranches)
         ):
             accumulation_tranche = accumulation_tranches[level - 1]
-    if accumulation_tranche is None:
-        # Keep direct callers with legacy hand-built signals compatible. Live and
-        # backtest signals always carry accumulation_tranche_pct explicitly.
-        accumulation_tranche = signal.get("final_tranche_pct") or signal.get("base_tranche_pct")
     tranche_pct = float(accumulation_tranche or 0.0)
     reserve = max(0.0, float(free_reserve_quote))
     price = float(current_price)

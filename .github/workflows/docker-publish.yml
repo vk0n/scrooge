@@ -47,6 +47,11 @@ jobs:
               - 'backtest/**'
               - 'core/**'
               - 'data/**'
+            ops:
+              - '.dockerignore'
+              - '.github/workflows/docker-publish.yml'
+              - 'ops/**'
+              - 'core/**'
             backtest:
               - '.dockerignore'
               - '.github/workflows/docker-publish.yml'
@@ -80,6 +85,10 @@ jobs:
 
           if [[ "${{ github.event_name }}" == "workflow_dispatch" || "${{ steps.filter.outputs.bot }}" == "true" ]]; then
             include+=('{"service":"bot","image_name":"scrooge-bot","dockerfile":"docker/bot.Dockerfile","build_args":""}')
+          fi
+
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" || "${{ steps.filter.outputs.ops }}" == "true" ]]; then
+            include+=('{"service":"ops","image_name":"scrooge-ops","dockerfile":"ops/Dockerfile","build_args":""}')
           fi
 
           if [[ "${{ github.event_name }}" == "workflow_dispatch" || "${{ steps.filter.outputs.backtest }}" == "true" ]]; then

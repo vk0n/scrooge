@@ -8,6 +8,12 @@ WORKDIR /app
 COPY requirements/bot.txt /app/requirements/bot.txt
 RUN pip install --no-cache-dir -r /app/requirements/bot.txt
 
-COPY . /app
+COPY main.py /app/
+COPY config /app/config
+COPY core /app/core
+COPY bot /app/bot
+COPY backtest /app/backtest
+COPY api /app/api
+COPY docker/backtest_entrypoint.sh /app/docker/backtest_entrypoint.sh
 
 CMD ["python", "main.py"]

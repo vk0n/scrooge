@@ -50,7 +50,6 @@ An `uncertain` or `accounting_error` intent must be reconciled by Binance client
 - `GET /api/status`
 - `GET /api/history/trades`
 - `GET /api/history/summary`
-- `GET /api/logs`
 - `GET /api/ledger`
 - `GET /api/chart` (Futures Market Map for the symbol configured in the bot)
 
@@ -99,10 +98,10 @@ Commands are asynchronous and require the live bot to be running.
 ### Notifications And WebSocket
 
 - `GET/POST /api/notifications/*`
-- `WS /ws`
 - `WS /ws/status`
+- `WS /ws/ledger`
 
-WebSocket payloads provide status/log updates; the frontend falls back to polling.
+WebSocket payloads provide bot status and Ledger updates on separate channels; the frontend falls back to polling.
 
 ## Runtime Dependencies
 

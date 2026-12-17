@@ -10,6 +10,7 @@ Scrooge uses Docker Compose profiles for:
 - control plane only
 - both live books through the `live` profile
 - auxiliary one-shot research through the `backtest` profile
+- on-demand diagnostics and repairs through the `ops` profile
 
 The stack consists of:
 - `redis` — command queue and command status storage
@@ -79,6 +80,7 @@ Optional image refs for registry deploys:
 
 ```env
 SCROOGE_BOT_IMAGE=vk0n/scrooge-bot:latest
+SCROOGE_OPS_IMAGE=vk0n/scrooge-ops:latest
 SCROOGE_BACKTEST_IMAGE=vk0n/scrooge-backtest:latest
 SCROOGE_API_IMAGE=vk0n/scrooge-api:latest
 SCROOGE_FRONTEND_IMAGE=vk0n/scrooge-frontend:latest
@@ -159,6 +161,61 @@ Open UI:
 ```text
 http://<host>:3000
 ```
+
+## One-shot maintenance
+
+Install the updated Compose file once in the existing project directory. Use the
+same project name and volume as the live stack. Do not recreate the stack to run ops.
+Changes confined to `ops/` publish only `scrooge-ops`. The service has no dependencies,
+does not run at normal startup and is excluded from Watchtower.
+
+```bash
+docker compose pull ops
+docker compose run --rm ops check
+docker compose run --rm ops inspect treasury BTC
+docker compose run --rm ops repair spot --help
+```
+
+On a source checkout, `docker compose build ops` can replace the pull. For the
+local stand, include `-f docker-compose.yml -f docker-compose.stand.yml` in every
+Compose invocation so ops sees the same bind mount as the bot.
+
+Checks and inspection use SQLite read-only while the bot is running. The default
+`ops` service has no network or Binance credentials. Use `ops repair spot` for
+`register-duplicate-buy` and operator-confirmed adoption. Only for order verification,
+explicitly run `ops-binance` (same image, separate profile). It supplies the existing
+`BINANCE_API_KEY` and `BINANCE_API_SECRET` to that container. The CLI queries orders
+and fills only, but the keys **retain their trading permissions**. Use a trusted
+image, preferably pinned by digest. Never pass secrets as CLI arguments.
+
+Before the first repair, deploy and start the updated bot once. It holds an exclusive
+file lock beside the live DB. Do not remove or manually create the `.bot.lock` file.
+An old bot does not honor this lock; never mix old bots with this ops version.
+Stop the bot, avoid manual changes, and preview the desired operation, for example:
+
+```bash
+docker compose stop bot
+docker compose run --rm ops-binance register-corrective-sell --intent-id ID --order-id SELL_ID
+```
+
+Check the account, pair, order IDs, fees and amounts. On the same command, insert
+`--apply PREVIEW_ID` immediately before the action, replacing PREVIEW_ID with the
+returned `preview_id`. This is a plan fingerprint, not an authentication secret.
+A missing lock file, busy lock, order already booked elsewhere, or changed plan
+blocks new writes. Use the same image and database for preview and apply.
+Inspect the result and run `docker compose run --rm ops check` again before
+`docker compose start bot`. If the bot is already stopped and something fails,
+review the error before retrying; do not submit a replacement trade.
+If the schema differs, select a matching `SCROOGE_OPS_IMAGE` tag; do not migrate
+the live DB from ops.
+
+Apply holds a SQLite writer reservation while making a consistent full database
+backup in `/runtime/ops-backups/` and recording the repair. Other writers can
+wait during this step. Allow space for the full DB plus working space. The JSON
+result includes the backup path and repair ID. Backups are not automatically
+pruned; archive or remove old copies after verification. This is not a replacement
+for off-host backups. Successful changes are logged as `ops_repair_applied`
+in `event_history`. A failed audit write rolls back the repair.
 
 ## Updating
 

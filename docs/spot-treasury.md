@@ -143,7 +143,15 @@ The executor owns `stepSize`, `tickSize`, `minQty`, `maxQty`, and notional valid
 
 An intent in `uncertain` or `accounting_error` state must be reconciled by Binance client order ID. Never issue a replacement merely because the API response was lost.
 
-To keep an already registered duplicate BUY, use `python -m bot.spot_reconciliation adopt-duplicate-buy --intent-id ID --sell-order-id SELL_ID`. Cancel the corrective SELL on Binance first; the command verifies that it matched the duplicate quantity and had no fills. If the operator has already confirmed zero fills and cancellation, use `--confirm-sell-cancelled-unfilled` instead of the order ID to skip the Binance request. Preview first, then stop the bot before applying with `--apply` (before the subcommand). Adoption adds the existing BUY to Target and its Effective Cost without replaying the fill or changing Stack or cash. Do not use this command for a partially executed SELL.
+To keep an already registered duplicate BUY, cancel the corrective SELL on Binance first.
+`docker compose run --rm ops-binance adopt-duplicate-buy --intent-id ID --sell-order-id SELL_ID`
+uses bot credentials to verify the matching quantity and zero fills. If the operator
+already confirmed cancellation with zero fills, use the offline command
+`docker compose run --rm ops repair spot adopt-duplicate-buy --intent-id ID --confirm-sell-cancelled-unfilled`.
+Follow the [maintenance procedure](../DEPLOY_DOCKER.md#one-shot-maintenance) and
+insert `--apply PREVIEW_ID` before `adopt-duplicate-buy` only after review with the bot stopped.
+Adoption adds the existing BUY to Target and its Effective Cost without replaying the
+fill or changing Stack or cash. Never use this for a partially executed SELL.
 
 ### Historical Inventory Repairs
 

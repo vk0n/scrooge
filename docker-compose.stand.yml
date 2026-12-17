@@ -1,4 +1,12 @@
 services:
+  ops:
+    volumes:
+      - ./runtime:/runtime
+
+  ops-binance:
+    volumes:
+      - ./runtime:/runtime
+
   bot:
     volumes:
       - ./runtime:/runtime

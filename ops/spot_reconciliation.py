@@ -4,27 +4,29 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
+import sqlite3
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 
-from bot.spot_execution import _execution_summary
 from core.binance_retry import create_binance_client
+from core.spot_fills import execution_summary
 from core.runtime_db import (
     append_portfolio_transaction,
-    apply_manual_spot_target_ratchet,
-    bootstrap_runtime_db,
-    list_portfolio_transactions,
+    manual_spot_target_inputs,
+    record_manual_spot_target,
     load_spot_order_intent,
     runtime_db_path,
     update_spot_order_intent,
 )
 from core.spot_accounting import ensure_spot_quote_leg
 from core.treasury_ledger import append_treasury_event, project_portfolio_transaction
+from ops.repair import guarded_repair
 
 
 def _number(value: Any) -> float:
@@ -32,7 +34,7 @@ def _number(value: Any) -> float:
         numeric = float(value)
     except (TypeError, ValueError):
         return 0.0
-    return numeric if numeric == numeric else 0.0
+    return numeric if math.isfinite(numeric) else 0.0
 
 
 def _fill_transaction(
@@ -78,23 +80,35 @@ def _fill_transaction(
     }
 
 
-def _persist_fill_transaction(
-    intent: dict[str, Any],
-    summary: dict[str, Any],
-    *,
-    role: str,
-    side: str,
-    path: Path,
-) -> dict[str, Any]:
-    transaction = _fill_transaction(intent, summary, role=role, side=side)
-    existing = {
-        str(item.get("transaction_id") or ""): item
-        for item in list_portfolio_transactions(account_key=intent["account_key"], path=path)
-    }
-    persisted = existing.get(transaction["transaction_id"])
-    if persisted is None:
-        persisted = append_portfolio_transaction(transaction, path=path)
-    ensure_spot_quote_leg(persisted, path=path, existing_ids=set(existing))
+def _check_booking(db: sqlite3.Connection, transaction: dict[str, Any], *, booked: bool) -> None:
+    """Binance order IDs are scoped to a pair, not to a local intent or ledger ID."""
+    key = (transaction["account_key"], transaction["asset_symbol"], transaction["quote_symbol"],
+           transaction["external_order_id"])
+    if db.execute(
+        """SELECT 1 FROM spot_order_intents WHERE account_key = ? AND asset_symbol = ?
+           AND quote_symbol = ? AND exchange_order_id = ? AND venue = 'binance' LIMIT 1""", key,
+    ).fetchone():
+        raise ValueError("This Binance order already belongs to a Spot intent.")
+    rows = db.execute(
+        """SELECT transaction_id, tx_type, status, quantity FROM portfolio_transactions
+           WHERE account_key = ? AND asset_symbol = ? AND quote_symbol = ? AND external_order_id = ?""", key,
+    ).fetchall()
+    tx_id = transaction["transaction_id"]
+    if booked:
+        if (len(rows) != 1 or rows[0]["transaction_id"] != tx_id or rows[0]["status"] != "settled"
+                or rows[0]["tx_type"] != transaction["tx_type"]
+                or not math.isclose(rows[0]["quantity"], transaction["quantity"], rel_tol=0, abs_tol=1e-8)):
+            raise ValueError("Expected exactly one matching settled transaction for this Binance order.")
+    elif rows or db.execute(
+        "SELECT 1 FROM portfolio_transactions WHERE transaction_id IN (?, ?)", (tx_id, f"{tx_id}:quote"),
+    ).fetchone():
+        raise ValueError("This Binance order or its reconciliation is already in the ledger.")
+
+
+def _persist_fill_transaction(transaction: dict[str, Any], path: sqlite3.Connection) -> dict[str, Any]:
+    persisted = append_portfolio_transaction(transaction, path=path)
+    if ensure_spot_quote_leg(persisted, path=path, existing_ids=set()) is None:
+        raise ValueError("Cannot settle this repair without its matching quote leg.")
     project_portfolio_transaction(persisted, path=path)
     return persisted
 
@@ -137,14 +151,15 @@ def _primary_result(intent: dict[str, Any], duplicate: dict[str, Any]) -> dict[s
     }
 
 
+@guarded_repair
 def register_duplicate_buy(
     intent_id: str,
     *,
     expected_duplicate_order_id: str,
-    path: Path,
+    path: sqlite3.Connection,
     apply: bool,
 ) -> dict[str, Any]:
-    intent = load_spot_order_intent(intent_id, path=path)
+    intent = load_spot_order_intent(intent_id, path=path, read_only=True)
     if intent is None:
         raise LookupError("Spot order intent was not found.")
     if intent["side"] != "buy" or intent.get("swing_id"):
@@ -152,6 +167,8 @@ def register_duplicate_buy(
     reconciliation = (intent.get("result") or {}).get("reconciliation") or {}
     if reconciliation.get("duplicate_position_status") in {"adopted", "closed"}:
         raise ValueError("This duplicate BUY reconciliation is already resolved.")
+    if intent["status"] not in {"accounting_error", "fill_confirmed", "accounting_updated", "filled"}:
+        raise ValueError("The intent is not ready for duplicate reconciliation.")
 
     duplicate = _duplicate_summary(intent)
     duplicate_order_id = str(duplicate.get("order_id") or "").strip()
@@ -164,28 +181,33 @@ def register_duplicate_buy(
         raise ValueError("The duplicate Binance order is not confirmed FILLED.")
 
     transaction = _fill_transaction(intent, duplicate, role="duplicate-buy", side="buy")
+    replay = reconciliation.get("duplicate_position_status") == "open"
+    _check_booking(path, transaction, booked=replay)
     report = {
         "action": "register_duplicate_buy",
+        "account_key": intent["account_key"],
+        "symbol": intent["symbol"],
+        "intent_updated_at_ms": intent["updated_at_ms"],
+        "commissions": transaction["commissions"],
+        "executed_at": transaction["executed_at"],
         "apply": apply,
         "intent_id": intent_id,
         "primary_order_id": primary_order_id,
         "duplicate_order_id": duplicate_order_id,
         "quantity": transaction["quantity"],
-        "quote_debit": transaction["executed_quote_quantity"],
+        "quote_debit": transaction["executed_quote_quantity"] + _number(
+            transaction["commissions"].get(intent["quote_symbol"])
+        ),
         "transaction_id": transaction["transaction_id"],
         "target_change": 0.0,
         "protected_cash_change": 0.0,
     }
+    if replay:
+        return {**report, "idempotent_replay": True}
     if not apply:
         return report
 
-    persisted = _persist_fill_transaction(
-        intent,
-        duplicate,
-        role="duplicate-buy",
-        side="buy",
-        path=path,
-    )
+    persisted = _persist_fill_transaction(transaction, path)
     result = _primary_result(intent, duplicate)
     updated = update_spot_order_intent(
         intent_id,
@@ -200,14 +222,15 @@ def register_duplicate_buy(
     return report
 
 
+@guarded_repair
 def register_corrective_sell(
     intent_id: str,
     sell_summary: dict[str, Any],
     *,
-    path: Path,
+    path: sqlite3.Connection,
     apply: bool,
 ) -> dict[str, Any]:
-    intent = load_spot_order_intent(intent_id, path=path)
+    intent = load_spot_order_intent(intent_id, path=path, read_only=True)
     if intent is None:
         raise LookupError("Spot order intent was not found.")
     duplicate = _duplicate_summary(intent)
@@ -216,6 +239,8 @@ def register_corrective_sell(
         raise ValueError("The duplicate BUY was adopted into Target; a later SELL must be handled as a manual trade.")
     if reconciliation.get("duplicate_position_status") not in {"open", "closed"}:
         raise ValueError("Register the duplicate BUY before its corrective SELL.")
+    if intent["status"] != "filled":
+        raise ValueError("The duplicate BUY intent is not settled.")
     if str(sell_summary.get("status") or "").upper() != "FILLED":
         raise ValueError("The corrective Binance SELL is not confirmed FILLED.")
     duplicate_quantity = _number(duplicate.get("executed_quantity"))
@@ -226,6 +251,7 @@ def register_corrective_sell(
         raise ValueError("The corrective SELL must execute after the duplicate BUY.")
 
     transaction = _fill_transaction(intent, sell_summary, role="corrective-sell", side="sell")
+    _check_booking(path, _fill_transaction(intent, duplicate, role="duplicate-buy", side="buy"), booked=True)
     commissions = sell_summary.get("commissions") if isinstance(sell_summary.get("commissions"), dict) else {}
     quote_fee = _number(commissions.get(intent["quote_symbol"]))
     duplicate_commissions = duplicate.get("commissions") if isinstance(duplicate.get("commissions"), dict) else {}
@@ -236,6 +262,11 @@ def register_corrective_sell(
     sell_average_price = _number(sell_summary.get("average_price"))
     report = {
         "action": "register_corrective_sell",
+        "account_key": intent["account_key"],
+        "symbol": intent["symbol"],
+        "intent_updated_at_ms": intent["updated_at_ms"],
+        "commissions": transaction["commissions"],
+        "executed_at": transaction["executed_at"],
         "apply": apply,
         "intent_id": intent_id,
         "duplicate_order_id": str(duplicate.get("order_id") or ""),
@@ -251,16 +282,17 @@ def register_corrective_sell(
         "target_change": 0.0,
         "protected_cash_change": 0.0,
     }
+    if reconciliation.get("duplicate_position_status") == "closed":
+        previous = reconciliation.get("corrective_fill") or {}
+        if str(previous.get("order_id")) != report["corrective_order_id"]:
+            raise ValueError("A different corrective SELL is already registered.")
+        _check_booking(path, transaction, booked=True)
+        return {**report, "idempotent_replay": True}
+    _check_booking(path, transaction, booked=False)
     if not apply:
         return report
 
-    persisted = _persist_fill_transaction(
-        intent,
-        sell_summary,
-        role="corrective-sell",
-        side="sell",
-        path=path,
-    )
+    persisted = _persist_fill_transaction(transaction, path)
     result = dict(intent.get("result") or _primary_result(intent, duplicate))
     next_reconciliation = dict(result.get("reconciliation") or {})
     next_reconciliation.update(
@@ -314,22 +346,109 @@ def _validate_cancelled_sell(
         raise ValueError("Expected a matching corrective SELL canceled by the operator with zero fills.")
 
 
+def _adopt_target(
+    connection: sqlite3.Connection,
+    normalized_intent: str,
+    normalized_transaction: str,
+    *,
+    cancelled_corrective_order_id: str | None,
+    confirm_sell_cancelled_unfilled: bool,
+    apply: bool,
+) -> dict[str, Any]:
+    inputs = manual_spot_target_inputs(
+        connection, normalized_intent, normalized_transaction, allow_treasury_intake=True,
+    )
+    if inputs is None:
+        raise ValueError("Only a standalone manual duplicate BUY can be added to Target.")
+    intent, transaction = inputs
+    transaction_payload = json.loads(transaction["payload_json"])
+    settled_quantity = float(transaction["quantity"])
+    existing = connection.execute(
+        "SELECT * FROM spot_manual_target_ratchets WHERE intent_id = ?", (normalized_intent,),
+    ).fetchone()
+    result = json.loads(intent["result_json"] or "{}")
+    reconciliation = result.get("reconciliation") or {}
+    duplicate = reconciliation.get("duplicate_fill") or {}
+    duplicate_id = str(duplicate.get("order_id") or "")
+    if (
+        intent["status"] != "filled"
+        or intent["side"] != "buy"
+        or not duplicate_id
+        or duplicate.get("status") != "FILLED"
+        or duplicate_id == str(intent["exchange_order_id"])
+        or duplicate_id != str(transaction["external_order_id"])
+        or normalized_transaction != f"spot-reconciliation:{normalized_intent}:duplicate-buy:{duplicate_id}"
+        or transaction_payload.get("reconciliation_role") != "duplicate-buy"
+        or not math.isclose(settled_quantity, float(duplicate["executed_quantity"]), rel_tol=0, abs_tol=1e-8)
+    ):
+        raise ValueError("The transaction is not the confirmed, registered duplicate BUY.")
+    commissions = transaction_payload.get("commissions") or {}
+    if commissions.get(intent["asset_symbol"]) or transaction["fee_asset"] == intent["asset_symbol"]:
+        raise ValueError("A duplicate BUY with a base-asset fee requires separate reconciliation.")
+    if existing is not None:
+        if (
+            existing["transaction_id"] == normalized_transaction
+            and reconciliation.get("duplicate_position_status") == "adopted"
+            and reconciliation.get("cancelled_corrective_order_id") == cancelled_corrective_order_id
+        ):
+            return {**dict(existing), "idempotent_replay": True}
+        raise ValueError("The intent already has a different Target settlement.")
+    if reconciliation.get("duplicate_position_status") != "open":
+        raise ValueError("Only an open duplicate reconciliation can be adopted.")
+    prefix = f"spot-reconciliation:{normalized_intent}:corrective-sell:"
+    corrective = connection.execute(
+        "SELECT 1 FROM portfolio_transactions WHERE substr(transaction_id, 1, ?) = ? LIMIT 1",
+        (len(prefix), prefix),
+    ).fetchone()
+    quote_leg = connection.execute(
+        "SELECT * FROM portfolio_transactions WHERE transaction_id = ?",
+        (f"{normalized_transaction}:quote",),
+    ).fetchone()
+    if corrective is not None:
+        raise ValueError("A corrective SELL is already registered in the ledger.")
+    if (
+        quote_leg is None or quote_leg["status"] != "settled" or quote_leg["tx_type"] != "sell"
+        or quote_leg["account_key"] != intent["account_key"] or quote_leg["asset_symbol"] != intent["quote_symbol"]
+        or not math.isclose(
+            float(quote_leg["quantity"]),
+            float(transaction_payload["executed_quote_quantity"]) + float(commissions.get(intent["quote_symbol"]) or 0),
+            rel_tol=0, abs_tol=1e-8,
+        )
+    ):
+        raise ValueError("The original quote debit is missing or does not match the duplicate BUY.")
+    ratchet = record_manual_spot_target(connection, intent, transaction, apply=apply)
+    if apply:
+        reconciliation.update({
+            "duplicate_position_status": "adopted",
+            "cancelled_corrective_order_id": cancelled_corrective_order_id,
+            "corrective_sell_confirmation": "operator" if confirm_sell_cancelled_unfilled else "binance",
+        })
+        result["reconciliation"] = reconciliation
+        connection.execute(
+            "UPDATE spot_order_intents SET result_json = ?, updated_at_ms = ? WHERE intent_id = ?",
+            (json.dumps(result, sort_keys=True), int(datetime.now(UTC).timestamp() * 1000), normalized_intent),
+        )
+    return ratchet
+
+
+@guarded_repair
 def adopt_duplicate_buy(
     intent_id: str,
     cancelled_sell: dict[str, Any] | None = None,
     *,
     expected_sell_order_id: str | None = None,
     confirm_sell_cancelled_unfilled: bool = False,
-    path: Path,
+    path: sqlite3.Connection,
     apply: bool,
 ) -> dict[str, Any]:
     if confirm_sell_cancelled_unfilled and (cancelled_sell is not None or expected_sell_order_id is not None):
         raise ValueError("Choose either operator confirmation or Binance verification, not both.")
-    intent = load_spot_order_intent(intent_id, path=path)
+    intent = load_spot_order_intent(intent_id, path=path, read_only=True)
     if intent is None:
         raise LookupError("Spot order intent was not found.")
     duplicate = _duplicate_summary(intent)
     transaction = _fill_transaction(intent, duplicate, role="duplicate-buy", side="buy")
+    _check_booking(path, transaction, booked=True)
     if not confirm_sell_cancelled_unfilled:
         if cancelled_sell is None or not expected_sell_order_id:
             raise ValueError("Provide the verified corrective SELL or explicitly confirm its cancellation with zero fills.")
@@ -341,16 +460,14 @@ def adopt_duplicate_buy(
             duplicate_executed_at_ms=int(duplicate["executed_at_ms"]),
         )
 
-    ratchet = apply_manual_spot_target_ratchet(
+    ratchet = _adopt_target(
+        path,
         intent_id,
         transaction["transaction_id"],
         cancelled_corrective_order_id=expected_sell_order_id,
         confirm_sell_cancelled_unfilled=confirm_sell_cancelled_unfilled,
-        path=path,
         apply=apply,
     )
-    if ratchet is None:
-        raise ValueError("Only a standalone manual duplicate BUY can be added to Target.")
     sell_confirmation = {
         "cancelled_corrective_order_id": expected_sell_order_id,
         "corrective_sell_confirmation": "operator" if confirm_sell_cancelled_unfilled else "binance",
@@ -366,6 +483,9 @@ def adopt_duplicate_buy(
         )
     return {
         "action": "adopt_duplicate_buy",
+        "account_key": intent["account_key"],
+        "symbol": intent["symbol"],
+        "intent_updated_at_ms": intent["updated_at_ms"],
         "apply": apply,
         "intent_id": intent_id,
         "asset_symbol": intent["asset_symbol"],
@@ -378,10 +498,10 @@ def adopt_duplicate_buy(
     }
 
 
-def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__)
+def configure_parser(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--db-path", type=Path, default=None)
-    parser.add_argument("--apply", action="store_true", help="Persist the reconciliation; default is dry-run.")
+    parser.add_argument("--apply", metavar="PREVIEW_ID", help="Apply the reviewed preview; default is dry-run.")
+    parser.add_argument("--use-bot-keys", action="store_true", help="Use bot credentials only for Binance order checks.")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     duplicate = subparsers.add_parser("register-duplicate-buy")
@@ -400,47 +520,57 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Confirm the corrective SELL was canceled with zero fills without querying Binance.",
     )
-    return parser
 
 
-def main() -> None:
-    load_dotenv()
-    args = _parser().parse_args()
+def run(args: argparse.Namespace) -> dict[str, Any]:
+    verify_order = args.command == "register-corrective-sell" or (
+        args.command == "adopt-duplicate-buy" and args.sell_order_id is not None
+    )
+    if verify_order and not args.use_bot_keys:
+        raise ValueError("Order verification requires ops-binance or explicit --use-bot-keys.")
+    if args.use_bot_keys and not verify_order:
+        raise ValueError("This repair needs no Binance keys. Use ops repair spot instead.")
     path = args.db_path or runtime_db_path()
-    bootstrap_runtime_db(path)
+    options = {"path": path, "apply": args.apply is not None, "preview_id": args.apply}
     if args.command == "register-duplicate-buy":
         report = register_duplicate_buy(
             args.intent_id,
             expected_duplicate_order_id=args.duplicate_order_id,
-            path=path,
-            apply=args.apply,
+            **options,
         )
     elif args.command == "adopt-duplicate-buy" and args.confirm_sell_cancelled_unfilled:
         report = adopt_duplicate_buy(
-            args.intent_id, confirm_sell_cancelled_unfilled=True, path=path, apply=args.apply,
+            args.intent_id, confirm_sell_cancelled_unfilled=True, **options,
         )
     else:
-        intent = load_spot_order_intent(args.intent_id, path=path)
+        intent = load_spot_order_intent(args.intent_id, path=path, read_only=True)
         if intent is None:
             raise LookupError("Spot order intent was not found.")
-        client = create_binance_client(
-            os.getenv("BINANCE_API_KEY"),
-            os.getenv("BINANCE_API_SECRET"),
-            ping=False,
-        )
+        key = os.getenv("BINANCE_API_KEY")
+        secret = os.getenv("BINANCE_API_SECRET")
+        if key is None and secret is None:
+            values = dotenv_values(".env")
+            key, secret = values.get("BINANCE_API_KEY"), values.get("BINANCE_API_SECRET")
+        if not key or not secret:
+            raise ValueError("Missing Binance bot credentials for order verification.")
+        client = create_binance_client(key, secret, ping=False)
         if args.command == "adopt-duplicate-buy":
             order = client.get_order(symbol=intent["symbol"], orderId=args.sell_order_id, recvWindow=5000)
             report = adopt_duplicate_buy(
-                args.intent_id, order, expected_sell_order_id=args.sell_order_id, path=path, apply=args.apply,
+                args.intent_id, order, expected_sell_order_id=args.sell_order_id, **options,
             )
         else:
             order = client.get_order(symbol=intent["symbol"], orderId=args.order_id, recvWindow=5000)
+            if order.get("symbol") != intent["symbol"] or str(order.get("orderId")) != args.order_id:
+                raise ValueError("The Binance SELL does not match the requested symbol and order ID.")
             if str(order.get("side") or "").upper() != "SELL":
                 raise ValueError("The corrective Binance order must be a SELL.")
-            summary = _execution_summary(client, intent["symbol"], order)
-            report = register_corrective_sell(args.intent_id, summary, path=path, apply=args.apply)
-    print(json.dumps(report, indent=2, sort_keys=True))
-
-
-if __name__ == "__main__":
-    main()
+            if order.get("status") != "FILLED":
+                raise ValueError("The corrective Binance SELL is not confirmed FILLED.")
+            summary = execution_summary(client, intent["symbol"], order)
+            if (not summary["fills"] or any(not fill["trade_id"] for fill in summary["fills"])
+                    or not math.isclose(summary["executed_quantity"], _number(order.get("executedQty")), rel_tol=0, abs_tol=1e-8)
+                    or not math.isclose(summary["executed_quote_quantity"], _number(order.get("cummulativeQuoteQty")), rel_tol=0, abs_tol=1e-8)):
+                raise ValueError("Missing or incomplete Binance trade history for the corrective SELL.")
+            report = register_corrective_sell(args.intent_id, summary, **options)
+    return report

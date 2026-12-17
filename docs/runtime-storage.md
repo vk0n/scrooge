@@ -25,7 +25,9 @@ Redis is a command queue and command-status channel. It is not a trading ledger 
 
 On a clean instance the bot or API resolves `SCROOGE_DB_PATH`, creates the database, applies every migration, and initializes missing runtime state. `schema_migrations` is the authoritative version record.
 
-Current schema version: **20**.
+The required schema version is `RUNTIME_DB_SCHEMA_VERSION` in `core/runtime_db.py`.
+The standalone ops image compares it with the database before any repair; unlike
+the bot and API, it does not run migrations.
 
 Schema changes belong in explicit, forward-safe migration steps in `core/runtime_db.py`. Services may start against an older database and migrate it; they must not require an operator to edit tables manually.
 

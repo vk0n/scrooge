@@ -16,6 +16,7 @@ scrooge/
 ├── api/                     # FastAPI control plane backend
 ├── frontend/                # Next.js control plane frontend
 ├── bot/                     # Live runtime, control polling, and exchange adapters
+├── ops/                     # On-demand diagnostics and operator-led reconciliation
 ├── core/                    # Office and Treasury rules, accounting, persistence, events, and Ledger
 ├── backtest/                # Auxiliary Futures and Spot research mode
 ├── config/                  # Live/backtest/compare/grid configs
@@ -237,6 +238,42 @@ These records start accumulating after the updated bot starts. Legacy CSV indica
 fill the history before the first recorded decision in each chart window; recorded
 decisions take precedence from that point onward. Missing indicators are not reconstructed
 from Binance candles. Deploy the bot and API together to enable this data source.
+
+## Maintenance
+
+Run from the repository root with `ops/requirements.txt` installed, or use the
+[standalone ops image](DEPLOY_DOCKER.md#one-shot-maintenance):
+
+```bash
+python -m ops check
+python -m ops inspect treasury BTC
+python -m ops repair spot --help
+docker compose pull ops
+docker compose run --rm ops check
+```
+
+`check` reads the local SQLite database only. It reports SQLite quick-check results,
+schema version, foreign key violations and unresolved Spot intents (uncertain,
+accounting error or open duplicate). Historical Futures sync warnings are informational,
+not proof of missing trades. Exit codes: 0 for no detected issues, 1 for findings,
+2 for a command or database error. No live exchange balances or positions are checked.
+
+`inspect treasury SYMBOL` lists local policies, open Bargains, the last ten asset
+transactions and Spot intents needing review. Both commands accept a trailing
+`--db-path PATH` to inspect an existing database without running migrations.
+
+Spot repairs default to preview. They can query Binance for order details but do not
+submit orders. The Compose `ops` service has no network or Binance credentials.
+Only order lookups use `docker compose run --rm ops-binance ACTION ...` or, in a
+source checkout, `python -m ops repair spot --use-bot-keys ACTION ...`. This grants
+the running process the bot key's actual permissions. Local runs use the exported
+`SCROOGE_DB_PATH` or `--db-path` for a custom database, not the project .env.
+Start the updated live bot once to initialize the lock. Stop it before applying.
+Review the preview and insert `--apply PREVIEW_ID` before ACTION on the same command.
+An incompatible schema blocks repairs; ops never migrates it. A new repair makes
+a SQLite backup under `ops-backups/` beside the database and records the result
+in `event_history` in the same transaction as the repair. See the
+[Spot reconciliation notes](docs/spot-treasury.md).
 
 ## Research Mode
 

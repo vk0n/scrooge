@@ -9,7 +9,6 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from services.auth_service import require_ws_auth
 from services.config_service import load_config
-from services.log_service import log_source_path, read_last_log_lines
 from core.runtime_db import get_ledger_revision
 from services.ledger_service import load_ledger, recover_live_ledger
 from services.state_service import (
@@ -28,7 +27,6 @@ from services.state_service import (
 router = APIRouter()
 
 WS_PUSH_INTERVAL_SECONDS = float(os.getenv("SCROOGE_WS_PUSH_INTERVAL_SECONDS", "2"))
-WS_DEFAULT_LOG_LINES = int(os.getenv("SCROOGE_WS_LOG_LINES", "200"))
 
 
 def _is_live_mode(config: dict[str, Any]) -> bool:
@@ -102,36 +100,15 @@ def _build_status_snapshot() -> dict[str, Any]:
     }
 
 
-def _build_logs_snapshot(lines: int) -> dict[str, Any]:
+def _resolve_ledger_limit(raw_value: str | None) -> int:
     try:
-        tail_lines = read_last_log_lines(lines)
-        warnings: list[str] = []
-    except Exception as exc:  # noqa: BLE001
-        tail_lines = []
-        warnings = [str(exc)]
-    return {
-        "path": str(log_source_path()),
-        "requested_lines": lines,
-        "returned_lines": len(tail_lines),
-        "lines": tail_lines,
-        "warnings": warnings,
-    }
-
-
-def _resolve_lines(raw_value: str | None) -> int:
-    if not raw_value:
-        return WS_DEFAULT_LOG_LINES
-    try:
-        parsed = int(raw_value)
+        parsed = int(raw_value or "100")
     except ValueError:
-        return WS_DEFAULT_LOG_LINES
-    return max(1, min(parsed, 5000))
+        return 100
+    return max(1, min(parsed, 100))
 
 
 async def _stream_status(websocket: WebSocket) -> None:
-    lines = _resolve_lines(websocket.query_params.get("lines"))
-    include_logs = websocket.query_params.get("include_logs") != "false"
-
     await websocket.send_json(
         {
             "type": "hello",
@@ -139,7 +116,6 @@ async def _stream_status(websocket: WebSocket) -> None:
             "message": "Scrooge control WS connected",
             "timestamp": datetime.now(UTC).isoformat(),
             "push_interval_seconds": WS_PUSH_INTERVAL_SECONDS,
-            "log_lines": lines,
         }
     )
 
@@ -152,14 +128,6 @@ async def _stream_status(websocket: WebSocket) -> None:
                 "data": _build_status_snapshot(),
             }
         )
-        if include_logs:
-            await websocket.send_json(
-                {
-                    "type": "logs",
-                    "timestamp": now_iso,
-                    "data": _build_logs_snapshot(lines),
-                }
-            )
         await asyncio.sleep(max(0.5, WS_PUSH_INTERVAL_SECONDS))
 
 
@@ -177,7 +145,7 @@ async def _stream_ledger(websocket: WebSocket) -> None:
     scope = str(websocket.query_params.get("scope") or "all").strip().lower()
     if scope not in {"all", "trades", "treasury"}:
         scope = "all"
-    lines = min(_resolve_lines(websocket.query_params.get("limit")), 100)
+    limit = _resolve_ledger_limit(websocket.query_params.get("limit"))
     await websocket.send_json(
         {
             "type": "hello",
@@ -193,7 +161,7 @@ async def _stream_ledger(websocket: WebSocket) -> None:
     interval = max(0.5, WS_PUSH_INTERVAL_SECONDS)
     while True:
         try:
-            last_revision, ledger_data = await asyncio.to_thread(_read_live_ledger, scope, lines, last_revision)
+            last_revision, ledger_data = await asyncio.to_thread(_read_live_ledger, scope, limit, last_revision)
         except Exception as exc:  # noqa: BLE001
             last_revision = None
             ledger_data = {
@@ -226,7 +194,7 @@ async def _stream_ledger(websocket: WebSocket) -> None:
             pass
 
 
-@router.websocket("")
+@router.websocket("/status")
 async def websocket_status(websocket: WebSocket) -> None:
     if not require_ws_auth(websocket):
         await websocket.close(code=4401, reason="Unauthorized")
@@ -239,21 +207,6 @@ async def websocket_status(websocket: WebSocket) -> None:
         return
     except RuntimeError:
         # Socket may already be closed by client.
-        return
-
-
-@router.websocket("/status")
-async def websocket_status_path(websocket: WebSocket) -> None:
-    if not require_ws_auth(websocket):
-        await websocket.close(code=4401, reason="Unauthorized")
-        return
-
-    await websocket.accept()
-    try:
-        await _stream_status(websocket)
-    except WebSocketDisconnect:
-        return
-    except RuntimeError:
         return
 
 

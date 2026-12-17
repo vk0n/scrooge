@@ -9,6 +9,12 @@ COPY requirements/bot.txt /app/requirements/bot.txt
 COPY requirements/backtest.txt /app/requirements/backtest.txt
 RUN pip install --no-cache-dir -r /app/requirements/backtest.txt
 
-COPY . /app
+COPY main.py /app/
+COPY config /app/config
+COPY core /app/core
+COPY bot /app/bot
+COPY backtest /app/backtest
+COPY api /app/api
+COPY docker/backtest_entrypoint.sh /app/docker/backtest_entrypoint.sh
 
 CMD ["python", "main.py"]

@@ -815,10 +815,3 @@ def run_backtest(
         replay_summary=replay_summary,
         stats=stats,
     )
-
-
-# Backward-compatible aliases while the rest of the repo and any external scripts catch up.
-DiscreteBacktestConfig = BacktestConfig
-DiscreteBacktestResult = BacktestResult
-build_discrete_backtest_config = build_backtest_config
-run_discrete_backtest = run_backtest

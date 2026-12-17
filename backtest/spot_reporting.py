@@ -317,9 +317,6 @@ def _campaign_metrics(result: SpotBacktestResult) -> dict[str, Any]:
             "median_utilization_pct": median(row_utilizations) if row_utilizations else 0.0,
             "normal_executable_campaigns": normal_executable,
             "full_deploy_executable_campaigns": full_deploy_executable,
-            # Compatibility aliases now describe executable campaigns only.
-            "normal_capacity_campaigns": normal_executable,
-            "full_deploy_campaigns": full_deploy_executable,
             "interrupted_by_opposite_signal": sum(
                 1 for item in rows if item.get("ended_by_opposite_signal")
             ),

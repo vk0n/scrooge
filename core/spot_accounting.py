@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from core.runtime_db import append_portfolio_transaction, list_portfolio_transactions
+from core.runtime_db import RuntimeDb, append_portfolio_transaction, list_portfolio_transactions
 
 
 def _number(value: Any) -> float:
@@ -85,7 +85,7 @@ def build_spot_quote_leg(transaction: dict[str, Any]) -> dict[str, Any] | None:
 def ensure_spot_quote_leg(
     transaction: dict[str, Any],
     *,
-    path: Path | None = None,
+    path: RuntimeDb | None = None,
     existing_ids: set[str] | None = None,
 ) -> dict[str, Any] | None:
     quote_leg = build_spot_quote_leg(transaction)

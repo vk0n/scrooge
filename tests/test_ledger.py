@@ -154,6 +154,20 @@ class LedgerProjectionTests(unittest.TestCase):
         self.assertEqual(recover.call_count, 1)
         self.assertGreater(get_ledger_revision(path=self.db_path), first_revision)
 
+    def test_status_stream_only_sends_status_after_hello(self) -> None:
+        socket = Mock(
+            query_params={},
+            send_json=AsyncMock(side_effect=[None, None, ws.WebSocketDisconnect()]),
+        )
+        with patch.object(ws, "_build_status_snapshot", return_value={"symbol": "BTCUSDT"}), patch.object(
+            ws.asyncio, "sleep", new_callable=AsyncMock,
+        ), self.assertRaises(ws.WebSocketDisconnect):
+            asyncio.run(ws._stream_status(socket))
+
+        frames = [call.args[0] for call in socket.send_json.await_args_list]
+        self.assertEqual([frame["type"] for frame in frames], ["hello", "status", "status"])
+        self.assertEqual(frames[1]["data"], {"symbol": "BTCUSDT"})
+
     def test_portfolio_backfill_is_idempotent_and_formats_spot_fill(self) -> None:
         transaction = append_portfolio_transaction(
             {

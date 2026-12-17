@@ -19,8 +19,6 @@ For split local development, set `NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000
 - **Market Map** (`/chart`) - Futures candles, engine-recorded indicators, trades, and equity.
 - **Ledger** (`/logs`) - role-styled Office and Treasury events with filters and pagination.
 
-`/config` and `/controls` remain compatibility redirects to Office.
-
 ## Treasury UX Contract
 
 The overview and per-asset screens are projections of the same API state. The global and per-asset Bargain lists render the same Bargain representation rather than maintaining duplicate frontend models.

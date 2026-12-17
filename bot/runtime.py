@@ -1,3 +1,4 @@
+import atexit
 import csv
 import math
 import os
@@ -41,6 +42,7 @@ from core.engine import initialize_realtime_strategy_processor, run_strategy_on_
 from core.indicator_inputs import normalize_indicator_inputs
 from core.binance_retry import create_binance_client
 from core.runtime_db import bootstrap_runtime_db, runtime_artifact_dir, runtime_db_path, runtime_state_snapshot_exists
+from core.runtime_lock import acquire_runtime_lock
 from core.treasury_strategy_config import treasury_strategy_config_from_mapping
 from core.time_utils import utc_now_text
 
@@ -536,6 +538,9 @@ if __name__ == "__main__":
                 latest_updated,
             )
 
+    if live:
+        load_dotenv()
+        atexit.register(acquire_runtime_lock(runtime_db_path(), live=True).close)
     _ensure_runtime_event_log_file()
     bootstrap_runtime_db()
 
@@ -558,7 +563,8 @@ if __name__ == "__main__":
     debug_strategy_ticks = _env_flag("SCROOGE_DEBUG_STRATEGY_TICKS", False)
     chart_dataset_path = Path(os.getenv("SCROOGE_RUNTIME_CHART_DATASET_PATH", "runtime/chart_dataset.csv")).expanduser()
 
-    load_dotenv()
+    if not live:
+        load_dotenv()
     api_key = os.getenv("BINANCE_API_KEY")
     api_secret = os.getenv("BINANCE_API_SECRET")
     spot_execution_enabled = _env_flag("SCROOGE_SPOT_EXECUTION_ENABLED", False)

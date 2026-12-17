@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from core.runtime_db import append_ui_log_entry, list_portfolio_transactions
+from core.runtime_db import RuntimeDb, append_ui_log_entry, list_portfolio_transactions
 
 
 def _number(value: Any, *, decimals: int = 8) -> str:
@@ -291,7 +291,7 @@ def project_portfolio_transaction(
     transaction: dict[str, Any],
     *,
     settlement: dict[str, Any] | None = None,
-    path: Path | None = None,
+    path: RuntimeDb | None = None,
 ) -> bool:
     if transaction.get("spot_quote_leg") or transaction.get("spot_reserve_funding"):
         return False
@@ -345,7 +345,7 @@ def append_treasury_event(
     timestamp: str | None = None,
     source_ref: str | None = None,
     context: dict[str, Any] | None = None,
-    path: Path | None = None,
+    path: RuntimeDb | None = None,
 ) -> bool:
     resolved_timestamp = timestamp or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     resolved_source_ref = source_ref or f"treasury_event:{uuid.uuid4()}"

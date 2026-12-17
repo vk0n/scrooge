@@ -1088,7 +1088,7 @@ function ChartContent(): JSX.Element {
     let lastOverlayKey: string | null = null;
 
     const connect = (): void => {
-      const wsUrl = buildWebSocketUrl("/ws/status", { include_logs: "false" });
+      const wsUrl = buildWebSocketUrl("/ws/status");
       if (!wsUrl) {
         setWsConnected(false);
         return;

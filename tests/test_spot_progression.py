@@ -216,7 +216,7 @@ class ProgressiveSwingDomainTests(unittest.TestCase):
         plan = plan_treasury_accumulation(
             {
                 "opportunity": "buy",
-                "final_tranche_pct": 25,
+                "accumulation_tranche_pct": 25,
             },
             free_reserve_quote=40,
             current_price=5,
@@ -228,6 +228,16 @@ class ProgressiveSwingDomainTests(unittest.TestCase):
         self.assertTrue(plan["eligible"])
         self.assertEqual(plan["quote_to_spend"], 10)
         self.assertEqual(plan["quantity"], 2)
+
+    def test_accumulation_does_not_use_bargain_tranches(self):
+        plan = plan_treasury_accumulation(
+            {"opportunity": "buy", "base_tranche_pct": 10, "final_tranche_pct": 25},
+            free_reserve_quote=40,
+            current_price=5,
+        )
+
+        self.assertFalse(plan["eligible"])
+        self.assertEqual(plan["quantity"], 0)
 
     def test_accumulate_asset_buy_uses_the_level_specific_reserve_tranche(self):
         plan = plan_treasury_accumulation(
@@ -255,7 +265,7 @@ class ProgressiveSwingDomainTests(unittest.TestCase):
                 "level": 2,
                 "strategy_eligible": True,
                 "trading_objective": "accumulate_asset",
-                "final_tranche_pct": 25,
+                "accumulation_tranche_pct": 25,
                 "accumulation_level": 2,
                 "rolling_change_pct": -4,
                 "current_price": 5,
