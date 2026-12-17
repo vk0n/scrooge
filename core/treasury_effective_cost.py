@@ -47,13 +47,15 @@ def replay_treasury_target_costs(
     swing_ratchets = {row["swing_id"]: row for row in target_history["swings"]}
     events = []
     for row in transactions:
+        ratchet = manual_ratchets.get(row["transaction_id"], {})
+        reconciliation_role = row.get("reconciliation_role")
         if (
             row.get("status", "settled") != "settled"
             or row.get("source") == "binance_strategy"
             or row.get("capital_effect") == "none"
             or row.get("spot_quote_leg")
             or row.get("swing_id")
-            or row.get("reconciliation_role")
+            or (reconciliation_role and not (reconciliation_role == "duplicate-buy" and ratchet))
         ):
             continue
         kind = row["tx_type"]
@@ -65,7 +67,6 @@ def replay_treasury_target_costs(
             basis_delta = 0.0
         else:
             continue
-        ratchet = manual_ratchets.get(row["transaction_id"], {})
         events.append(_TargetEvent(
             at_ms=int(ratchet.get("applied_at_ms") or row["executed_at_ms"]),
             pair=_pair(row),

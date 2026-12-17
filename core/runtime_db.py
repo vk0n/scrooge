@@ -4685,19 +4685,23 @@ def apply_manual_spot_target_ratchet(
     transaction_id: str,
     *,
     path: Path | None = None,
+    cancelled_corrective_order_id: str | None = None,
+    confirm_sell_cancelled_unfilled: bool = False,
+    apply: bool = True,
 ) -> dict[str, Any] | None:
     """Move Target with one standalone manual Spot fill exactly once."""
     normalized_intent = str(intent_id or "").strip()
     normalized_transaction = str(transaction_id or "").strip()
     if not normalized_intent or not normalized_transaction:
         raise ValueError("Manual Spot Target ratchet requires intent and transaction identities.")
+    adopting_duplicate = cancelled_corrective_order_id is not None or confirm_sell_cancelled_unfilled
 
     with _connection(path) as connection:
         existing = connection.execute(
             "SELECT * FROM spot_manual_target_ratchets WHERE intent_id = ?",
             (normalized_intent,),
         ).fetchone()
-        if existing is not None:
+        if existing is not None and not adopting_duplicate:
             return {**_spot_manual_target_ratchet_from_row(existing), "idempotent_replay": True}
 
         intent = connection.execute(
@@ -4712,7 +4716,7 @@ def apply_manual_spot_target_ratchet(
         if (
             str(intent["source"]) != "manual"
             or intent["swing_id"] is not None
-            or bool(request.get("treasury_intake"))
+            or (bool(request.get("treasury_intake")) and not adopting_duplicate)
             or bool(request.get("inventory_repair_id"))
         ):
             return None
@@ -4740,6 +4744,57 @@ def apply_manual_spot_target_ratchet(
         settled_quantity = float(transaction["quantity"])
         if not math.isfinite(settled_quantity) or settled_quantity <= 0:
             raise ValueError("Manual Spot Target ratchet requires a positive settled quantity.")
+        if adopting_duplicate:
+            result = json.loads(intent["result_json"] or "{}")
+            reconciliation = result.get("reconciliation") or {}
+            duplicate = reconciliation.get("duplicate_fill") or {}
+            duplicate_id = str(duplicate.get("order_id") or "")
+            if (
+                intent["status"] != "filled"
+                or intent["side"] != "buy"
+                or not duplicate_id
+                or duplicate.get("status") != "FILLED"
+                or duplicate_id == str(intent["exchange_order_id"])
+                or duplicate_id != str(transaction["external_order_id"])
+                or normalized_transaction != f"spot-reconciliation:{normalized_intent}:duplicate-buy:{duplicate_id}"
+                or transaction_payload.get("reconciliation_role") != "duplicate-buy"
+                or not math.isclose(settled_quantity, float(duplicate["executed_quantity"]), rel_tol=0, abs_tol=1e-8)
+            ):
+                raise ValueError("The transaction is not the confirmed, registered duplicate BUY.")
+            commissions = transaction_payload.get("commissions") or {}
+            if commissions.get(intent["asset_symbol"]) or transaction["fee_asset"] == intent["asset_symbol"]:
+                raise ValueError("A duplicate BUY with a base-asset fee requires separate reconciliation.")
+            if existing is not None:
+                if (
+                    existing["transaction_id"] == normalized_transaction
+                    and reconciliation.get("duplicate_position_status") == "adopted"
+                    and reconciliation.get("cancelled_corrective_order_id") == cancelled_corrective_order_id
+                ):
+                    return {**_spot_manual_target_ratchet_from_row(existing), "idempotent_replay": True}
+                raise ValueError("The intent already has a different Target settlement.")
+            if reconciliation.get("duplicate_position_status") != "open":
+                raise ValueError("Only an open duplicate reconciliation can be adopted.")
+            prefix = f"spot-reconciliation:{normalized_intent}:corrective-sell:"
+            corrective = connection.execute(
+                "SELECT 1 FROM portfolio_transactions WHERE substr(transaction_id, 1, ?) = ? LIMIT 1",
+                (len(prefix), prefix),
+            ).fetchone()
+            quote_leg = connection.execute(
+                "SELECT * FROM portfolio_transactions WHERE transaction_id = ?",
+                (f"{normalized_transaction}:quote",),
+            ).fetchone()
+            if corrective is not None:
+                raise ValueError("A corrective SELL is already registered in the ledger.")
+            if (
+                quote_leg is None or quote_leg["status"] != "settled" or quote_leg["tx_type"] != "sell"
+                or quote_leg["account_key"] != intent["account_key"] or quote_leg["asset_symbol"] != intent["quote_symbol"]
+                or not math.isclose(
+                    float(quote_leg["quantity"]),
+                    float(transaction_payload["executed_quote_quantity"]) + float(commissions.get(intent["quote_symbol"]) or 0),
+                    rel_tol=0, abs_tol=1e-8,
+                )
+            ):
+                raise ValueError("The original quote debit is missing or does not match the duplicate BUY.")
         policy = connection.execute(
             """
             SELECT * FROM portfolio_asset_policies
@@ -4757,6 +4812,15 @@ def apply_manual_spot_target_ratchet(
         if next_target < 1e-12:
             next_target = 0.0
         now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+        if not apply:
+            return {
+                "transaction_id": normalized_transaction,
+                "previous_target_quantity": previous_target,
+                "settled_quantity": settled_quantity,
+                "target_delta_quantity": target_delta,
+                "next_target_quantity": next_target,
+                "idempotent_replay": False,
+            }
         connection.execute(
             """
             UPDATE portfolio_asset_policies
@@ -4793,6 +4857,17 @@ def apply_manual_spot_target_ratchet(
                 now_ms,
             ),
         )
+        if adopting_duplicate:
+            reconciliation.update({
+                "duplicate_position_status": "adopted",
+                "cancelled_corrective_order_id": cancelled_corrective_order_id,
+                "corrective_sell_confirmation": "operator" if confirm_sell_cancelled_unfilled else "binance",
+            })
+            result["reconciliation"] = reconciliation
+            connection.execute(
+                "UPDATE spot_order_intents SET result_json = ?, updated_at_ms = ? WHERE intent_id = ?",
+                (_json_text(result), now_ms, normalized_intent),
+            )
         saved = connection.execute(
             "SELECT * FROM spot_manual_target_ratchets WHERE intent_id = ?",
             (normalized_intent,),

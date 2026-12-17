@@ -143,6 +143,8 @@ The executor owns `stepSize`, `tickSize`, `minQty`, `maxQty`, and notional valid
 
 An intent in `uncertain` or `accounting_error` state must be reconciled by Binance client order ID. Never issue a replacement merely because the API response was lost.
 
+To keep an already registered duplicate BUY, use `python -m bot.spot_reconciliation adopt-duplicate-buy --intent-id ID --sell-order-id SELL_ID`. Cancel the corrective SELL on Binance first; the command verifies that it matched the duplicate quantity and had no fills. If the operator has already confirmed zero fills and cancellation, use `--confirm-sell-cancelled-unfilled` instead of the order ID to skip the Binance request. Preview first, then stop the bot before applying with `--apply` (before the subcommand). Adoption adds the existing BUY to Target and its Effective Cost without replaying the fill or changing Stack or cash. Do not use this command for a partially executed SELL.
+
 ### Historical Inventory Repairs
 
 The one-off fee audit and inventory repair commands have been retired. Historical repair fills and reclassifications still replay in the Ledger: the managed Stack excludes the recorded unmanaged surplus, while the cash legs retain the full confirmed amounts. Policy displays verified repair surplus separately from any unexplained custody difference. An unfinished legacy repair must be reconciled separately and cannot be submitted or settled as an ordinary Spot order.

@@ -1,3 +1,4 @@
+import json
 import logging
 import os
 import tempfile
@@ -8,14 +9,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 from api.services import portfolio_service
-from bot import spot_execution
+from bot import spot_execution, spot_reconciliation
 from bot.spot_execution import (
     SpotOrderAccountingError,
     SpotOrderExecutor,
     SpotOrderUncertainError,
     SpotOrderValidationError,
 )
-from bot.spot_reconciliation import register_corrective_sell, register_duplicate_buy
+from bot.spot_reconciliation import adopt_duplicate_buy, register_corrective_sell, register_duplicate_buy
 from core.runtime_db import (
     apply_spot_swing_cash_retention,
     append_spot_swing_execution,
@@ -622,6 +623,77 @@ class SpotExecutionTests(unittest.TestCase):
         self.assertAlmostEqual(holding_after["manual_realized_gain"], -1.0)
         self.assertEqual(intent["status"], "filled")
         self.assertEqual(intent["result"]["reconciliation"]["duplicate_position_status"], "closed")
+
+    def test_adopt_duplicate_buy_moves_target_once_without_rebooking_the_fill(self):
+        portfolio_service.create_portfolio_transaction({
+            "tx_type": "deposit", "asset_symbol": "USDT", "quote_symbol": "USDT",
+            "quantity": 100, "price": 1, "custody_location": "binance",
+        })
+        intent_id = "duplicate-intake"
+        create_spot_order_intent({
+            "intent_id": intent_id, "symbol": "BTCUSDT", "asset_symbol": "BTC", "side": "buy",
+            "requested_quantity": 0.25, "estimated_price": 100, "estimated_quote_value": 25,
+            "treasury_intake": True,
+        }, path=self.db_path)
+        duplicate = {
+            "status": "FILLED", "order_id": "43", "executed_quantity": 0.25,
+            "executed_quote_quantity": 25, "average_price": 100,
+            "executed_at_ms": 1_790_120_001_000, "commissions": {"BNB": 0.001},
+        }
+        update_spot_order_intent(intent_id, {
+            "status": "accounting_error", "exchange_order_id": "42", "result_json": duplicate,
+        }, path=self.db_path)
+        register_duplicate_buy(intent_id, expected_duplicate_order_id="43", path=self.db_path, apply=True)
+
+        before, _ = portfolio_service.load_portfolio_snapshot()
+        btc_before = next(row for row in before["holdings"] if row["asset_symbol"] == "BTC")
+        self.assertAlmostEqual(btc_before["effective_entry_cost"], 90)
+        self.assertAlmostEqual(btc_before["manual_entry_cost"], 92)
+        sell = {
+            "orderId": 44, "symbol": "BTCUSDT", "side": "SELL", "status": "CANCELED",
+            "origQty": "0.25000000", "executedQty": "0.00000000", "time": 1_790_120_002_000,
+        }
+        kwargs = {"expected_sell_order_id": "44", "path": self.db_path}
+        for invalid in ({"status": "NEW"}, {"executedQty": "0.1"}, {"origQty": "0.1"}, {"executedQty": None}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                adopt_duplicate_buy(intent_id, {**sell, **invalid}, **kwargs, apply=True)
+        preview = adopt_duplicate_buy(intent_id, sell, **kwargs, apply=False)
+        self.assertAlmostEqual(preview["previous_target_quantity"], 1)
+        self.assertAlmostEqual(preview["next_target_quantity"], 1.25)
+        self.assertEqual(load_spot_order_intent(intent_id, path=self.db_path)["result"]["reconciliation"][
+            "duplicate_position_status"
+        ], "open")
+
+        args = [
+            "spot_reconciliation", "--db-path", str(self.db_path), "--apply", "adopt-duplicate-buy",
+            "--intent-id", intent_id, "--confirm-sell-cancelled-unfilled",
+        ]
+        with (
+            patch("sys.argv", args),
+            patch.object(spot_reconciliation, "create_binance_client", side_effect=AssertionError("Binance called")),
+            patch("builtins.print") as output,
+        ):
+            spot_reconciliation.main()
+        report = json.loads(output.call_args.args[0])
+        self.assertEqual(report["corrective_sell_confirmation"], "operator")
+        self.assertIsNone(report["cancelled_corrective_order_id"])
+        replay = adopt_duplicate_buy(intent_id, path=self.db_path, confirm_sell_cancelled_unfilled=True, apply=True)
+        self.assertFalse(report["idempotent_replay"])
+        self.assertTrue(replay["idempotent_replay"])
+        with self.assertRaisesRegex(ValueError, "adopted"):
+            register_corrective_sell(intent_id, {}, path=self.db_path, apply=True)
+        with self.assertRaisesRegex(ValueError, "already resolved"):
+            register_duplicate_buy(intent_id, expected_duplicate_order_id="43", path=self.db_path, apply=True)
+
+        after, _ = portfolio_service.load_portfolio_snapshot()
+        btc_after = next(row for row in after["holdings"] if row["asset_symbol"] == "BTC")
+        self.assertAlmostEqual(btc_after["target_quantity"], 1.25)
+        self.assertAlmostEqual(btc_after["effective_entry_cost"], 92)
+        for field in ("quantity", "manual_entry_cost", "manual_realized_gain"):
+            self.assertAlmostEqual(btc_after[field], btc_before[field])
+        for field in ("vault_reserve", "vault_reserve_committed", "invested_capital", "total_gain"):
+            self.assertAlmostEqual(after["summary"][field], before["summary"][field])
+        self.assertEqual(after["transaction_count"], before["transaction_count"])
 
     def test_manual_buy_increases_target_by_net_received_asset_once(self):
         preview = self._preview_and_queue("buy", 0.25)
