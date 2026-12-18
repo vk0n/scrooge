@@ -5,6 +5,7 @@ from typing import Any
 
 from services.command_service import enqueue_control_command
 from services.portfolio_service import get_spot_order_intent
+from core.fee_fuel import FUEL_COMMAND, is_fee_fuel_order
 from core.runtime_db import reserve_spot_order_intent, update_spot_order_intent
 
 
@@ -64,7 +65,7 @@ def queue_spot_order_intent(intent_id: str, *, requested_by: str) -> dict[str, A
 
     try:
         command = enqueue_control_command(
-            action="spot_order",
+            action=FUEL_COMMAND if is_fee_fuel_order(intent) else "spot_order",
             requested_by=requested_by,
             payload={"intent_id": intent_id},
             command_id=command_id,

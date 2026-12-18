@@ -10,6 +10,7 @@ from services.auth_service import request_auth_actor
 from services.portfolio_service import (
     create_bargain_close_preview,
     create_custody_transfer,
+    create_fee_fuel_preview,
     create_portfolio_transaction,
     create_spot_order_preview,
     get_spot_order_intent,
@@ -89,6 +90,10 @@ class SpotOrderPreviewRequest(BaseModel):
 
 class BargainClosePreviewRequest(BaseModel):
     use_protected_cash: bool = False
+
+
+class FeeFuelPreviewRequest(BaseModel):
+    budget_quote: float = Field(gt=0, allow_inf_nan=False)
 
 
 class SpotOrderExecuteRequest(BaseModel):
@@ -286,6 +291,16 @@ def preview_spot_order(data: SpotOrderPreviewRequest) -> dict[str, object]:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except OSError as exc:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)) from exc
+
+
+@router.post("/fee-fuel/preview")
+def preview_fee_fuel(data: FeeFuelPreviewRequest) -> dict[str, object]:
+    try:
+        return create_fee_fuel_preview(data.budget_quote)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
 @router.get("/spot-orders/{intent_id}")

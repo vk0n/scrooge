@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Any, Callable
 from bot.event_log import emit_event, get_technical_logger
 from core.engine import sanitize_trade_for_history
+from core.fee_fuel import FUEL_COMMAND
 from core.time_utils import utc_now_iso, utc_now_text, utc_text_from_timestamp
 
 try:
@@ -31,6 +32,7 @@ SUPPORTED_ACTIONS = {
     "update_sl",
     "update_tp",
     "spot_order",
+    FUEL_COMMAND,
     "treasury_transfer",
 }
 TRADE_TIMESTAMP_FORMAT = "%Y-%m-%d %H:%M:%S"
@@ -578,7 +580,7 @@ def process_pending_commands(
                             save_state_fn(state)
 
                     message = "Manual close submitted; awaiting exchange confirmation."
-            elif action == "spot_order":
+            elif action in {"spot_order", FUEL_COMMAND}:
                 if execute_spot_order_fn is None:
                     raise ValueError("Spot-order executor is not configured")
                 intent_id = str(command_payload.get("intent_id") or "").strip()
@@ -660,9 +662,10 @@ def process_pending_commands(
                 ts=utc_now_text(TRADE_TIMESTAMP_FORMAT),
                 level="warning",
                 persist_ui=True,
-                ledger_scope="treasury" if action in {"spot_order", "treasury_transfer"} else "trades",
+                ledger_scope="treasury" if action in {"spot_order", FUEL_COMMAND, "treasury_transfer"} else "trades",
                 ledger_source_ref=(
-                    f"spot_order:{command_payload.get('intent_id')}:failed" if action == "spot_order" else None
+                    f"spot_order:{command_payload.get('intent_id')}:failed"
+                    if action in {"spot_order", FUEL_COMMAND} else None
                 ),
                 action=action,
                 reason=str(exc),

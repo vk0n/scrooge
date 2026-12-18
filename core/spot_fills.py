@@ -76,6 +76,17 @@ def execution_summary(client: Any, symbol: str, order: dict[str, Any]) -> dict[s
                     "executed_at_ms": int(trade_time) if trade_time is not None else None,
                 }
             )
+    recorded_commissions = [(finite_float(trade.get("commission")), trade.get("commissionAsset")) for trade in trades]
+    commission_details_complete = (
+        bool(fills)
+        and executed_quantity > 0
+        and math.isclose(weighted_quantity, executed_quantity, rel_tol=1e-9, abs_tol=1e-12)
+        and all(amount == 0 or (amount is not None and amount > 0 and asset) for amount, asset in recorded_commissions)
+    )
+    exchange_executed_at_ms = max(
+        (fill["executed_at_ms"] for fill in fills if fill["executed_at_ms"] is not None),
+        default=int(latest_time_ms) if latest_time_ms is not None else None,
+    )
     if weighted_quantity > 0:
         executed_quantity = weighted_quantity
         executed_quote = weighted_quote
@@ -107,5 +118,7 @@ def execution_summary(client: Any, symbol: str, order: dict[str, Any]) -> dict[s
         "fee_asset": fee_asset,
         "commissions": commissions,
         "fills": fills,
+        "commission_details_complete": commission_details_complete,
+        "exchange_executed_at_ms": exchange_executed_at_ms,
         "executed_at_ms": int(latest_time_ms) if latest_time_ms is not None else int(datetime.now(UTC).timestamp() * 1000),
     }

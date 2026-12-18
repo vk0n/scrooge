@@ -25,6 +25,7 @@ _PROJECT_ROOT = _project_root()
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.append(str(_PROJECT_ROOT))
 
+from core.fee_fuel import FUEL_PURPOSE, parse_budget, project_fuel, spendable_for_fuel  # noqa: E402
 from core.runtime_db import (  # noqa: E402
     append_portfolio_transaction,
     consume_portfolio_retained_cash,
@@ -47,6 +48,7 @@ from core.runtime_db import (  # noqa: E402
     load_portfolio_target_history,
     load_runtime_state_snapshot,
     runtime_db_path,
+    runtime_db_transaction,
     upsert_portfolio_cash_policy,
     upsert_portfolio_asset_policy,
     upsert_portfolio_daily_snapshot,
@@ -828,8 +830,12 @@ def _summary_from_holdings(
     realized_bargain_cash_gain: float,
     open_swings: list[dict[str, Any]],
     economics_by_swing: dict[str, dict[str, Any]],
+    fee_fuel: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    total_value = sum(_as_float(holding.get("market_value")) or 0.0 for holding in holdings)
+    fuel_value = (fee_fuel or {}).get("book_value_quote", 0.0)
+    fuel_manual_fees = (fee_fuel or {}).get("manual_fees_quote", 0.0)
+    fuel_fees = fuel_manual_fees + (fee_fuel or {}).get("strategy_fees_quote", 0.0)
+    total_value = sum(_as_float(holding.get("market_value")) or 0.0 for holding in holdings) + fuel_value
     total_gain = total_value - invested_capital
     dry_powder = sum(
         _as_float(holding.get("market_value")) or 0.0
@@ -871,7 +877,7 @@ def _summary_from_holdings(
         + realized_bargain_cash_gain
         + reserve_deployment_pnl
     )
-    hodl_component_gain = total_gain - bargains_total_gain - realized_manual_gain
+    hodl_component_gain = total_gain - bargains_total_gain - realized_manual_gain + fuel_fees
     asset_market_and_open_gain = (
         asset_total_gain - held_asset_cash_gain - realized_manual_gain
     )
@@ -923,7 +929,7 @@ def _summary_from_holdings(
         "other_treasury_gain": other_treasury_gain,
         "hodl_gain": hodl_gain,
         "strategy_vs_hodl": (
-            total_gain - hodl_gain - realized_manual_gain if hodl_gain is not None else None
+            total_gain - hodl_gain - realized_manual_gain + fuel_manual_fees if hodl_gain is not None else None
         ),
         "unrealized_pnl": total_gain,
         "unrealized_pnl_pct": (total_gain / invested_capital) * 100 if invested_capital > 0 else None,
@@ -1470,15 +1476,19 @@ def _portfolio_timeline(
     )
 
 
+def _portfolio_ledger_and_fuel() -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    with runtime_db_transaction() as db:
+        transactions = list_portfolio_transactions(
+            account_key=DEFAULT_ACCOUNT_KEY, newest_first=False, include_record_timestamps=True, path=db,
+        )
+        return transactions, project_fuel(db, account_key=DEFAULT_ACCOUNT_KEY)
+
+
 def load_portfolio_snapshot(*, transaction_offset: int = 0) -> tuple[dict[str, Any], list[str]]:
     normalized_offset = max(0, int(transaction_offset))
-    transactions = list_portfolio_transactions(
-        account_key=DEFAULT_ACCOUNT_KEY, newest_first=False, include_record_timestamps=True,
-    )
+    transactions, fee_fuel = _portfolio_ledger_and_fuel()
     if backfill_spot_quote_legs(transactions):
-        transactions = list_portfolio_transactions(
-            account_key=DEFAULT_ACCOUNT_KEY, newest_first=False, include_record_timestamps=True,
-        )
+        transactions, fee_fuel = _portfolio_ledger_and_fuel()
     holdings, warnings = _derive_holdings(transactions)
     _attach_asset_policies(holdings)
     _attach_spot_signal_changes(holdings)
@@ -1526,7 +1536,13 @@ def load_portfolio_snapshot(*, transaction_offset: int = 0) -> tuple[dict[str, A
         realized_bargain_cash_gain=realized_bargain_cash_gain,
         open_swings=open_swings,
         economics_by_swing=economics_by_swing,
+        fee_fuel=fee_fuel,
     )
+    summary["spot_fee_fuel"] = fee_fuel
+    if fee_fuel["book_value_quote"] > 0 and summary["total_value"] > 0:
+        for holding in holdings:
+            if holding["market_value"] is not None:
+                holding["allocation_pct"] = holding["market_value"] / summary["total_value"] * 100
     summary["holdings_pnl"] = _manual_target_market_gain(owner_positions, holdings)
     summary["open_swing_count"] = len(open_swings)
     summary["closed_swing_count"] = len(closed_swings)
@@ -2153,6 +2169,41 @@ def _create_spot_order_intent_preview(
 def create_spot_order_preview(payload: dict[str, Any]) -> dict[str, Any]:
     """Create a user-confirmed manual intent; public payloads cannot impersonate strategy orders."""
     return _create_spot_order_intent_preview(payload, source="manual")
+
+
+def create_fee_fuel_preview(budget_quote: float) -> dict[str, Any]:
+    if not _spot_execution_enabled():
+        raise ValueError("Real Spot execution is disabled by the safety switch.")
+    budget = parse_budget(budget_quote)
+    portfolio, _ = load_portfolio_snapshot()
+    if portfolio["summary"]["spot_fee_fuel"]["started_at_ms"] is None:
+        raise ValueError("BNB fee accounting has not been initialized by the live bot.")
+    exchange = portfolio["exchange"]
+    if not exchange.get("is_balance_verified") or exchange.get("can_trade") is not True:
+        raise ValueError("A fresh, trade-enabled Binance Spot balance is required.")
+    spendable = spendable_for_fuel(portfolio, exchange.get("usdt_free"))
+    if budget > spendable:
+        raise ValueError(f"Only ${spendable:,.2f} USDT is spendable for BNB fee fuel.")
+    price, _, _ = _fetch_market_price("BNB", "USDT")
+    if price is None or price <= 0:
+        raise ValueError("A current BNB price is required for the preview.")
+    intent_id = uuid.uuid4().hex
+    return create_spot_order_intent({
+        "intent_id": intent_id,
+        "client_order_id": f"scr{intent_id}",
+        "account_key": DEFAULT_ACCOUNT_KEY,
+        "source": "manual",
+        "symbol": "BNBUSDT",
+        "asset_symbol": "BNB",
+        "quote_symbol": "USDT",
+        "side": "buy",
+        "estimated_price": price,
+        "requested_quantity": float(budget) / price,
+        "estimated_quote_value": float(budget),
+        "available_quote_quantity": float(spendable),
+        "order_purpose": FUEL_PURPOSE,
+        "fee_fuel_budget_quote": str(budget),
+    })
 
 
 def create_bargain_close_preview(

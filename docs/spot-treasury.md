@@ -121,7 +121,15 @@ Protected Cash is owner-controlled. It can be moved between Protected and Spenda
 
 Confirmed Spot orders create both asset and quote accounting legs. A BUY debits USDT; a SELL credits USDT. Manual Binance trades change cash and Target but do not count as new external Invested Capital. Treasury deposits and withdrawals are external capital flows. This distinction keeps Total Gain from treating an internal exchange trade as a fresh contribution.
 
-The overview keeps actual Treasury accounting separate from its benchmarks. Total Treasure is current asset value plus managed cash, while Total Gain remains Total Treasure less owner Invested Capital. In the overview and asset cards, Holdings shows the market gain on the manually funded part of Target at its manual cost basis, Manual shows realized standalone manual-sale PnL, and Bargains contains the strategy result. Its four parts are closed asset gains or shortfalls marked at the current price, net cash from closed Bargains, reserve accumulation PnL (current value less deployed cash), and open Bargain PnL.
+The overview keeps actual Treasury accounting separate from its benchmarks. Total Treasure is current asset value plus managed cash and unused Spot fee fuel at book cost. Total Gain remains Total Treasure less owner Invested Capital. In the overview and asset cards, Holdings shows the market gain on the manually funded part of Target at its manual cost basis, Manual shows realized standalone manual-sale PnL, and Bargains contains the strategy result. Its four parts are closed asset gains or shortfalls marked at the current price, net cash from closed Bargains, reserve accumulation PnL (current value less deployed cash), and open Bargain PnL.
+
+### BNB Fee Fuel
+
+The first live startup with Spot execution enabled sets a durable UTC tracking boundary. Existing BNB on Binance stays unmanaged; no historical fills or snapshots are rewritten. Before the first confirmed top-up, observed BNB fees are reported as untracked quantities, not as zero-cost fills.
+
+A top-up is a separately confirmed BNB/USDT market buy with a USDT budget. The worker rechecks managed Spendable Cash and actual Binance funds. The cash debit and net BNB received are recorded together as a conversion, with no holding, target, or external capital movement. Unused fuel is valued at weighted-average acquisition cost, not market price.
+
+Confirmed BNB fees on orders executed through Scrooge consume tracked fuel once per exchange trade ID. Gain Composition includes the book cost in Holdings+Fees, and the reserve's BNB Fee Fuel details list it separately as Fees. Bargain Cash PnL, Committed Cash, and order rules remain unchanged. Scrooge vs HODL excludes manual fee costs. Uncovered fees remain visible as untracked BNB and are not assigned a USDT cost.
 
 An asset's Total Gain is the mark of its current Stack plus settled net sale proceeds, less the starting and subsequent acquisition costs. It counts each base trade once, including buys and sells belonging to open Bargains; quote ledger legs and the explanatory PnL components are not added again. Internal custody moves carry basis without generating a gain; withdrawals from Treasury remove the basis that leaves. Fees in the base or quote currency are reflected through net inventory or net cash respectively. Third-currency fees are not converted here.
 

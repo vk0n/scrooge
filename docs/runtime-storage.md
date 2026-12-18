@@ -120,7 +120,7 @@ Automatic strategy actions cannot spend Protected Cash. Manual BUYs and manual l
 - The bot-side executor owns `stepSize`, `tickSize`, quantity/notional bounds, current balances, and final policy protection.
 - Manual and strategy requests converge on the same executor and settlement path.
 - Intent quantity is a request; accounting quantity and price always come from confirmed fills.
-- Native fee amount and fee asset are preserved. Third-asset fees such as BNB remain unpriced unless reliable historical conversion data exists.
+- Native fee amount and fee asset are preserved. Spot BNB fuel is priced only against confirmed top-ups after the durable tracking boundary. Other third-asset fees and untracked BNB do not receive an inferred cost.
 - Every intent transition is appended to `spot_order_status_events`.
 - Stable intent, action, execution, and client-order identities make retries idempotent.
 

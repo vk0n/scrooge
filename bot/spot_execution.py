@@ -9,6 +9,15 @@ from pathlib import Path
 from typing import Any
 
 from bot.spot_account import normalize_spot_account_snapshot
+from core.fee_fuel import (
+    FUEL_ACCOUNT,
+    FUEL_EXPENSE_SOURCE,
+    is_fee_fuel_order,
+    parse_budget,
+    record_order_fees,
+    record_top_up,
+    spendable_for_fuel,
+)
 from core.runtime_db import (
     apply_manual_spot_target_ratchet,
     apply_spot_accumulation_target_ratchet,
@@ -23,6 +32,7 @@ from core.runtime_db import (
     list_spot_swing_executions,
     load_spot_order_intent,
     load_spot_swing,
+    runtime_db_transaction,
     save_exchange_account_snapshot,
     update_spot_order_intent,
 )
@@ -30,6 +40,7 @@ from core.spot_accounting import ensure_spot_quote_leg
 from core.spot_fills import execution_summary as _execution_summary
 from core.spot_fills import finite_float as _as_float
 from core.spot_execution_rules import (
+    as_decimal,
     format_decimal as _format_decimal,
     validate_strategy_order_candidate as _validate_strategy_candidate,
 )
@@ -213,7 +224,7 @@ class SpotOrderExecutor:
     def _submit(
         self,
         intent: dict[str, Any],
-        quantity: Decimal,
+        order_amount: Decimal,
         *,
         limit_price: Decimal | None = None,
     ) -> dict[str, Any]:
@@ -221,11 +232,12 @@ class SpotOrderExecutor:
             "symbol": intent["symbol"],
             "side": intent["side"].upper(),
             "type": "LIMIT" if limit_price is not None else "MARKET",
-            "quantity": _format_decimal(quantity),
             "newClientOrderId": intent["client_order_id"],
             "newOrderRespType": "FULL",
             "recvWindow": 5000,
         }
+        amount_field = "quoteOrderQty" if is_fee_fuel_order(intent) else "quantity"
+        params[amount_field] = _format_decimal(order_amount)
         if limit_price is not None:
             params["timeInForce"] = "FOK"
             params["price"] = _format_decimal(limit_price)
@@ -291,6 +303,8 @@ class SpotOrderExecutor:
             raise ValueError("Binance symbol base asset does not match the Treasury intent.")
         if str(symbol_info.get("quoteAsset") or "").upper() != intent["quote_symbol"]:
             raise ValueError("Binance symbol quote asset does not match the Treasury intent.")
+        if is_fee_fuel_order(intent):
+            return self._validate_fee_fuel(intent, symbol_info, balances), None, None
         minimum_opening_price = _as_float(request.get("minimum_opening_price_exclusive"))
         maximum_opening_price = _as_float(request.get("maximum_opening_price_exclusive"))
         quantity, limit_price = _validate_strategy_candidate(
@@ -416,6 +430,45 @@ class SpotOrderExecutor:
                 }, limit_price
         return quantity, None, limit_price
 
+    def _validate_fee_fuel(self, intent: dict[str, Any], symbol_info: dict[str, Any], balances: dict) -> Decimal:
+        request = intent["request"]
+        if (
+            intent["account_key"] != FUEL_ACCOUNT or intent["source"] != "manual" or intent["swing_id"]
+            or (intent["symbol"], intent["asset_symbol"], intent["quote_symbol"], intent["side"])
+            != ("BNBUSDT", "BNB", "USDT", "buy")
+            or request.get("treasury_intake") or request.get("use_protected_cash")
+        ):
+            raise ValueError("Fee fuel must be a standalone BNB/USDT buy from Spendable Cash.")
+        budget = parse_budget(request.get("fee_fuel_budget_quote"))
+        if symbol_info.get("quoteOrderQtyMarketAllowed") is not True:
+            raise ValueError("Binance does not allow quote-budget market orders for BNB/USDT.")
+        for rule in symbol_info.get("filters", []):
+            if not isinstance(rule, dict):
+                continue
+            applies_min = (
+                (rule.get("filterType") == "MIN_NOTIONAL" and rule.get("applyToMarket"))
+                or (rule.get("filterType") == "NOTIONAL" and rule.get("applyMinToMarket"))
+            )
+            minimum = as_decimal(rule.get("minNotional"))
+            if applies_min and minimum is not None and budget < minimum:
+                raise ValueError(f"BNB top-up is below the Binance minimum of {_format_decimal(minimum)} USDT.")
+
+        unresolved = list_spot_order_intents(
+            statuses={"processing", "validated", "submitted", "accepted", "uncertain",
+                      "fill_confirmed", "accounting_error", "accounting_updated"},
+            path=self.db_path,
+        )
+        if any(is_fee_fuel_order(item) and item["intent_id"] != intent["intent_id"] for item in unresolved):
+            raise ValueError("A prior BNB top-up is unresolved. Reconcile it before trying again.")
+        from api.services.portfolio_service import load_portfolio_snapshot
+
+        portfolio, _ = load_portfolio_snapshot()
+        if portfolio["summary"]["spot_fee_fuel"]["started_at_ms"] is None:
+            raise ValueError("BNB fee fuel tracking is not active.")
+        if budget > spendable_for_fuel(portfolio, balances.get("USDT", {}).get("free")):
+            raise ValueError("BNB top-up exceeds current Spendable Cash. Preview it again.")
+        return budget
+
     def _recover_order(self, intent: dict[str, Any]) -> dict[str, Any]:
         try:
             order = self.client.get_order(
@@ -493,6 +546,23 @@ class SpotOrderExecutor:
         return summary
 
     def _settle_confirmed_fill(self, intent: dict[str, Any], summary: dict[str, Any]) -> dict[str, Any]:
+        fee_fuel = is_fee_fuel_order(intent)
+        if fee_fuel and not summary.get("commission_details_complete"):
+            # Recovery can fetch the original fills, but never places a replacement order.
+            try:
+                recovered_summary = _execution_summary(self.client, intent["symbol"], self._recover_order(intent))
+                if not recovered_summary.get("commission_details_complete"):
+                    raise ValueError("Binance did not return all commissions for this BNB top-up.")
+                if recovered_summary.get("order_id") != summary.get("order_id"):
+                    raise ValueError("Recovered BNB top-up does not match the confirmed order.")
+            except Exception as exc:
+                self._safe_error_state(
+                    intent["intent_id"],
+                    {"status": "accounting_error", "error": str(exc)[:350], "result_json": summary},
+                    expected_statuses={"fill_confirmed", "accounting_error", "accounting_updated"},
+                )
+                raise SpotOrderAccountingError("BNB top-up fees are not confirmed; recover settlement only.") from exc
+            summary = recovered_summary
         if intent.get("swing_id"):
             swing = load_spot_swing(intent["swing_id"], path=self.db_path)
             if swing is None:
@@ -545,6 +615,18 @@ class SpotOrderExecutor:
             "treasury_intake": bool(request.get("treasury_intake")),
             "ledger_projection_deferred": True,
         }
+        if fee_fuel:
+            transaction.update({
+                "tx_type": "withdraw",
+                "asset_symbol": "USDT",
+                "quantity": executed_quote + quote_fee,
+                "price": 1.0,
+                "source": FUEL_EXPENSE_SOURCE,
+                "capital_effect": "none",
+                "fee_fuel_bnb_received": ledger_quantity,
+                "note": "Converted Spendable Cash to BNB fee fuel.",
+                "ledger_projection_deferred": False,
+            })
         protected_use = None
         cash_retention = None
         target_ratchet = None
@@ -552,14 +634,20 @@ class SpotOrderExecutor:
         manual_target_ratchet = None
         swing_economics = None
         try:
-            existing = list_portfolio_transactions(account_key=intent["account_key"], path=self.db_path)
-            persisted_transaction = next(
-                (item for item in existing if item.get("transaction_id") == transaction_id),
-                None,
-            )
-            if persisted_transaction is None:
-                persisted_transaction = append_portfolio_transaction(transaction, path=self.db_path)
-            ensure_spot_quote_leg(persisted_transaction, path=self.db_path)
+            if fee_fuel:
+                record_top_up(intent, summary, transaction, path=self.db_path)
+                persisted_transaction = transaction
+            else:
+                with runtime_db_transaction(self.db_path, write=True) as db:
+                    existing = list_portfolio_transactions(account_key=intent["account_key"], path=db)
+                    persisted_transaction = next(
+                        (item for item in existing if item.get("transaction_id") == transaction_id),
+                        None,
+                    )
+                    if persisted_transaction is None:
+                        persisted_transaction = append_portfolio_transaction(transaction, path=db)
+                    ensure_spot_quote_leg(persisted_transaction, path=db)
+                    record_order_fees(db, intent, summary)
 
             validation = summary.get("protected_cash_validation")
             if (
@@ -607,6 +695,7 @@ class SpotOrderExecutor:
                 intent["source"] == "manual"
                 and not intent.get("swing_id")
                 and not bool(request.get("treasury_intake"))
+                and not fee_fuel
             ):
                 manual_target_ratchet = apply_manual_spot_target_ratchet(
                     intent["intent_id"],
@@ -691,7 +780,7 @@ class SpotOrderExecutor:
                 )
             project_portfolio_transaction(
                 persisted_transaction,
-                settlement={
+                settlement=None if fee_fuel else {
                     "protected_cash_use": protected_use,
                     "cash_retention": cash_retention,
                     "target_ratchet": target_ratchet,
@@ -730,6 +819,7 @@ class SpotOrderExecutor:
             "reason": intent.get("reason") if isinstance(intent.get("reason"), dict) else {},
             "strategy_action_type": request.get("strategy_action_type"),
             "treasury_intake": bool(request.get("treasury_intake")),
+            **({"fee_fuel_bnb_received": ledger_quantity} if fee_fuel else {}),
             "protected_cash_used": (
                 float(protected_use["consumed_quote"])
                 if protected_use is not None
@@ -798,7 +888,7 @@ class SpotOrderExecutor:
                         "Another worker already claimed this Spot order intent."
                     )
                 try:
-                    quantity, protected_cash_validation, limit_price = (
+                    order_amount, protected_cash_validation, limit_price = (
                         self._validate_for_submission(intent)
                     )
                     if protected_cash_validation is not None:
@@ -819,7 +909,7 @@ class SpotOrderExecutor:
                     expected_statuses={"processing", "validated"},
                     path=self.db_path,
                 )
-                order = self._submit(intent, quantity, limit_price=limit_price)
+                order = self._submit(intent, order_amount, limit_price=limit_price)
                 order_may_exist = True
                 exchange_order_id = str(order.get("orderId")) if order.get("orderId") is not None else None
                 update_spot_order_intent(

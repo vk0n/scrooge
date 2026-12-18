@@ -16,6 +16,7 @@ from bot.spot_execution import (
     SpotOrderUncertainError,
     SpotOrderValidationError,
 )
+from core.fee_fuel import start_tracking
 from core.runtime_db import (
     apply_spot_swing_cash_retention,
     append_spot_swing_execution,
@@ -202,6 +203,100 @@ class SpotExecutionTests(unittest.TestCase):
             path=self.db_path,
         )
         return preview
+
+    def _fee_fuel_cash(self):
+        self.enterContext(patch.object(
+            portfolio_service, "_fetch_market_price",
+            side_effect=lambda asset, quote: (1.0 if asset == "USDT" else 100.0, None, "2026-09-23 10:00:00"),
+        ))
+        start_tracking(self.db_path)
+        portfolio_service.create_portfolio_transaction({
+            "tx_type": "deposit", "asset_symbol": "USDT", "quote_symbol": "USDT",
+            "quantity": 100, "price": 1, "custody_location": "binance",
+        })
+        save_exchange_account_snapshot({
+            "captured_at_ms": int(time.time() * 1000), "can_trade": True,
+            "balances": [
+                {"asset_symbol": "USDT", "free": 200, "locked": 0},
+                {"asset_symbol": "BNB", "free": 1, "locked": 0},
+            ],
+        })
+
+    def test_confirmed_fee_fuel_top_up_and_consumption_do_not_double_count(self):
+        class FuelClient(FakeSpotExecutionClient):
+            def get_symbol_info(self, symbol):
+                return {**super().get_symbol_info(symbol), "quoteOrderQtyMarketAllowed": True}
+
+            def create_order(self, **params):
+                self.order_params = params
+                self.create_calls += 1
+                return {
+                    "symbol": "BNBUSDT", "orderId": 42, "clientOrderId": params["newClientOrderId"],
+                    "transactTime": self.executed_at_ms, "status": "FILLED", "executedQty": "0.1",
+                    "cummulativeQuoteQty": "59.5",
+                    "fills": [{"tradeId": 77, "qty": "0.1", "price": "595",
+                               "commission": "0.001", "commissionAsset": "BNB"}],
+                }
+
+        self._fee_fuel_cash()
+        before, _ = portfolio_service.load_portfolio_snapshot()
+        self.assertEqual(before["summary"]["spot_fee_fuel"]["quantity_bnb"], 0)
+        preview = portfolio_service.create_fee_fuel_preview(60)
+        intent_id = preview["intent_id"]
+        reserve_spot_order_intent(intent_id, command_id=intent_id, path=self.db_path)
+        client = FuelClient(usdt_free=200, executed_at_ms=int(time.time() * 1000))
+        executor = SpotOrderExecutor(client, logger=logging.getLogger(__name__), db_path=self.db_path)
+        with patch.object(spot_execution, "project_portfolio_transaction", side_effect=OSError("ledger unavailable")):
+            with self.assertRaises(SpotOrderAccountingError):
+                executor.execute(intent_id)
+        result = executor.execute(intent_id)
+        executor.execute(intent_id)
+        after, _ = portfolio_service.load_portfolio_snapshot()
+        fuel = after["summary"]["spot_fee_fuel"]
+
+        self.assertEqual(client.create_calls, 1)
+        self.assertEqual(client.order_params["quoteOrderQty"], "60")
+        self.assertNotIn("quantity", client.order_params)
+        self.assertAlmostEqual(result["fee_fuel_bnb_received"], 0.099)
+        self.assertAlmostEqual(fuel["quantity_bnb"], 0.099)
+        self.assertEqual(fuel["book_value_quote"], 59.5)
+        self.assertEqual(after["summary"]["vault_reserve_spendable"], 40.5)
+        self.assertEqual(after["summary"]["total_gain"], before["summary"]["total_gain"])
+        self.assertNotIn("BNB", {row["asset_symbol"] for row in after["holdings"]})
+        self.assertNotIn("BNB", {row["asset_symbol"] for row in list_portfolio_asset_policies(path=self.db_path)})
+
+        trade = self._preview_and_queue("buy", 0.10)
+        trade_client = FakeSpotExecutionClient(
+            usdt_free=140.5, commission_amount=0.0099, commission_asset="BNB",
+            executed_at_ms=client.executed_at_ms + 1,
+        )
+        trade_executor = SpotOrderExecutor(trade_client, logger=logging.getLogger(__name__), db_path=self.db_path)
+        trade_executor.execute(trade["intent_id"])
+        trade_executor.execute(trade["intent_id"])
+        after_trade, _ = portfolio_service.load_portfolio_snapshot()
+        fuel = after_trade["summary"]["spot_fee_fuel"]
+        self.assertAlmostEqual(fuel["quantity_bnb"], 0.0891)
+        self.assertAlmostEqual(fuel["manual_fees_quote"], 5.95)
+        self.assertAlmostEqual(after_trade["summary"]["total_gain"], before["summary"]["total_gain"] - 5.95)
+        self.assertAlmostEqual(after_trade["summary"]["strategy_vs_hodl"], before["summary"]["strategy_vs_hodl"])
+        self.assertEqual(after_trade["summary"]["vault_reserve_spendable"], 30.5)
+
+    def test_fee_fuel_preview_and_execution_require_managed_spendable_cash(self):
+        self._fee_fuel_cash()
+        with self.assertRaisesRegex(ValueError, "spendable"):
+            portfolio_service.create_fee_fuel_preview(120)
+        preview = portfolio_service.create_fee_fuel_preview(60)
+        intent_id = preview["intent_id"]
+        reserve_spot_order_intent(intent_id, command_id=intent_id, path=self.db_path)
+        portfolio_service.transfer_portfolio_retained_cash({"direction": "to_retained", "quantity": 50})
+        client = FakeSpotExecutionClient(usdt_free=200)
+        with patch.object(client, "get_symbol_info", return_value={
+            "status": "TRADING", "baseAsset": "BNB", "quoteAsset": "USDT", "quoteOrderQtyMarketAllowed": True,
+        }):
+            executor = SpotOrderExecutor(client, logger=logging.getLogger(__name__), db_path=self.db_path)
+            with self.assertRaisesRegex(SpotOrderValidationError, "Spendable Cash"):
+                executor.execute(intent_id)
+        self.assertEqual(client.create_calls, 0)
 
     def test_retired_inventory_repair_cannot_run_as_an_ordinary_spot_order(self):
         client = FakeSpotExecutionClient()

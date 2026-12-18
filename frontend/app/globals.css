@@ -4234,6 +4234,10 @@ button.treasury-summary-card-swings:focus-visible,
   justify-content: start;
 }
 
+.treasury-page-shell {
+  --treasury-fee-fuel-color: #bc9c69;
+}
+
 .treasury-cash-card {
   border-color: rgba(99, 135, 179, 0.52);
   background:
@@ -4246,7 +4250,7 @@ button.treasury-summary-card-swings:focus-visible,
 }
 
 .treasury-holding-toggle.treasury-cash-toggle {
-  grid-template-columns: minmax(0, 1fr) minmax(13rem, 0.65fr) 1rem;
+  grid-template-columns: minmax(8rem, 0.9fr) minmax(0, 4fr) 1rem;
   min-height: 2.8rem;
 }
 
@@ -4263,11 +4267,6 @@ button.treasury-summary-card-swings:focus-visible,
   gap: 0.32rem 0.65rem;
 }
 
-.treasury-cash-title .treasury-share {
-  justify-self: auto;
-}
-
-.treasury-cash-title-label,
 .treasury-cash-quick-balances small,
 .treasury-cash-free-split span,
 .treasury-cash-bucket-caption {
@@ -4277,7 +4276,7 @@ button.treasury-summary-card-swings:focus-visible,
 
 .treasury-cash-quick-balances {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 0.7rem;
   font-variant-numeric: tabular-nums;
 }
@@ -4297,7 +4296,6 @@ button.treasury-summary-card-swings:focus-visible,
 
 .treasury-cash-breakdown {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
   gap: 0.5rem;
 }
 
@@ -4363,20 +4361,30 @@ button.treasury-summary-card-swings:focus-visible,
   transform: rotate(225deg);
 }
 
-.treasury-cash-breakdown:has(.treasury-cash-commitments[open]) > .treasury-cash-bucket-free {
-  align-self: start;
-}
-
 .treasury-cash-commitments-content {
   border-top: 1px solid rgba(106, 124, 150, 0.22);
   padding-top: 0.45rem;
 }
 
+.treasury-cash-fees {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+
 .treasury-cash-commitments-list {
   display: grid;
-  gap: 0.32rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.32rem 1.4rem;
   margin: 0;
   font-size: 0.78rem;
+}
+
+.treasury-cash-commitments-list > div {
+  padding: 0.18rem 0;
+  border-bottom: 1px solid rgba(106, 124, 150, 0.13);
 }
 
 .treasury-cash-commitments-list > div,
@@ -4410,10 +4418,6 @@ button.treasury-summary-card-swings:focus-visible,
 
 .treasury-cash-protected-value {
   color: #d9bd79;
-}
-
-.treasury-cash-activity-pnl strong {
-  white-space: nowrap;
 }
 
 .treasury-cash-actions {
@@ -4454,6 +4458,7 @@ button.treasury-summary-card-swings:focus-visible,
 
   .treasury-cash-quick-balances {
     grid-column: 1;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .treasury-cash-toggle .treasury-holding-chevron {
@@ -4467,7 +4472,7 @@ button.treasury-summary-card-swings:focus-visible,
     padding: 0.36rem 0 0;
   }
 
-  .treasury-cash-breakdown {
+  .treasury-cash-commitments-list {
     grid-template-columns: minmax(0, 1fr);
   }
 

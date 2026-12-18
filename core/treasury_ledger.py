@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from core.fee_fuel import FUEL_EXPENSE_SOURCE
 from core.runtime_db import RuntimeDb, append_ui_log_entry, list_portfolio_transactions
 
 
@@ -237,6 +238,10 @@ def treasury_transaction_presentation(transaction: dict[str, Any]) -> tuple[str,
     price = transaction.get("price")
     source = str(transaction.get("source") or "manual").strip().lower()
     venue_prefix = "Binance Spot " if source.startswith("binance_") else ""
+
+    if source == FUEL_EXPENSE_SOURCE:
+        received = _number(transaction.get("fee_fuel_bnb_received"))
+        return "treasury_fee_fuel", "negative", f"Spent {quantity} USDT to top up {received} BNB for Spot fees."
 
     if transaction.get("inventory_repair_reclassification"):
         return (

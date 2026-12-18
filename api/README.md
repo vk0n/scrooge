@@ -67,6 +67,7 @@ An `uncertain` or `accounting_error` intent must be reconciled by Binance client
 - `POST /api/portfolio/cash-policy/release` - release Protected Cash.
 - `POST /api/portfolio/cash-policy/transfer` - move cash between Protected and Spendable.
 - `POST /api/portfolio/spot-orders/preview` - validate a manual Spot request.
+- `POST /api/portfolio/fee-fuel/preview` - prepare a Spendable-funded BNB top-up using an explicit USDT budget.
 - `GET /api/portfolio/spot-orders/{intent_id}` - inspect durable intent state.
 - `POST /api/portfolio/spot-orders/{intent_id}/execute` - requires `CONFIRM_SPOT_ORDER`.
 - `POST /api/portfolio/office-transfers` - optional confirmed Treasury/Futures USDT transfer.

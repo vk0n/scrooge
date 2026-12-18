@@ -8,6 +8,8 @@ from typing import Any
 
 import redis
 
+from core.fee_fuel import FUEL_COMMAND
+
 
 REDIS_HOST = os.getenv("SCROOGE_REDIS_HOST", "redis")
 REDIS_PORT = int(os.getenv("SCROOGE_REDIS_PORT", "6379"))
@@ -26,6 +28,7 @@ SUPPORTED_ACTIONS = {
     "update_sl",
     "update_tp",
     "spot_order",
+    FUEL_COMMAND,
     "treasury_transfer",
 }
 
@@ -143,7 +146,7 @@ def get_command_status(command_id: str) -> dict[str, Any] | None:
             age_seconds = (datetime.now(UTC) - reference_ts.astimezone(UTC)).total_seconds()
             stale_after_seconds = (
                 SPOT_ORDER_COMMAND_STALE_AFTER_SECONDS
-                if payload.get("action") in {"spot_order", "treasury_transfer"}
+                if payload.get("action") in {"spot_order", FUEL_COMMAND, "treasury_transfer"}
                 else COMMAND_STALE_AFTER_SECONDS
             )
             if age_seconds >= stale_after_seconds:

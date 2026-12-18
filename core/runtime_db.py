@@ -30,8 +30,8 @@ DEFAULT_DB_FILENAME = "scrooge.sqlite3"
 RuntimeDb = Path | sqlite3.Connection
 TIMESTAMP_FORMAT = "%Y-%m-%d %H:%M:%S"
 STATE_SNAPSHOT_KEY = "current"
-RUNTIME_DB_SCHEMA_VERSION = 24
-RUNTIME_DB_SCHEMA_DESCRIPTION = "Index Ledger pages by their effective timestamp"
+RUNTIME_DB_SCHEMA_VERSION = 25
+RUNTIME_DB_SCHEMA_DESCRIPTION = "Add Spot fee fuel accounting"
 
 
 class RuntimeDbError(OSError):
@@ -643,6 +643,27 @@ def _ensure_schema(connection: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_spot_order_intents_created
         ON spot_order_intents(created_at_ms DESC);
 
+        CREATE TABLE IF NOT EXISTS spot_fee_fuel_tracking (
+            account_key TEXT PRIMARY KEY REFERENCES portfolio_accounts(account_key),
+            started_at_ms INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS spot_fee_fuel_events (
+            account_key TEXT NOT NULL REFERENCES spot_fee_fuel_tracking(account_key),
+            event_id TEXT NOT NULL,
+            occurred_at_ms INTEGER NOT NULL,
+            kind TEXT NOT NULL CHECK (kind IN ('top_up', 'fee')),
+            source TEXT NOT NULL CHECK (source IN ('manual', 'strategy')),
+            market TEXT NOT NULL,
+            quantity_bnb TEXT NOT NULL,
+            cost_quote TEXT,
+            intent_id TEXT NOT NULL REFERENCES spot_order_intents(intent_id),
+            PRIMARY KEY (account_key, event_id)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_spot_fee_fuel_timeline
+        ON spot_fee_fuel_events(account_key, occurred_at_ms, kind, event_id);
+
         CREATE TABLE IF NOT EXISTS spot_order_status_events (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             intent_id TEXT NOT NULL,
@@ -1194,6 +1215,15 @@ def read_runtime_db(path: RuntimeDb | None = None) -> Iterator[sqlite3.Connectio
     with closing(sqlite3.connect(f"{uri}?mode=ro", uri=True)) as connection:
         connection.row_factory = sqlite3.Row
         connection.execute("BEGIN")
+        yield connection
+
+
+@contextmanager
+def runtime_db_transaction(path: Path | None = None, *, write: bool = False) -> Iterator[sqlite3.Connection]:
+    """Share a SQLite snapshot or atomically persist several related runtime records."""
+    with _connection(path) as connection:
+        connection.commit()  # _ensure_schema may have started a transaction.
+        connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
         yield connection
 
 

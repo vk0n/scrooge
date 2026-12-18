@@ -43,6 +43,7 @@ from core.indicator_inputs import normalize_indicator_inputs
 from core.binance_retry import create_binance_client
 from core.runtime_db import bootstrap_runtime_db, runtime_artifact_dir, runtime_db_path, runtime_state_snapshot_exists
 from core.runtime_lock import acquire_runtime_lock
+from core.fee_fuel import start_tracking as start_spot_fee_fuel_tracking
 from core.treasury_strategy_config import treasury_strategy_config_from_mapping
 from core.time_utils import utc_now_text
 
@@ -578,6 +579,8 @@ if __name__ == "__main__":
         # Load or create state
         state = load_state()
         db_path = runtime_db_path()
+        if spot_execution_enabled:
+            start_spot_fee_fuel_tracking(db_path)
         if not runtime_state_snapshot_exists(db_path):
             save_state(state)
             technical_logger.info("state_initialized path=%s", db_path)

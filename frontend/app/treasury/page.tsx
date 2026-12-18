@@ -6,6 +6,19 @@ import AuthGate from "../../components/AuthGate";
 import { fetchApi } from "../../lib/api";
 import { formatDateTimeEu } from "../../lib/datetime";
 
+type SpotFeeFuel = {
+  started_at_ms: number | null;
+  quantity_bnb: number;
+  book_value_quote: number;
+  manual_fees_quote: number;
+  strategy_fees_quote: number;
+  untracked_fees_bnb: number;
+};
+
+function trackedFeeCost(fuel?: SpotFeeFuel): number {
+  return (fuel?.manual_fees_quote ?? 0) + (fuel?.strategy_fees_quote ?? 0);
+}
+
 type PortfolioSummary = {
   total_value: number;
   total_value_day_change: number | null;
@@ -25,6 +38,7 @@ type PortfolioSummary = {
   unrealized_pnl: number;
   unrealized_pnl_pct: number | null;
   vault_reserve: number;
+  spot_fee_fuel?: SpotFeeFuel;
   vault_reserve_pct: number | null;
   dry_powder: number;
   dry_powder_pct: number | null;
@@ -147,6 +161,7 @@ type ControlCommandStatus = {
   result?: {
     order_id?: string;
     executed_quantity?: number;
+    fee_fuel_bnb_received?: number;
     executed_quote_quantity?: number;
     average_price?: number;
   };
@@ -588,12 +603,12 @@ function formatCurrency(value: number | null | undefined, maximumFractionDigits 
   return `$${formatNumber(value, maximumFractionDigits)}`;
 }
 
-function formatSignedCurrency(value: number | null | undefined): string {
+function formatSignedCurrency(value: number | null | undefined, maximumFractionDigits = 2): string {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     return "Awaiting Price";
   }
   const sign = value > 0 ? "+" : value < 0 ? "-" : "";
-  return `${sign}$${formatNumber(Math.abs(value), 2)}`;
+  return `${sign}$${formatNumber(Math.abs(value), maximumFractionDigits)}`;
 }
 
 function BargainGainComponents({
@@ -1543,6 +1558,7 @@ function SpotOrderPanel({
   assetSymbol,
   quoteSymbol = "USDT",
   treasuryIntake = false,
+  feeFuel = false,
   exchange,
   summary,
   onExecuted,
@@ -1551,6 +1567,7 @@ function SpotOrderPanel({
   assetSymbol?: string;
   quoteSymbol?: string;
   treasuryIntake?: boolean;
+  feeFuel?: boolean;
   exchange: PortfolioExchange | null;
   summary: PortfolioSummary;
   onExecuted: () => Promise<void>;
@@ -1559,6 +1576,7 @@ function SpotOrderPanel({
   const resolvedQuote = holding?.quote_symbol ?? quoteSymbol;
   const [tradeSide, setTradeSide] = useState<"buy" | "sell" | null>(null);
   const side = tradeSide ?? "buy";
+  const buyOnly = treasuryIntake || feeFuel;
   const formId = useId();
   const quantityInput = useRef<HTMLInputElement>(null);
   const [quantity, setQuantity] = useState<string>("");
@@ -1567,7 +1585,8 @@ function SpotOrderPanel({
   const [busy, setBusy] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [useProtectedCash, setUseProtectedCash] = useState<boolean>(false);
-  const executionReady = Boolean(exchange?.spot_execution_enabled && exchange?.is_balance_verified && exchange?.can_trade);
+  const executionReady = Boolean(exchange?.spot_execution_enabled && exchange?.is_balance_verified && exchange?.can_trade
+    && (!feeFuel || summary.spot_fee_fuel?.started_at_ms != null));
   const canChooseSell = Boolean(holding && holding.binance_quantity > 1e-8
     && (!executionReady || holding.exchange_binance_free_quantity > 1e-8));
   const previewContext = JSON.stringify([
@@ -1603,22 +1622,25 @@ function SpotOrderPanel({
 
   async function requestPreview(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
-    if ((!treasuryIntake && tradeSide === null) || busy || !executionReady || (side === "sell" && !canChooseSell)) return;
+    if ((!buyOnly && tradeSide === null) || busy || !executionReady || (side === "sell" && !canChooseSell)) return;
     setBusy(true);
     setError(null);
     setStage("Checking policy and Binance inventory...");
     try {
-      const result = await fetchApi<SpotOrderIntent>("/api/portfolio/spot-orders/preview", {
-        method: "POST",
-        body: {
-          asset_symbol: resolvedAsset,
-          quote_symbol: resolvedQuote,
-          side,
-          quantity: asNumber(quantity),
-          treasury_intake: treasuryIntake,
-          use_protected_cash: side === "buy" && useProtectedCash,
+      const result = await fetchApi<SpotOrderIntent>(
+        feeFuel ? "/api/portfolio/fee-fuel/preview" : "/api/portfolio/spot-orders/preview",
+        {
+          method: "POST",
+          body: feeFuel ? { budget_quote: asNumber(quantity) } : {
+            asset_symbol: resolvedAsset,
+            quote_symbol: resolvedQuote,
+            side,
+            quantity: asNumber(quantity),
+            treasury_intake: treasuryIntake,
+            use_protected_cash: side === "buy" && useProtectedCash,
+          },
         },
-      });
+      );
       setPrepared({ order: result, context: previewContext });
       setStage("Preview ready. No order has been sent.");
     } catch (previewError) {
@@ -1635,7 +1657,9 @@ function SpotOrderPanel({
       return;
     }
     const confirmed = window.confirm(
-      `Send a REAL Binance Spot ${preview.side.toUpperCase()} for ${formatNumber(preview.requested_quantity, 8)} ${preview.asset_symbol}?\n\nEstimated value: ${formatCurrency(preview.estimated_quote_value)}\nThis action may execute immediately and cannot be undone.`
+      feeFuel
+        ? `Buy BNB for Spot fees using up to ${formatCurrency(preview.estimated_quote_value)} of Spendable Cash on Binance?`
+        : `Send a REAL Binance Spot ${preview.side.toUpperCase()} for ${formatNumber(preview.requested_quantity, 8)} ${preview.asset_symbol}?\n\nEstimated value: ${formatCurrency(preview.estimated_quote_value)}\nThis action may execute immediately and cannot be undone.`
     );
     if (!confirmed) {
       return;
@@ -1654,7 +1678,7 @@ function SpotOrderPanel({
       if (command.status !== "completed") {
         throw new Error(command.message || "Binance Spot order failed.");
       }
-      const executedQuantity = command.result?.executed_quantity;
+      const executedQuantity = feeFuel ? command.result?.fee_fuel_bnb_received : command.result?.executed_quantity;
       setStage(
         typeof executedQuantity === "number"
           ? `Filled ${formatNumber(executedQuantity, 8)} ${preview.asset_symbol}. Treasury Ledger updated.`
@@ -1672,10 +1696,10 @@ function SpotOrderPanel({
 
   return (
     <section
-      className={`treasury-spot-order-panel${treasuryIntake ? " treasury-spot-order-panel-intake" : ""}`}
+      className={`treasury-spot-order-panel${buyOnly ? " treasury-spot-order-panel-intake" : ""}`}
       aria-label={`Trade ${resolvedAsset || "a new treasure"} on Binance`}
     >
-      {!treasuryIntake ? (
+      {!buyOnly ? (
         <header className="treasury-asset-trade-bar">
           <div className="treasury-asset-trade-label">
             <h3>Manual Trade</h3>
@@ -1698,20 +1722,23 @@ function SpotOrderPanel({
           </div>
         </header>
       ) : null}
-      <div id={formId} className="treasury-spot-order-content" hidden={!treasuryIntake && tradeSide === null}>
+      <div id={formId} className="treasury-spot-order-content" hidden={!buyOnly && tradeSide === null}>
         {!executionReady ? (
           <p className="treasury-spot-order-lock">
-            {!exchange?.is_balance_verified ? "A fresh Binance Spot snapshot is required." : "Binance Spot trading is unavailable."}
+            {feeFuel && summary.spot_fee_fuel?.started_at_ms == null
+              ? "Fee fuel tracking is not active on the live bot."
+              : !exchange?.is_balance_verified ? "A fresh Binance Spot snapshot is required." : "Binance Spot trading is unavailable."}
           </p>
         ) : null}
         <form className="treasury-spot-order-form" onSubmit={(event) => void requestPreview(event)}>
           <label className="dialog-user-field">
-            Quantity ({resolvedAsset || "Coin"})
+            {feeFuel ? "Budget (USDT)" : `Quantity (${resolvedAsset || "Coin"})`}
             <input
               ref={quantityInput}
               type="number"
-              min="0.00000001"
-              step="any"
+              min={feeFuel ? "0.01" : "0.00000001"}
+              max={feeFuel ? summary.vault_reserve_spendable : undefined}
+              step={feeFuel ? "0.01" : "any"}
               value={quantity}
               onChange={(event) => {
                 setQuantity(event.target.value);
@@ -1726,11 +1753,12 @@ function SpotOrderPanel({
           <button
             type="submit"
             className="dialog-user-btn"
-            disabled={busy || !executionReady || !resolvedAsset || (side === "sell" && !canChooseSell)}
+            disabled={busy || !executionReady || !resolvedAsset || (side === "sell" && !canChooseSell)
+              || (feeFuel && summary.vault_reserve_spendable < 0.01)}
           >
-            {busy ? "Please wait..." : side === "sell" ? "Preview Sell" : "Preview Buy"}
+            {busy ? "Please wait..." : feeFuel ? "Preview Top-Up" : side === "sell" ? "Preview Sell" : "Preview Buy"}
           </button>
-          {side === "buy" && summary.vault_reserve_retained > 0 ? (
+          {!feeFuel && side === "buy" && summary.vault_reserve_retained > 0 ? (
             <label className="treasury-protected-cash-option treasury-spot-protected-option">
               <input
                 type="checkbox"
@@ -1751,7 +1779,7 @@ function SpotOrderPanel({
           {side === "buy" ? (
             <>
               <span>Spendable Reserve <strong>{formatCurrency(summary.vault_reserve_spendable)}</strong></span>
-              <span>Binance Free <strong>{formatCurrency(exchange?.is_balance_verified ? exchange.usdt_free : null)}</strong></span>
+              {!feeFuel ? <span>Binance Free <strong>{formatCurrency(exchange?.is_balance_verified ? exchange.usdt_free : null)}</strong></span> : null}
             </>
           ) : holding ? (
             <span>Binance Free <strong>{exchange?.is_balance_verified
@@ -1765,16 +1793,20 @@ function SpotOrderPanel({
           <section className={`treasury-spot-order-preview treasury-spot-order-preview-${preview.side}`}>
             <header>
               <span>REAL ORDER PREVIEW</span>
-              <strong>{preview.side.toUpperCase()} {formatNumber(preview.requested_quantity, 8)} {preview.asset_symbol}</strong>
+              <strong>{feeFuel ? "BNB Fee Fuel" : `${preview.side.toUpperCase()} ${formatNumber(preview.requested_quantity, 8)} ${preview.asset_symbol}`}</strong>
             </header>
             <div>
               <span>Estimated Price <strong>{formatCurrency(preview.estimated_price, 6)}</strong></span>
-              <span>Estimated Value <strong>{formatCurrency(preview.estimated_quote_value)}</strong></span>
+              <span>{feeFuel ? "USDT Budget" : "Estimated Value"} <strong>{formatCurrency(preview.estimated_quote_value)}</strong></span>
               {(preview.request?.estimated_protected_cash_required ?? 0) > 0 ? (
                 <span>Protected Cash <strong>{formatCurrency(preview.request?.estimated_protected_cash_required)}</strong></span>
               ) : null}
-              <span>Projected Holding <strong>{formatNumber(preview.projected_holding_quantity, 8)} {preview.asset_symbol}</strong></span>
-              {treasuryIntake ? (
+              {feeFuel ? (
+                <span>Estimated BNB · Before Fees <strong>{formatNumber(preview.requested_quantity, 8)} BNB</strong></span>
+              ) : (
+                <span>Projected Holding <strong>{formatNumber(preview.projected_holding_quantity, 8)} {preview.asset_symbol}</strong></span>
+              )}
+              {feeFuel ? null : treasuryIntake ? (
                 <span>Initial Policy <strong>100% protected · Accumulate Cash</strong></span>
               ) : preview.request?.projected_target_quantity !== null
                 && preview.request?.projected_target_quantity !== undefined ? (
@@ -1784,7 +1816,7 @@ function SpotOrderPanel({
               )}
             </div>
             <button type="button" className="dialog-user-btn treasury-spot-execute-btn" disabled={busy || !executionReady} onClick={() => void executeOrder()}>
-              {busy ? "Executing..." : `Confirm Real ${preview.side === "buy" ? "Buy" : "Sell"}`}
+              {busy ? "Executing..." : feeFuel ? "Confirm BNB Buy" : `Confirm Real ${preview.side === "buy" ? "Buy" : "Sell"}`}
             </button>
           </section>
         ) : null}
@@ -2758,14 +2790,7 @@ function AssetLedger({
         >
           <span>{cashReserve ? "Cash Activity" : "Activity"}</span>
           <span>
-            {cashReserve ? (
-              <span className="treasury-cash-activity-pnl">
-                Bargain Cash PnL{" "}
-                <strong className={signedToneClass(summary.realized_bargain_cash_gain, "")}>
-                  {formatSignedCurrency(summary.realized_bargain_cash_gain)}
-                </strong>
-              </span>
-            ) : filter === "open"
+            {filter === "open"
               ? `${ledger?.entry_count ?? holding.open_bargain_count} open`
               : ledger
               ? `${count} ${count === 1 ? "entry" : "entries"}`
@@ -2843,7 +2868,8 @@ function AssetLedger({
               }
               const transaction = entry.transaction;
               const isCashEntry = typeof entry.free_cash_delta === "number";
-              const cashLabel = transaction.office_transfer_direction === "to_office"
+              const cashLabel = transaction.source === "binance_fee_fuel" ? "BNB fee fuel top-up"
+                : transaction.office_transfer_direction === "to_office"
                 ? "Transferred to Futures Office"
                 : transaction.office_transfer_direction === "from_office"
                   ? "Received from Futures Office"
@@ -3014,6 +3040,12 @@ function UsdtReserveCard({
 }: HoldingCardProps): JSX.Element {
   const [expanded, setExpanded] = useState(false);
   const cardRef = useRef<HTMLElement>(null);
+  const bnbTotal = exchange?.is_balance_verified
+    ? exchange.balances?.find((balance) => balance.asset_symbol === "BNB")?.total ?? 0
+    : null;
+  const bnbLabel = bnbTotal === null ? "—" : `${formatNumber(bnbTotal, 8)} BNB`;
+  const fuel = summary.spot_fee_fuel;
+  const fees = -trackedFeeCost(fuel);
   const refreshKey = [
     holding.quantity,
     holding.invested_capital,
@@ -3045,18 +3077,21 @@ function UsdtReserveCard({
         <button type="button" className="treasury-holding-toggle treasury-cash-toggle"
           aria-expanded={expanded} aria-controls="treasury-cash-details" onClick={() => setExpanded((current) => !current)}>
           <span className="treasury-cash-title">
-            <span className="treasury-coin">USDT</span>
-            <span className="treasury-cash-title-label">Vault Reserve</span>
-            {holding.allocation_pct === null ? null : (
-              <span className="treasury-share">{formatPercent(holding.allocation_pct)}</span>
-            )}
+            <span className="treasury-coin">Vault Reserve</span>
           </span>
           <span className="treasury-cash-quick-balances">
-            <span><small>Total</small><strong>{formatCurrency(summary.vault_reserve)}</strong></span>
+            <span><small>USDT Total</small><strong>{formatCurrency(holding.market_value)}</strong></span>
+            <span><small>BNB Spot Total</small><strong>{bnbLabel}</strong></span>
             <span>
               <small>Spendable</small>
               <strong className={signedToneClass(summary.vault_reserve_spendable, "")}>
                 {formatCurrency(summary.vault_reserve_spendable)}
+              </strong>
+            </span>
+            <span>
+              <small>Bargain Cash PnL</small>
+              <strong className={signedToneClass(summary.realized_bargain_cash_gain, "")}>
+                {formatSignedCurrency(summary.realized_bargain_cash_gain)}
               </strong>
             </span>
           </span>
@@ -3071,6 +3106,27 @@ function UsdtReserveCard({
           onUpdated={onPortfolioUpdated}
           onExecuted={onReload}
         />
+        <details className="treasury-cash-bucket treasury-cash-commitments">
+          <summary>
+            <span className="treasury-cash-bucket-heading">
+              <span>BNB Fee Fuel</span>
+              <strong>{formatNumber(fuel?.quantity_bnb ?? 0, 8)} BNB</strong>
+              <span className="treasury-asset-panel-chevron" aria-hidden="true" />
+            </span>
+            <span className="treasury-cash-bucket-caption">Tracked at cost · {formatCurrency(fuel?.book_value_quote ?? 0)}</span>
+          </summary>
+          <div className="treasury-cash-commitments-content treasury-cash-fees">
+            <span>Fees</span>
+            <strong className={signedToneClass(fees, "")}>{formatSignedCurrency(fees, 4)}</strong>
+          </div>
+          {fuel && fuel.untracked_fees_bnb > 0 ? (
+            <p className="treasury-policy-note">Untracked fees: {formatNumber(fuel.untracked_fees_bnb, 8)} BNB</p>
+          ) : null}
+          {fuel && bnbTotal !== null && fuel.quantity_bnb - bnbTotal > 1e-8 ? (
+            <p className="treasury-policy-note">Binance Spot holds less BNB than the tracked fuel balance.</p>
+          ) : null}
+          <SpotOrderPanel assetSymbol="BNB" feeFuel exchange={exchange} summary={summary} onExecuted={onReload} />
+        </details>
         {expanded ? (
           <>
             <AssetLedger holding={holding} summary={summary} refreshKey={refreshKey}
@@ -3391,14 +3447,19 @@ export default function TreasuryPage(): JSX.Element {
   const cashAllocationPct = (summary?.total_value ?? 0) > 0
     ? ((summary?.dry_powder ?? 0) / (summary?.total_value ?? 1)) * 100
     : 0;
+  const fuel = summary?.spot_fee_fuel;
+  const fuelValue = fuel?.book_value_quote ?? 0;
+  const fuelAllocationPct = (summary?.total_value ?? 0) > 0 ? (fuelValue / (summary?.total_value ?? 1)) * 100 : 0;
+  const holdingsWithFees = summary?.holdings_pnl == null ? null : summary.holdings_pnl - trackedFeeCost(fuel);
   let allocationCursor = 0;
   const allocationStops = allocationHoldings.map((holding, index) => {
     const start = allocationCursor;
-    allocationCursor = index === allocationHoldings.length - 1
+    allocationCursor = index === allocationHoldings.length - 1 && fuelValue === 0
       ? 100
       : allocationCursor + (holding.allocation_pct ?? 0);
     return `${ALLOCATION_COLORS[index % ALLOCATION_COLORS.length]} ${start}% ${allocationCursor}%`;
   });
+  if (fuelValue > 0) allocationStops.push(`var(--treasury-fee-fuel-color) ${allocationCursor}% 100%`);
   const allocationGradient = allocationStops.length
     ? `conic-gradient(${allocationStops.join(", ")})`
     : "conic-gradient(#273140 0% 100%)";
@@ -3469,6 +3530,7 @@ export default function TreasuryPage(): JSX.Element {
                 <span className="treasury-summary-breakdown treasury-composition-values">
                   <span><small>Assets if sold now</small><strong>{formatCurrency(summary?.assets_at_market ?? 0)}</strong></span>
                   <span><small>Cash</small><strong>{formatCurrency(summary?.dry_powder ?? 0)}</strong></span>
+                  {fuelValue > 0 ? <span><small>Fee Fuel at Cost</small><strong>{formatCurrency(fuelValue)}</strong></span> : null}
                 </span>
                 <span className="treasury-summary-card-footer treasury-composition-share">
                   <span>
@@ -3479,6 +3541,7 @@ export default function TreasuryPage(): JSX.Element {
                     <strong>{formatPercent(cashAllocationPct)}</strong>
                     <small>in cash</small>
                   </span>
+                  {fuelValue > 0 ? <span><strong>{formatPercent(fuelAllocationPct)}</strong><small>in fee fuel</small></span> : null}
                 </span>
               </>}
             />
@@ -3501,9 +3564,9 @@ export default function TreasuryPage(): JSX.Element {
                 <span className="treasury-summary-label">Gain Composition</span>
                 <span className="treasury-summary-breakdown treasury-summary-gain-breakdown">
                   <span>
-                    <small>Holdings</small>
-                    <strong className={signedToneClass(summary?.holdings_pnl, "")}>
-                      {formatSignedCurrency(summary?.holdings_pnl)}
+                    <small>Holdings+Fees</small>
+                    <strong className={signedToneClass(holdingsWithFees, "")}>
+                      {formatSignedCurrency(holdingsWithFees)}
                     </strong>
                   </span>
                   <span>
@@ -3638,7 +3701,7 @@ export default function TreasuryPage(): JSX.Element {
                     <span>Top 3</span>
                   </div>
                 </div>
-                {allocationHoldings.length ? <ol className="treasury-allocation-legend">
+                {allocationHoldings.length || fuelValue > 0 ? <ol className="treasury-allocation-legend">
                   {allocationHoldings.map((holding, index) => (
                     <li key={`${holding.asset_symbol}-${holding.quote_symbol}`}>
                       <span
@@ -3651,6 +3714,14 @@ export default function TreasuryPage(): JSX.Element {
                       <small>{formatCurrency(holding.market_value)}</small>
                     </li>
                   ))}
+                  {fuelValue > 0 ? (
+                    <li>
+                      <span className="treasury-allocation-swatch" style={{ backgroundColor: "var(--treasury-fee-fuel-color)" }} aria-hidden="true" />
+                      <strong>Fee Fuel</strong>
+                      <span>{formatPercent(fuelAllocationPct)}</span>
+                      <small>{formatCurrency(fuelValue)}</small>
+                    </li>
+                  ) : null}
                 </ol> : <p className="treasury-allocation-empty">Add treasure to draw the map.</p>}
               </div>
               <footer className="treasury-allocation-foot">

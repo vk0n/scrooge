@@ -17,6 +17,7 @@ if "redis" not in sys.modules:
     sys.modules["redis"] = redis_stub
 
 from services import portfolio_service, spot_order_service
+from core.fee_fuel import FUEL_COMMAND, start_tracking
 from core.runtime_db import save_exchange_account_snapshot
 
 
@@ -89,6 +90,24 @@ class SpotOrderServiceTests(unittest.TestCase):
         with patch.dict(os.environ, {"SCROOGE_SPOT_EXECUTION_ENABLED": "0"}):
             with self.assertRaisesRegex(ValueError, "safety switch"):
                 spot_order_service.queue_spot_order_intent(preview["intent_id"], requested_by="tester")
+
+    def test_fee_fuel_preview_queues_a_dedicated_command_only_once(self):
+        start_tracking(self.db_path)
+        with patch.object(
+            portfolio_service, "_fetch_market_price",
+            side_effect=lambda asset, quote: (1.0 if asset == "USDT" else 100.0, None, "2026-09-23 10:00:00"),
+        ):
+            portfolio_service.create_portfolio_transaction({
+                "tx_type": "deposit", "asset_symbol": "USDT", "quantity": 20, "price": 1,
+                "custody_location": "binance",
+            })
+            preview = portfolio_service.create_fee_fuel_preview(15)
+        with patch.object(spot_order_service, "enqueue_control_command", return_value={}) as enqueue:
+            spot_order_service.queue_spot_order_intent(preview["intent_id"], requested_by="tester")
+            retry = spot_order_service.queue_spot_order_intent(preview["intent_id"], requested_by="tester")
+        self.assertEqual(enqueue.call_count, 1)
+        self.assertEqual(enqueue.call_args.kwargs["action"], FUEL_COMMAND)
+        self.assertTrue(retry["idempotent_replay"])
 
 
 if __name__ == "__main__":
