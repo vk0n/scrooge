@@ -614,11 +614,11 @@ def _swing_economics_by_id(
     }
 
 
-def _reserved_quote_for_open_swings(
+def _reserved_quote_by_asset(
     swings: list[dict[str, Any]],
     economics_by_swing: dict[str, dict[str, Any]],
-) -> float:
-    committed = 0.0
+) -> dict[str, float]:
+    reserved_by_asset: dict[str, float] = {}
     for swing in swings:
         if swing.get("status") == "closed" or swing.get("origin_side") != "sell":
             continue
@@ -631,8 +631,10 @@ def _reserved_quote_for_open_swings(
             - (_as_float(economics.get("closing_quote_quantity")) or 0.0)
             - quote_fees
         )
-        committed += max(0.0, net_quote)
-    return committed
+        if net_quote > 0:
+            asset = str(swing["asset_symbol"])
+            reserved_by_asset[asset] = reserved_by_asset.get(asset, 0.0) + net_quote
+    return reserved_by_asset
 
 
 def _attach_asset_performance(
@@ -885,10 +887,9 @@ def _summary_from_holdings(
         if hodl_prices_complete
         else None
     )
-    committed_reserve = min(
-        dry_powder,
-        _reserved_quote_for_open_swings(open_swings, economics_by_swing),
-    )
+    reserved_by_asset = _reserved_quote_by_asset(open_swings, economics_by_swing)
+    total_reserved_quote = sum(reserved_by_asset.values())
+    committed_reserve = min(dry_powder, total_reserved_quote)
     available_reserve = max(0.0, dry_powder - committed_reserve)
     cash_policy = load_portfolio_cash_policy(account_key=DEFAULT_ACCOUNT_KEY)
     retention_pct = min(100.0, max(0.0, _as_float(cash_policy.get("free_cash_retention_pct")) or 0.0))
@@ -932,6 +933,11 @@ def _summary_from_holdings(
         "dry_powder_pct": (dry_powder / total_value) * 100 if total_value > 0 else None,
         "vault_reserve_available": available_reserve,
         "vault_reserve_committed": committed_reserve,
+        "vault_reserve_commitments_by_asset": [
+            {"asset_symbol": asset, "reserved_quote": amount}
+            for asset, amount in sorted(reserved_by_asset.items(), key=lambda item: (-item[1], item[0]))
+        ],
+        "vault_reserve_commitment_shortfall": max(0.0, total_reserved_quote - dry_powder),
         "vault_reserve_retained": retained_reserve,
         "vault_reserve_retained_accrued": accrued_retained,
         "vault_reserve_spendable": spendable_reserve,

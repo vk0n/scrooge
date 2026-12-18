@@ -534,6 +534,10 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         self.assertEqual(snapshot["summary"]["unrealized_pnl"], 10)
         self.assertEqual(snapshot["summary"]["dry_powder"], 25)
         self.assertEqual(snapshot["summary"]["vault_reserve_committed"], 25)
+        self.assertEqual(snapshot["summary"]["vault_reserve_commitments_by_asset"], [
+            {"asset_symbol": "BTC", "reserved_quote": 25},
+        ])
+        self.assertEqual(snapshot["summary"]["vault_reserve_commitment_shortfall"], 0)
         self.assertEqual(snapshot["summary"]["vault_reserve_available"], 0)
         self.assertEqual(snapshot["summary"]["assets_at_market"], 75)
         self.assertEqual(snapshot["summary"]["asset_total_gain"], 10)
@@ -592,6 +596,7 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         self.assertEqual(closed["summary"]["unrealized_pnl"], 12.5)
         self.assertEqual(closed["summary"]["dry_powder"], 2.5)
         self.assertEqual(closed["summary"]["vault_reserve_committed"], 0)
+        self.assertEqual(closed["summary"]["vault_reserve_commitments_by_asset"], [])
         self.assertEqual(closed["summary"]["vault_reserve_available"], 2.5)
         self.assertEqual(closed["summary"]["assets_at_market"], 100)
         self.assertEqual(closed["summary"]["asset_total_gain"], 12.5)
@@ -1021,6 +1026,40 @@ class PortfolioPhaseOneTests(unittest.TestCase):
             economics_by_swing={},
         )
         self.assertAlmostEqual(summary["closed_bargain_asset_mark"], -0.6)
+
+    def test_committed_cash_breakdown_aggregates_net_reserves_and_keeps_shortfall_separate(self):
+        fills = [
+            ("btc-partial", "BTC", "sell", "open", 100, 40, {"USDT": 2, "BNB": 1}),
+            ("btc-second", "BTC", "sell", "open", 12, 0, {}),
+            ("eth-open", "ETH", "sell", "open", 30, 0, {}),
+            ("eth-no-cash", "ETH", "sell", "open", 8, 9, {}),
+            ("eth-closed", "ETH", "sell", "closed", 45, 0, {}),
+            ("buy-origin", "XRP", "buy", "open", 50, 0, {}),
+        ]
+        swings = [
+            {"swing_id": ref, "asset_symbol": asset, "quote_symbol": "USDT", "origin_side": side, "status": status}
+            for ref, asset, side, status, *_ in fills
+        ]
+        economics = {
+            ref: {"opening_quote_quantity": sold, "closing_quote_quantity": bought, "fees_by_asset": fees}
+            for ref, _, _, _, sold, bought, fees in fills
+        }
+        cash = {"asset_symbol": "USDT", "quote_symbol": "USDT", "is_dry_powder": True, "market_value": 75}
+        summary = portfolio_service._summary_from_holdings(
+            [cash],
+            invested_capital=75,
+            realized_bargain_cash_gain=0,
+            open_swings=swings,
+            economics_by_swing=economics,
+        )
+
+        self.assertEqual(summary["vault_reserve_commitments_by_asset"], [
+            {"asset_symbol": "BTC", "reserved_quote": 70},
+            {"asset_symbol": "ETH", "reserved_quote": 30},
+        ])
+        self.assertEqual(summary["vault_reserve_committed"], 75)
+        self.assertEqual(summary["vault_reserve_available"], 0)
+        self.assertEqual(summary["vault_reserve_commitment_shortfall"], 25)
 
     def test_reserve_deployment_counts_only_its_pnl_in_asset_gain(self):
         holdings = [

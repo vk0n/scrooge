@@ -30,6 +30,8 @@ type PortfolioSummary = {
   dry_powder_pct: number | null;
   vault_reserve_available: number;
   vault_reserve_committed: number;
+  vault_reserve_commitments_by_asset?: Array<{ asset_symbol: string; reserved_quote: number }>;
+  vault_reserve_commitment_shortfall?: number;
   vault_reserve_retained: number;
   vault_reserve_retained_accrued: number;
   vault_reserve_spendable: number;
@@ -785,6 +787,10 @@ function primaryCustody(holding: PortfolioHolding): CustodyLocation {
   , "unassigned" as CustodyLocation);
 }
 
+function isUsdtReserve(holding: PortfolioHolding): boolean {
+  return holding.is_dry_powder && holding.asset_symbol === "USDT";
+}
+
 function holdingToneClass(value: number | null | undefined): string {
   if (typeof value !== "number" || !Number.isFinite(value) || value === 0) {
     return "treasury-holding-card treasury-holding-card-neutral";
@@ -1091,16 +1097,10 @@ function FlippableBargainFlowSeries({
 
 function CustodyPanel({
   holding,
-  exchange,
-  summary,
   onPortfolioUpdated,
-  onExecuted,
 }: {
   holding: PortfolioHolding;
-  exchange: PortfolioExchange | null;
-  summary: PortfolioSummary;
   onPortfolioUpdated: (response: CreatePortfolioTransactionResponse) => void;
-  onExecuted: () => Promise<void>;
 }): JSX.Element {
   const initialSource = primaryCustody(holding);
   const [action, setAction] = useState<CustodyAction | null>(null);
@@ -1119,51 +1119,9 @@ function CustodyPanel({
   const [saving, setSaving] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<boolean>(false);
-  const [officeDirection, setOfficeDirection] = useState<"to_office" | "from_office">("to_office");
-  const [officeQuantity, setOfficeQuantity] = useState<string>("");
-  const [officeBusy, setOfficeBusy] = useState<boolean>(false);
-  const [officeStage, setOfficeStage] = useState<string | null>(null);
-  const [officeUseProtected, setOfficeUseProtected] = useState<boolean>(false);
   const available = custodyQuantity(holding, source);
   const releasable = custodyQuantity(holding, boundaryCustody);
-  const officeTransferAvailable = holding.is_dry_powder && holding.asset_symbol === "USDT";
   const fundedLocations = CUSTODY_LOCATIONS.filter((location) => custodyQuantity(holding, location) > 0);
-
-  async function submitOfficeTransfer(event: FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault();
-    const amount = asNumber(officeQuantity);
-    if (amount === null || amount <= 0) return;
-    const directionLabel = officeDirection === "to_office" ? "Treasury to Futures Office" : "Futures Office to Treasury";
-    if (!window.confirm(
-      `Transfer ${formatCurrency(amount)} USDT from ${directionLabel}?\n\nThis is a REAL Binance account transfer and changes Treasury invested capital.`
-    )) return;
-    setOfficeBusy(true);
-    setError(null);
-    setOfficeStage("Transfer queued. I am revalidating both accounts...");
-    try {
-      const queued = await fetchApi<TreasuryTransferQueueResponse>("/api/portfolio/office-transfers", {
-        method: "POST",
-        body: {
-          direction: officeDirection,
-          quantity: amount,
-          confirmation: "CONFIRM_TREASURY_TRANSFER",
-          use_protected_cash: officeDirection === "to_office" && officeUseProtected,
-        },
-      });
-      const command = await waitForControlCommand(queued.command_id);
-      if (command.status !== "completed") {
-        throw new Error(command.message || "Treasury Office transfer failed.");
-      }
-      setOfficeStage(command.message || "Transfer confirmed. Treasury accounting updated.");
-      setOfficeQuantity("");
-      await onExecuted();
-    } catch (transferError) {
-      setError(transferError instanceof Error ? transferError.message : "Could not complete the Office transfer.");
-      setOfficeStage("Transfer did not complete cleanly. Check the Treasury Ledger before retrying.");
-    } finally {
-      setOfficeBusy(false);
-    }
-  }
 
   function changeSource(nextSource: CustodyLocation): void {
     setSource(nextSource);
@@ -1274,75 +1232,6 @@ function CustodyPanel({
             </div>
           ))}
         </div>
-        {officeTransferAvailable ? (
-          <section className="treasury-office-transfer" aria-label="Treasury and Futures Office transfer">
-            <header>
-              <span>Futures Office</span>
-              <strong>Real Binance Transfer</strong>
-            </header>
-            <form className="treasury-custody-form" onSubmit={(event) => void submitOfficeTransfer(event)}>
-              <label className="dialog-user-field">
-                Direction
-                <select
-                  value={officeDirection}
-                  onChange={(event) => {
-                    setOfficeDirection(event.target.value as "to_office" | "from_office");
-                    setOfficeUseProtected(false);
-                    setOfficeStage(null);
-                  }}
-                  disabled={officeBusy}
-                >
-                  <option value="to_office">Treasury → Office</option>
-                  <option value="from_office">Office → Treasury</option>
-                </select>
-              </label>
-              <label className="dialog-user-field">
-                Amount (USDT)
-                <input
-                  type="number"
-                  min="0.01"
-                  max={officeDirection === "to_office"
-                    ? officeUseProtected
-                      ? summary.vault_reserve_available
-                      : summary.vault_reserve_spendable
-                    : undefined}
-                  step="0.01"
-                  value={officeQuantity}
-                  placeholder={officeDirection === "to_office"
-                    ? formatNumber(summary.vault_reserve_available, 2)
-                    : "0.00"}
-                  onChange={(event) => setOfficeQuantity(event.target.value)}
-                  disabled={officeBusy}
-                  required
-                />
-              </label>
-              {officeDirection === "to_office" && summary.vault_reserve_retained > 0 ? (
-                <label className="treasury-protected-cash-option">
-                  <input
-                    type="checkbox"
-                    checked={officeUseProtected}
-                    onChange={(event) => setOfficeUseProtected(event.target.checked)}
-                    disabled={officeBusy}
-                  />
-                  <span>Allow up to {formatCurrency(summary.vault_reserve_retained)} Protected Cash</span>
-                </label>
-              ) : null}
-              <button
-                type="submit"
-                className="dialog-user-btn"
-                disabled={officeBusy || !exchange?.treasury_transfer_enabled}
-              >
-                {officeBusy ? "Transferring..." : "Transfer USDT"}
-              </button>
-            </form>
-            <p className="treasury-custody-disclaimer">
-              {exchange?.treasury_transfer_enabled
-                ? `Spendable ${formatCurrency(summary.vault_reserve_spendable)} · Protected ${formatCurrency(summary.vault_reserve_retained)}. Protected cash requires explicit authorization.`
-                : "Real Office transfers are locked by the Treasury transfer safety switch."}
-            </p>
-            {officeStage ? <p className="treasury-spot-order-stage">{officeStage}</p> : null}
-          </section>
-        ) : null}
         <div className="treasury-custody-action-bar" aria-label="Treasury custody action">
           {([
             ["move", "Move"],
@@ -2070,7 +1959,7 @@ function AssetPolicyPanel({
   );
 }
 
-function CashPolicyPanel({
+function TreasuryCashActions({
   summary,
   exchange,
   onUpdated,
@@ -2081,17 +1970,186 @@ function CashPolicyPanel({
   onUpdated: (response: UpdateCashPolicyResponse) => void;
   onExecuted: () => Promise<void>;
 }): JSX.Element {
-  const [retentionPct, setRetentionPct] = useState<string>(String(summary.free_cash_retention_pct));
-  const [saving, setSaving] = useState<boolean>(false);
-  const [error, setError] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState<boolean>(false);
-  const [transferMenu, setTransferMenu] = useState<RetainedTransferMenu | null>(null);
+  const [menu, setMenu] = useState<RetainedTransferMenu | null>(null);
   const [cashDirection, setCashDirection] = useState<RetainedCashDirection>("to_retained");
-  const [cashQuantity, setCashQuantity] = useState<string>("");
   const [officeDirection, setOfficeDirection] = useState<"to_office" | "from_office">("to_office");
-  const [officeQuantity, setOfficeQuantity] = useState<string>("");
-  const [officeBusy, setOfficeBusy] = useState<boolean>(false);
-  const [officeStage, setOfficeStage] = useState<string | null>(null);
+  const [quantity, setQuantity] = useState("");
+  const [allowProtected, setAllowProtected] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const spendable = summary.vault_reserve_spendable;
+  const protectedCash = summary.vault_reserve_retained;
+  const toOffice = officeDirection === "to_office";
+  const spotFree = exchange?.is_balance_verified && exchange.usdt_free !== null ? exchange.usdt_free : Infinity;
+  const officeLimit = toOffice
+    ? Math.min(spotFree, allowProtected ? summary.vault_reserve_available : spendable)
+    : undefined;
+  const moveLimit = cashDirection === "to_retained" ? spendable : protectedCash;
+  const officeEnabled = exchange?.treasury_transfer_enabled === true;
+
+  function resetForm(): void {
+    setQuantity("");
+    setAllowProtected(false);
+    setStatus(null);
+    setError(null);
+  }
+
+  function toggleMenu(next: RetainedTransferMenu): void {
+    resetForm();
+    setMenu(menu === next ? null : next);
+  }
+
+  async function submitCashMove(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    const amount = asNumber(quantity);
+    if (pending || amount === null || amount <= 0 || amount > moveLimit) return;
+    const direction = cashDirection === "to_retained" ? "Spendable to Protected" : "Protected to Spendable";
+    if (!window.confirm(`Move ${formatCurrency(amount)} from ${direction}?`)) return;
+
+    setPending(true);
+    setError(null);
+    setStatus(null);
+    try {
+      const response = await fetchApi<UpdateCashPolicyResponse>("/api/portfolio/cash-policy/transfer", {
+        method: "POST",
+        body: { direction: cashDirection, quantity: amount },
+      });
+      setQuantity("");
+      onUpdated(response);
+      setStatus("Cash moved.");
+    } catch (moveError) {
+      setError(moveError instanceof Error ? moveError.message : "Could not move cash.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function submitOfficeTransfer(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    const amount = asNumber(quantity);
+    if (pending || !officeEnabled || amount === null || amount <= 0 || (officeLimit !== undefined && amount > officeLimit)) return;
+    const protectedAmount = toOffice ? Math.max(0, amount - spendable) : 0;
+    const usesProtected = allowProtected && protectedAmount > 0;
+    const direction = toOffice ? "Treasury to Futures Office" : "Futures Office to Treasury";
+    const funding = usesProtected ? ` Includes ${formatCurrency(protectedAmount)} of Protected Cash.` : "";
+    if (!window.confirm(
+      `Transfer ${formatNumber(amount, 2)} USDT from ${direction}?${funding}\n\nThis is a real Binance transfer and changes Treasury invested capital.`
+    )) return;
+
+    setPending(true);
+    setError(null);
+    setStatus("Transfer queued. Revalidating both accounts...");
+    try {
+      const queued = await fetchApi<TreasuryTransferQueueResponse>("/api/portfolio/office-transfers", {
+        method: "POST",
+        body: {
+          direction: officeDirection,
+          quantity: amount,
+          confirmation: "CONFIRM_TREASURY_TRANSFER",
+          use_protected_cash: usesProtected,
+        },
+      });
+      const command = await waitForControlCommand(queued.command_id);
+      if (command.status !== "completed") {
+        throw new Error(command.message || "Office transfer failed.");
+      }
+      setQuantity("");
+      setAllowProtected(false);
+      setStatus(command.message || "Transfer confirmed.");
+      await onExecuted();
+    } catch (transferError) {
+      setError(transferError instanceof Error ? transferError.message : "Could not complete the Office transfer.");
+      setStatus("Check Cash Activity before retrying.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const isOffice = menu === "office";
+  const limit = isOffice ? officeLimit : moveLimit;
+  return (
+    <div className="treasury-cash-actions" role="group" aria-label="Cash management">
+      <div className="treasury-cash-action-bar">
+        <button type="button" className="treasury-custody-action-btn" aria-expanded={menu === "spendable"}
+          disabled={pending} onClick={() => toggleMenu("spendable")}>
+          Move Cash
+        </button>
+        <button type="button" className="treasury-custody-action-btn" aria-expanded={isOffice}
+          disabled={pending} onClick={() => toggleMenu("office")}>
+          Office Transfer
+        </button>
+      </div>
+      {menu ? (
+        <section className={`treasury-retained-transfer-panel${isOffice ? " treasury-retained-office-panel" : ""}`}>
+          <header>
+            <span>{isOffice ? "Futures Office" : "Spendable / Protected"}</span>
+            <strong>{isOffice ? "Binance transfer" : "Treasury only"}</strong>
+          </header>
+          <form className="treasury-retained-transfer-form" onSubmit={isOffice ? submitOfficeTransfer : submitCashMove}>
+            <label className="dialog-user-field">
+              Direction
+              {isOffice ? (
+                <select value={officeDirection} disabled={pending} onChange={(event) => {
+                  setOfficeDirection(event.target.value as "to_office" | "from_office");
+                  resetForm();
+                }}>
+                  <option value="to_office">Treasury → Office</option>
+                  <option value="from_office">Office → Treasury</option>
+                </select>
+              ) : (
+                <select value={cashDirection} disabled={pending} onChange={(event) => {
+                  setCashDirection(event.target.value as RetainedCashDirection);
+                  resetForm();
+                }}>
+                  <option value="to_retained">Spendable → Protected</option>
+                  <option value="to_spendable">Protected → Spendable</option>
+                </select>
+              )}
+            </label>
+            <label className="dialog-user-field">
+              Amount (USDT)
+              <input type="number" inputMode="decimal" min="0.01" max={limit} step="0.01"
+                value={quantity} placeholder="0.00" onChange={(event) => setQuantity(event.target.value)}
+                disabled={pending} required />
+            </label>
+            <button type="submit" className="dialog-user-btn"
+              disabled={pending || (isOffice && !officeEnabled) || (limit !== undefined && limit < 0.01)}>
+              {pending ? "Processing..." : isOffice ? "Transfer USDT" : "Move Cash"}
+            </button>
+            {isOffice && toOffice && protectedCash > 0 ? (
+              <label className="treasury-protected-cash-option treasury-cash-protected-option">
+                <input type="checkbox" checked={allowProtected} disabled={pending}
+                  onChange={(event) => setAllowProtected(event.target.checked)} />
+                <span>Allow Protected Cash ({formatCurrency(protectedCash)})</span>
+              </label>
+            ) : null}
+          </form>
+          {isOffice && !officeEnabled ? (
+            <p className="treasury-policy-note">Office transfers are disabled.</p>
+          ) : limit !== undefined ? (
+            <p className="treasury-policy-note">{isOffice ? "Transferable" : "Available to move"}: {formatCurrency(limit)}</p>
+          ) : null}
+          {status ? <p className="treasury-spot-order-stage" role="status">{status}</p> : null}
+          {error ? <p className="form-error" role="alert">{error}</p> : null}
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
+function CashPolicyPanel({
+  summary,
+  onUpdated,
+}: {
+  summary: PortfolioSummary;
+  onUpdated: (response: UpdateCashPolicyResponse) => void;
+}): JSX.Element {
+  const [expanded, setExpanded] = useState(false);
+  const [retentionPct, setRetentionPct] = useState(String(summary.free_cash_retention_pct));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setRetentionPct(String(summary.free_cash_retention_pct));
@@ -2099,12 +2157,14 @@ function CashPolicyPanel({
 
   async function submitPolicy(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
+    const pct = asNumber(retentionPct);
+    if (saving || pct === null || pct < 0 || pct > 100) return;
     setSaving(true);
     setError(null);
     try {
       const response = await fetchApi<UpdateCashPolicyResponse>("/api/portfolio/cash-policy", {
         method: "POST",
-        body: { free_cash_retention_pct: asNumber(retentionPct) },
+        body: { free_cash_retention_pct: pct },
       });
       onUpdated(response);
     } catch (policyError) {
@@ -2114,237 +2174,31 @@ function CashPolicyPanel({
     }
   }
 
-  function toggleTransferMenu(menu: RetainedTransferMenu): void {
-    setTransferMenu((current) => current === menu ? null : menu);
-    setCashQuantity("");
-    setOfficeQuantity("");
-    setOfficeStage(null);
-    setError(null);
-  }
-
-  async function submitCashTransfer(event: FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault();
-    const quantity = asNumber(cashQuantity);
-    if (quantity === null || quantity <= 0) return;
-    const from = cashDirection === "to_retained" ? "Spendable Cash" : "Retained Cash";
-    const to = cashDirection === "to_retained" ? "Retained Cash" : "Spendable Cash";
-    if (!window.confirm(
-      `Move ${formatCurrency(quantity)} from ${from} to ${to}?`
-    )) return;
-    setSaving(true);
-    setError(null);
-    try {
-      const response = await fetchApi<UpdateCashPolicyResponse>("/api/portfolio/cash-policy/transfer", {
-        method: "POST",
-        body: { direction: cashDirection, quantity },
-      });
-      setCashQuantity("");
-      onUpdated(response);
-    } catch (transferError) {
-      setError(transferError instanceof Error ? transferError.message : "Could not move the cash reserve.");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function submitOfficeTransfer(event: FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault();
-    const quantity = asNumber(officeQuantity);
-    if (quantity === null || quantity <= 0) return;
-    const directionLabel = officeDirection === "to_office" ? "Free Cash to Futures Office" : "Futures Office to Free Cash";
-    if (!window.confirm(
-      `Transfer ${formatCurrency(quantity)} USDT from ${directionLabel}?\n\nThis is a REAL Binance account transfer and changes Treasury invested capital.`
-    )) return;
-    setOfficeBusy(true);
-    setError(null);
-    setOfficeStage("Transfer queued. I am revalidating both accounts...");
-    try {
-      const queued = await fetchApi<TreasuryTransferQueueResponse>("/api/portfolio/office-transfers", {
-        method: "POST",
-        body: {
-          direction: officeDirection,
-          quantity,
-          confirmation: "CONFIRM_TREASURY_TRANSFER",
-          cash_bucket: "mixed",
-        },
-      });
-      const command = await waitForControlCommand(queued.command_id);
-      if (command.status !== "completed") {
-        throw new Error(command.message || "Free Cash Office transfer failed.");
-      }
-      setOfficeStage(command.message || "Transfer confirmed. Free Cash updated.");
-      setOfficeQuantity("");
-      await onExecuted();
-    } catch (transferError) {
-      setError(transferError instanceof Error ? transferError.message : "Could not complete the Office transfer.");
-      setOfficeStage("Transfer did not complete cleanly. Check the Treasury Ledger before retrying.");
-    } finally {
-      setOfficeBusy(false);
-    }
-  }
-
   return (
-    <section className="treasury-policy-panel treasury-cash-policy-panel">
+    <section className="treasury-policy-panel">
       <header className="treasury-asset-panel-head">
-        <button
-          type="button"
-          className="treasury-asset-panel-toggle"
-          aria-expanded={expanded}
-          onClick={() => setExpanded((current) => !current)}
-        >
-          <span>Policy</span>
-          <span className="treasury-policy-summary">
-            Retain {formatPercent(summary.free_cash_retention_pct)}
-            <span>Protected {formatCurrency(summary.vault_reserve_retained)}</span>
-            <strong className="value-positive">Spendable {formatCurrency(summary.vault_reserve_spendable)}</strong>
-          </span>
+        <button type="button" className="treasury-asset-panel-toggle" aria-expanded={expanded}
+          onClick={() => setExpanded((current) => !current)}>
+          <span>Cash Policy</span>
+          <span className="treasury-policy-summary">Retain {formatPercent(summary.free_cash_retention_pct)}</span>
           <span className="treasury-asset-panel-chevron" aria-hidden="true" />
         </button>
       </header>
-      {expanded ? <div className="treasury-policy-content">
-        <div className="treasury-policy-metrics treasury-cash-policy-metrics">
-          <div><span>Free Cash</span><strong>{formatCurrency(summary.vault_reserve_available)}</strong></div>
-          <div><span>Retained</span><strong>{formatCurrency(summary.vault_reserve_retained)}</strong></div>
-          <div><span>Spendable</span><strong>{formatCurrency(summary.vault_reserve_spendable)}</strong></div>
-          <div><span>Committed</span><strong>{formatCurrency(summary.vault_reserve_committed)}</strong></div>
+      {expanded ? (
+        <div className="treasury-policy-content">
+          <form className="treasury-policy-form treasury-cash-policy-form" onSubmit={submitPolicy}>
+            <label className="dialog-user-field">
+              Cash Profit to Protect (%)
+              <input type="number" min="0" max="100" step="any" value={retentionPct}
+                onChange={(event) => setRetentionPct(event.target.value)} disabled={saving} required />
+            </label>
+            <button type="submit" className="dialog-user-btn" disabled={saving}>
+              {saving ? "Saving..." : "Update Policy"}
+            </button>
+          </form>
+          {error ? <p className="form-error" role="alert">{error}</p> : null}
         </div>
-        {transferMenu === "office" ? (
-          <section className="treasury-retained-transfer-panel treasury-retained-office-panel">
-            <header>
-              <span>Free Cash / Futures Office</span>
-              <strong>Real Binance Transfer</strong>
-            </header>
-            <form className="treasury-retained-transfer-form" onSubmit={(event) => void submitOfficeTransfer(event)}>
-              <label className="dialog-user-field">
-                Direction
-                <select
-                  value={officeDirection}
-                  onChange={(event) => {
-                    setOfficeDirection(event.target.value as "to_office" | "from_office");
-                    setOfficeQuantity("");
-                    setOfficeStage(null);
-                  }}
-                  disabled={officeBusy}
-                >
-                  <option value="to_office">Free Cash → Office</option>
-                  <option value="from_office">Office → Free Cash</option>
-                </select>
-              </label>
-              <label className="dialog-user-field">
-                Amount (USDT)
-                <input
-                  type="number"
-                  min="0.01"
-                  max={officeDirection === "to_office" ? summary.vault_reserve_available : undefined}
-                  step="0.01"
-                  value={officeQuantity}
-                  placeholder={officeDirection === "to_office" ? formatNumber(summary.vault_reserve_available, 2) : "0.00"}
-                  onChange={(event) => setOfficeQuantity(event.target.value)}
-                  disabled={officeBusy}
-                  required
-                />
-              </label>
-              <button
-                type="submit"
-                className="dialog-user-btn"
-                disabled={officeBusy || !exchange?.treasury_transfer_enabled}
-              >
-                {officeBusy ? "Transferring..." : "Transfer USDT"}
-              </button>
-            </form>
-            <p className="treasury-policy-note">
-              {exchange?.treasury_transfer_enabled
-                ? "Moves real USDT between Binance Spot Treasury and the Futures Office."
-                : "Real Office transfers are locked by the Treasury transfer safety switch."}
-            </p>
-            {officeStage ? <p className="treasury-spot-order-stage">{officeStage}</p> : null}
-          </section>
-        ) : null}
-        {transferMenu === "spendable" ? (
-          <section className="treasury-retained-transfer-panel">
-            <header><span>Retained / Spendable Cash</span></header>
-            <form className="treasury-retained-transfer-form" onSubmit={(event) => void submitCashTransfer(event)}>
-              <label className="dialog-user-field">
-                Direction
-                <select
-                  value={cashDirection}
-                  onChange={(event) => {
-                    setCashDirection(event.target.value as RetainedCashDirection);
-                    setCashQuantity("");
-                  }}
-                  disabled={saving}
-                >
-                  <option value="to_retained">Spendable → Retained</option>
-                  <option value="to_spendable">Retained → Spendable</option>
-                </select>
-              </label>
-              <label className="dialog-user-field">
-                Amount (USDT)
-                <input
-                  type="number"
-                  min="0.01"
-                  max={cashDirection === "to_retained" ? summary.vault_reserve_spendable : summary.vault_reserve_retained}
-                  step="0.01"
-                  value={cashQuantity}
-                  placeholder={formatNumber(
-                    cashDirection === "to_retained" ? summary.vault_reserve_spendable : summary.vault_reserve_retained,
-                    2
-                  )}
-                  onChange={(event) => setCashQuantity(event.target.value)}
-                  disabled={saving}
-                  required
-                />
-              </label>
-              <button type="submit" className="dialog-user-btn" disabled={saving}>
-                {saving ? "Moving..." : "Move Cash"}
-              </button>
-            </form>
-          </section>
-        ) : null}
-        <form className="treasury-policy-form treasury-cash-policy-form" onSubmit={(event) => void submitPolicy(event)}>
-          <label className="dialog-user-field">
-            Free Cash Retention %
-            <input
-              type="number"
-              min="0"
-              max="100"
-              step="any"
-              value={retentionPct}
-              onChange={(event) => setRetentionPct(event.target.value)}
-              required
-            />
-          </label>
-          <button type="submit" className="dialog-user-btn" disabled={saving}>
-            {saving ? "Saving..." : "Update Policy"}
-          </button>
-          <span className="treasury-free-cash-actions" aria-label="Free Cash actions">
-            <button
-              type="button"
-              aria-label="Transfer between Free Cash and Futures Office"
-              aria-expanded={transferMenu === "office"}
-              title="Free Cash / Futures Office"
-              onClick={() => toggleTransferMenu("office")}
-            >
-              ⚖️ / 🏦
-            </button>
-            <button
-              type="button"
-              aria-label="Transfer between Retained Cash and Spendable Cash"
-              aria-expanded={transferMenu === "spendable"}
-              title="Lock / unlock cash"
-              onClick={() => toggleTransferMenu("spendable")}
-            >
-              🔒 / 🔓
-            </button>
-          </span>
-        </form>
-        <p className="treasury-policy-note">
-          This percentage of every realized cash profit is added to protected reserve. Automatic actions cannot spend
-          it. Free Cash controls move reserve between Spendable, Retained, and the Futures Office; Office transfers use
-          Spendable first and Retained only for the remainder.
-        </p>
-        {error ? <p className="form-error">{error}</p> : null}
-      </div> : null}
+      ) : null}
     </section>
   );
 }
@@ -2891,6 +2745,7 @@ function AssetLedger({
   const rangeEnd = Math.min(offset + entries.length, count);
   const hasLater = offset > 0;
   const hasEarlier = offset + entries.length < count;
+  const cashReserve = isUsdtReserve(holding);
 
   return (
     <section className="treasury-asset-ledger">
@@ -2901,9 +2756,16 @@ function AssetLedger({
           aria-expanded={expanded}
           onClick={() => setExpanded((current) => !current)}
         >
-          <span>Activity</span>
+          <span>{cashReserve ? "Cash Activity" : "Activity"}</span>
           <span>
-            {filter === "open"
+            {cashReserve ? (
+              <span className="treasury-cash-activity-pnl">
+                Bargain Cash PnL{" "}
+                <strong className={signedToneClass(summary.realized_bargain_cash_gain, "")}>
+                  {formatSignedCurrency(summary.realized_bargain_cash_gain)}
+                </strong>
+              </span>
+            ) : filter === "open"
               ? `${ledger?.entry_count ?? holding.open_bargain_count} open`
               : ledger
               ? `${count} ${count === 1 ? "entry" : "entries"}`
@@ -3074,25 +2936,162 @@ function AssetLedger({
   );
 }
 
+function TreasuryCashBreakdown({ summary }: { summary: PortfolioSummary }): JSX.Element {
+  const commitments = summary.vault_reserve_commitments_by_asset;
+  const shortfall = summary.vault_reserve_commitment_shortfall ?? 0;
+  return (
+    <div className="treasury-cash-breakdown" role="group" aria-label="Vault Reserve breakdown">
+      <div className="treasury-cash-bucket treasury-cash-bucket-free">
+        <div className="treasury-cash-bucket-heading">
+          <span>Free Cash</span>
+          <strong>{formatCurrency(summary.vault_reserve_available)}</strong>
+        </div>
+        <div className="treasury-cash-free-split">
+          <div>
+            <span>Spendable</span>
+            <strong className={signedToneClass(summary.vault_reserve_spendable, "")}>
+              {formatCurrency(summary.vault_reserve_spendable)}
+            </strong>
+          </div>
+          <div>
+            <span>Protected</span>
+            <strong className="treasury-cash-protected-value">{formatCurrency(summary.vault_reserve_retained)}</strong>
+          </div>
+        </div>
+      </div>
+      <details className="treasury-cash-bucket treasury-cash-commitments">
+        <summary>
+          <span className="treasury-cash-bucket-heading">
+            <span>Committed</span>
+            <strong>{formatCurrency(summary.vault_reserve_committed)}</strong>
+            <span className="treasury-asset-panel-chevron" aria-hidden="true" />
+          </span>
+          <span className="treasury-cash-bucket-caption">Reserved for open Bargains</span>
+        </summary>
+        <div className="treasury-cash-commitments-content">
+          {commitments === undefined ? (
+            <span className="treasury-cash-bucket-caption">Breakdown unavailable.</span>
+          ) : commitments.length === 0 ? (
+            <span className="treasury-cash-bucket-caption">No cash reserved for Bargains.</span>
+          ) : (
+            <dl className="treasury-cash-commitments-list" aria-label="Cash reserved by asset">
+              {commitments.map(({ asset_symbol, reserved_quote }) => (
+                <div key={asset_symbol}>
+                  <dt>{asset_symbol}</dt>
+                  <dd>{formatCurrency(reserved_quote)}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+          {shortfall >= 0.005 ? (
+            <div className="treasury-cash-commitments-shortfall">
+              <span>Reserve Shortfall</span>
+              <strong>{formatCurrency(shortfall)}</strong>
+            </div>
+          ) : null}
+        </div>
+      </details>
+    </div>
+  );
+}
+
+type HoldingCardProps = {
+  holding: PortfolioHolding;
+  exchange: PortfolioExchange | null;
+  summary: PortfolioSummary;
+  focusRequest?: number;
+  onPortfolioUpdated: (response: CreatePortfolioTransactionResponse | UpdatePortfolioPolicyResponse | UpdateCashPolicyResponse) => void;
+  onReload: () => Promise<void>;
+};
+
+function UsdtReserveCard({
+  holding,
+  exchange,
+  summary,
+  focusRequest = 0,
+  onPortfolioUpdated,
+  onReload,
+}: HoldingCardProps): JSX.Element {
+  const [expanded, setExpanded] = useState(false);
+  const cardRef = useRef<HTMLElement>(null);
+  const refreshKey = [
+    holding.quantity,
+    holding.invested_capital,
+    summary.open_swing_count,
+    summary.realized_bargain_cash_gain,
+  ].join(":");
+
+  useEffect(() => {
+    if (focusRequest <= 0) return;
+    setExpanded(true);
+    const frame = window.requestAnimationFrame(() => {
+      const card = cardRef.current;
+      if (!card) return;
+      const navigationBottom = document.querySelector<HTMLElement>(".top-nav")
+        ?.getBoundingClientRect().bottom ?? 0;
+      const targetTop = window.scrollY + card.getBoundingClientRect().top - navigationBottom - 12;
+      window.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [focusRequest]);
+
+  return (
+    <article
+      ref={cardRef}
+      id="treasury-holding-usdt"
+      className={`treasury-holding-card treasury-holding-card-neutral treasury-cash-card${expanded ? " treasury-holding-card-expanded" : ""}`}
+    >
+      <div className="treasury-holding-row">
+        <button type="button" className="treasury-holding-toggle treasury-cash-toggle"
+          aria-expanded={expanded} aria-controls="treasury-cash-details" onClick={() => setExpanded((current) => !current)}>
+          <span className="treasury-cash-title">
+            <span className="treasury-coin">USDT</span>
+            <span className="treasury-cash-title-label">Vault Reserve</span>
+            {holding.allocation_pct === null ? null : (
+              <span className="treasury-share">{formatPercent(holding.allocation_pct)}</span>
+            )}
+          </span>
+          <span className="treasury-cash-quick-balances">
+            <span><small>Total</small><strong>{formatCurrency(summary.vault_reserve)}</strong></span>
+            <span>
+              <small>Spendable</small>
+              <strong className={signedToneClass(summary.vault_reserve_spendable, "")}>
+                {formatCurrency(summary.vault_reserve_spendable)}
+              </strong>
+            </span>
+          </span>
+          <span className="treasury-holding-chevron" aria-hidden="true" />
+        </button>
+      </div>
+      <div id="treasury-cash-details" className="treasury-asset-controls" hidden={!expanded}>
+        <TreasuryCashBreakdown summary={summary} />
+        <TreasuryCashActions
+          summary={summary}
+          exchange={exchange}
+          onUpdated={onPortfolioUpdated}
+          onExecuted={onReload}
+        />
+        {expanded ? (
+          <>
+            <AssetLedger holding={holding} summary={summary} refreshKey={refreshKey}
+              onPortfolioUpdated={onPortfolioUpdated} onReload={onReload} />
+            <CashPolicyPanel summary={summary} onUpdated={onPortfolioUpdated} />
+            <CustodyPanel holding={holding} onPortfolioUpdated={onPortfolioUpdated} />
+          </>
+        ) : null}
+      </div>
+    </article>
+  );
+}
+
 function HoldingCard({
   holding,
   exchange,
   summary,
-  realizedAccumulatedCash,
-  focusRequest = 0,
   onPortfolioUpdated,
   onReload,
-}: {
-  holding: PortfolioHolding;
-  exchange: PortfolioExchange | null;
-  summary: PortfolioSummary;
-  realizedAccumulatedCash: number;
-  focusRequest?: number;
-  onPortfolioUpdated: (response: CreatePortfolioTransactionResponse | UpdatePortfolioPolicyResponse | UpdateCashPolicyResponse) => void;
-  onReload: () => Promise<void>;
-}): JSX.Element {
+}: HoldingCardProps): JSX.Element {
   const [expanded, setExpanded] = useState<boolean>(false);
-  const cardRef = useRef<HTMLElement>(null);
   const executionEnabled = exchange?.spot_execution_enabled === true;
   const tradingState = holding.spot_trading_state ?? (
     executionEnabled && !holding.is_dry_powder && (holding.minimum_holding_pct ?? 100) < 100
@@ -3133,23 +3132,8 @@ function HoldingCard({
     holding.open_bargain_pnl,
   ].join(":");
 
-  useEffect(() => {
-    if (focusRequest <= 0) return;
-    setExpanded(true);
-    const frame = window.requestAnimationFrame(() => {
-      const card = cardRef.current;
-      if (!card) return;
-      const navigationBottom = document.querySelector<HTMLElement>(".top-nav")
-        ?.getBoundingClientRect().bottom ?? 0;
-      const targetTop = window.scrollY + card.getBoundingClientRect().top - navigationBottom - 12;
-      window.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [focusRequest]);
-
   return (
     <article
-      ref={cardRef}
       id={`treasury-holding-${holding.asset_symbol.toLowerCase()}`}
       className={`${holdingToneClass(holding.total_gain)}${expanded ? " treasury-holding-card-expanded" : ""}`}
     >
@@ -3234,8 +3218,8 @@ function HoldingCard({
             <span>
               <span>{holding.is_dry_powder ? "Accumulated Cash" : "Total Gain"}</span>
               {holding.is_dry_powder ? (
-                <strong className={signedToneClass(realizedAccumulatedCash, "treasury-inline-value")}>
-                  {formatSignedCurrency(realizedAccumulatedCash)}
+                <strong className={signedToneClass(summary.realized_bargain_cash_gain, "treasury-inline-value")}>
+                  {formatSignedCurrency(summary.realized_bargain_cash_gain)}
                 </strong>
               ) : (
                 <strong className={signedToneClass(holding.total_gain, "treasury-inline-value")}>
@@ -3260,19 +3244,14 @@ function HoldingCard({
           {holding.is_dry_powder ? (
             <CashPolicyPanel
               summary={summary}
-              exchange={exchange}
               onUpdated={onPortfolioUpdated}
-              onExecuted={onReload}
             />
           ) : executionEnabled ? (
             <AssetPolicyPanel holding={holding} onUpdated={onPortfolioUpdated} />
           ) : null}
           <CustodyPanel
             holding={holding}
-            exchange={exchange}
-            summary={summary}
             onPortfolioUpdated={onPortfolioUpdated}
-            onExecuted={onReload}
           />
           {!holding.is_dry_powder && executionEnabled ? (
             <SpotOrderPanel holding={holding} exchange={exchange} summary={summary} onExecuted={onReload} />
@@ -3395,6 +3374,10 @@ export default function TreasuryPage(): JSX.Element {
     const allocationDifference = (right.allocation_pct ?? -1) - (left.allocation_pct ?? -1);
     return allocationDifference || left.asset_symbol.localeCompare(right.asset_symbol);
   });
+  const reserveHolding = holdings.find(isUsdtReserve);
+  const displayedHoldings = reserveHolding
+    ? [reserveHolding, ...holdings.filter((holding) => holding !== reserveHolding)]
+    : holdings;
   const timeline = portfolio?.timeline ?? [];
   const allocationHoldings = holdings.filter(
     (holding) => typeof holding.allocation_pct === "number" && holding.allocation_pct > 0
@@ -3875,20 +3858,22 @@ export default function TreasuryPage(): JSX.Element {
             <p className="trade-history-empty-sheet treasury-holdings-list">The treasury is empty. Add your first treasure.</p>
           ) : (
             <div className="treasury-holdings-grid treasury-holdings-list">
-              {holdings.map((holding) => (
-                <HoldingCard
-                  key={`${holding.asset_symbol}-${holding.quote_symbol}`}
-                  holding={holding}
-                  exchange={exchange}
-                  summary={summary!}
-                  realizedAccumulatedCash={summary?.realized_bargain_cash_gain ?? 0}
-                  focusRequest={holding.is_dry_powder && holding.asset_symbol === "USDT" ? reserveFocusRequest : 0}
-                  onPortfolioUpdated={(response) => {
-                    setPortfolio(mergePortfolioPayload(response.portfolio, response.warnings));
-                  }}
-                  onReload={loadPortfolio}
-                />
-              ))}
+              {displayedHoldings.map((holding) => {
+                const Card = holding === reserveHolding ? UsdtReserveCard : HoldingCard;
+                return (
+                  <Card
+                    key={`${holding.asset_symbol}-${holding.quote_symbol}`}
+                    holding={holding}
+                    exchange={exchange}
+                    summary={summary!}
+                    focusRequest={reserveFocusRequest}
+                    onPortfolioUpdated={(response) => {
+                      setPortfolio(mergePortfolioPayload(response.portfolio, response.warnings));
+                    }}
+                    onReload={loadPortfolio}
+                  />
+                );
+              })}
             </div>
           )}
           <div className="treasury-add-treasure-row">
