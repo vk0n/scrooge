@@ -489,7 +489,7 @@ type PortfolioTransactionType = "buy" | "sell" | "deposit" | "withdraw" | "adjus
 type CustodyLocation = "unassigned" | "binance" | "cold_storage";
 type CustodyAction = "move" | "bring_in" | "release";
 type TreasureIntakeMode = "bring_in" | "buy_binance";
-type RetainedTransferMenu = "office" | "spendable";
+type ReserveAction = "office" | "spendable" | "policy" | "custody" | "fuel";
 type RetainedCashDirection = "to_retained" | "to_spendable";
 
 type TreasureIntakeFormState = {
@@ -1110,11 +1110,24 @@ function FlippableBargainFlowSeries({
   );
 }
 
+// Keep the reserve action switcher locked while its active form is submitting.
+function useReserveBusy(onChange?: (busy: boolean) => void) {
+  const [busy, setBusy] = useState(false);
+  return [busy, (next: boolean) => {
+    setBusy(next);
+    onChange?.(next);
+  }] as const;
+}
+
 function CustodyPanel({
   holding,
   onPortfolioUpdated,
+  inline = false,
+  onBusyChange,
 }: {
   holding: PortfolioHolding;
+  inline?: boolean;
+  onBusyChange?: (busy: boolean) => void;
   onPortfolioUpdated: (response: CreatePortfolioTransactionResponse) => void;
 }): JSX.Element {
   const initialSource = primaryCustody(holding);
@@ -1131,7 +1144,7 @@ function CustodyPanel({
   const [feeAmount, setFeeAmount] = useState<string>("");
   const [feeAsset, setFeeAsset] = useState<string>(holding.quote_symbol);
   const [boundaryNote, setBoundaryNote] = useState<string>("");
-  const [saving, setSaving] = useState<boolean>(false);
+  const [saving, setSaving] = useReserveBusy(onBusyChange);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<boolean>(false);
   const available = custodyQuantity(holding, source);
@@ -1220,7 +1233,7 @@ function CustodyPanel({
 
   return (
     <section className="treasury-custody-panel">
-      <header className="treasury-asset-panel-head">
+      {!inline ? <header className="treasury-asset-panel-head">
         <button
           type="button"
           className="treasury-asset-panel-toggle"
@@ -1237,8 +1250,8 @@ function CustodyPanel({
           </span>
           <span className="treasury-asset-panel-chevron" aria-hidden="true" />
         </button>
-      </header>
-      {expanded ? <div className="treasury-custody-content">
+      </header> : null}
+      {inline || expanded ? <div className="treasury-custody-content">
         <div className="treasury-custody-breakdown">
           {CUSTODY_LOCATIONS.map((location) => (
             <div key={location} className={location === "binance" ? "treasury-custody-binance" : undefined}>
@@ -1559,6 +1572,7 @@ function SpotOrderPanel({
   quoteSymbol = "USDT",
   treasuryIntake = false,
   feeFuel = false,
+  onBusyChange,
   exchange,
   summary,
   onExecuted,
@@ -1568,6 +1582,7 @@ function SpotOrderPanel({
   quoteSymbol?: string;
   treasuryIntake?: boolean;
   feeFuel?: boolean;
+  onBusyChange?: (busy: boolean) => void;
   exchange: PortfolioExchange | null;
   summary: PortfolioSummary;
   onExecuted: () => Promise<void>;
@@ -1582,7 +1597,7 @@ function SpotOrderPanel({
   const [quantity, setQuantity] = useState<string>("");
   const [prepared, setPrepared] = useState<{ order: SpotOrderIntent; context: string } | null>(null);
   const [stage, setStage] = useState<string | null>(null);
-  const [busy, setBusy] = useState<boolean>(false);
+  const [busy, setBusy] = useReserveBusy(onBusyChange);
   const [error, setError] = useState<string | null>(null);
   const [useProtectedCash, setUseProtectedCash] = useState<boolean>(false);
   const executionReady = Boolean(exchange?.spot_execution_enabled && exchange?.is_balance_verified && exchange?.can_trade
@@ -1992,17 +2007,14 @@ function AssetPolicyPanel({
 }
 
 function TreasuryCashActions({
+  holding,
   summary,
   exchange,
-  onUpdated,
-  onExecuted,
-}: {
-  summary: PortfolioSummary;
-  exchange: PortfolioExchange | null;
-  onUpdated: (response: UpdateCashPolicyResponse) => void;
-  onExecuted: () => Promise<void>;
-}): JSX.Element {
-  const [menu, setMenu] = useState<RetainedTransferMenu | null>(null);
+  onPortfolioUpdated,
+  onReload,
+}: HoldingCardProps): JSX.Element {
+  const [menu, setMenu] = useState<ReserveAction | null>(null);
+  const panelId = useId();
   const [cashDirection, setCashDirection] = useState<RetainedCashDirection>("to_retained");
   const [officeDirection, setOfficeDirection] = useState<"to_office" | "from_office">("to_office");
   const [quantity, setQuantity] = useState("");
@@ -2028,7 +2040,7 @@ function TreasuryCashActions({
     setError(null);
   }
 
-  function toggleMenu(next: RetainedTransferMenu): void {
+  function toggleMenu(next: ReserveAction): void {
     resetForm();
     setMenu(menu === next ? null : next);
   }
@@ -2049,7 +2061,7 @@ function TreasuryCashActions({
         body: { direction: cashDirection, quantity: amount },
       });
       setQuantity("");
-      onUpdated(response);
+      onPortfolioUpdated(response);
       setStatus("Cash moved.");
     } catch (moveError) {
       setError(moveError instanceof Error ? moveError.message : "Could not move cash.");
@@ -2090,7 +2102,7 @@ function TreasuryCashActions({
       setQuantity("");
       setAllowProtected(false);
       setStatus(command.message || "Transfer confirmed.");
-      await onExecuted();
+      await onReload();
     } catch (transferError) {
       setError(transferError instanceof Error ? transferError.message : "Could not complete the Office transfer.");
       setStatus("Check Cash Activity before retrying.");
@@ -2104,69 +2116,83 @@ function TreasuryCashActions({
   return (
     <div className="treasury-cash-actions" role="group" aria-label="Cash management">
       <div className="treasury-cash-action-bar">
-        <button type="button" className="treasury-custody-action-btn" aria-expanded={menu === "spendable"}
-          disabled={pending} onClick={() => toggleMenu("spendable")}>
-          Move Cash
-        </button>
-        <button type="button" className="treasury-custody-action-btn" aria-expanded={isOffice}
-          disabled={pending} onClick={() => toggleMenu("office")}>
-          Office Transfer
-        </button>
+        {([
+          ["spendable", "Move Cash"],
+          ["office", "Office Transfer"],
+          ["policy", <><span className="treasury-policy-prefix">Cash </span>Policy {formatPercent(summary.free_cash_retention_pct)}</>],
+          ["custody", "Custody"],
+          ["fuel", "Top Up BNB"],
+        ] as const).map(([key, label]) => (
+          <button key={key} type="button" data-action={key} className="treasury-custody-action-btn"
+            aria-expanded={menu === key} aria-controls={panelId} disabled={pending}
+            onClick={() => toggleMenu(key)}>
+            {label}
+          </button>
+        ))}
       </div>
-      {menu ? (
-        <section className={`treasury-retained-transfer-panel${isOffice ? " treasury-retained-office-panel" : ""}`}>
-          <header>
-            <span>{isOffice ? "Futures Office" : "Spendable / Protected"}</span>
-            <strong>{isOffice ? "Binance transfer" : "Treasury only"}</strong>
-          </header>
-          <form className="treasury-retained-transfer-form" onSubmit={isOffice ? submitOfficeTransfer : submitCashMove}>
-            <label className="dialog-user-field">
-              Direction
-              {isOffice ? (
-                <select value={officeDirection} disabled={pending} onChange={(event) => {
-                  setOfficeDirection(event.target.value as "to_office" | "from_office");
-                  resetForm();
-                }}>
-                  <option value="to_office">Treasury → Office</option>
-                  <option value="from_office">Office → Treasury</option>
-                </select>
-              ) : (
-                <select value={cashDirection} disabled={pending} onChange={(event) => {
-                  setCashDirection(event.target.value as RetainedCashDirection);
-                  resetForm();
-                }}>
-                  <option value="to_retained">Spendable → Protected</option>
-                  <option value="to_spendable">Protected → Spendable</option>
-                </select>
-              )}
-            </label>
-            <label className="dialog-user-field">
-              Amount (USDT)
-              <input type="number" inputMode="decimal" min="0.01" max={limit} step="0.01"
-                value={quantity} placeholder="0.00" onChange={(event) => setQuantity(event.target.value)}
-                disabled={pending} required />
-            </label>
-            <button type="submit" className="dialog-user-btn"
-              disabled={pending || (isOffice && !officeEnabled) || (limit !== undefined && limit < 0.01)}>
-              {pending ? "Processing..." : isOffice ? "Transfer USDT" : "Move Cash"}
-            </button>
-            {isOffice && toOffice && protectedCash > 0 ? (
-              <label className="treasury-protected-cash-option treasury-cash-protected-option">
-                <input type="checkbox" checked={allowProtected} disabled={pending}
-                  onChange={(event) => setAllowProtected(event.target.checked)} />
-                <span>Allow Protected Cash ({formatCurrency(protectedCash)})</span>
+      <div id={panelId} hidden={!menu}>
+        {menu === "fuel" ? (
+          <SpotOrderPanel assetSymbol="BNB" feeFuel exchange={exchange} summary={summary}
+            onExecuted={onReload} onBusyChange={setPending} />
+        ) : menu === "policy" ? (
+          <CashPolicyPanel summary={summary} onUpdated={onPortfolioUpdated} onBusyChange={setPending} />
+        ) : menu === "custody" ? (
+          <CustodyPanel inline holding={holding} onPortfolioUpdated={onPortfolioUpdated} onBusyChange={setPending} />
+        ) : menu ? (
+          <section className={`treasury-retained-transfer-panel${isOffice ? " treasury-retained-office-panel" : ""}`}>
+            <header>
+              <span>{isOffice ? "Futures Office" : "Spendable / Protected"}</span>
+              <strong>{isOffice ? "Binance transfer" : "Treasury only"}</strong>
+            </header>
+            <form className="treasury-retained-transfer-form" onSubmit={isOffice ? submitOfficeTransfer : submitCashMove}>
+              <label className="dialog-user-field">
+                Direction
+                {isOffice ? (
+                  <select value={officeDirection} disabled={pending} onChange={(event) => {
+                    setOfficeDirection(event.target.value as "to_office" | "from_office");
+                    resetForm();
+                  }}>
+                    <option value="to_office">Treasury → Office</option>
+                    <option value="from_office">Office → Treasury</option>
+                  </select>
+                ) : (
+                  <select value={cashDirection} disabled={pending} onChange={(event) => {
+                    setCashDirection(event.target.value as RetainedCashDirection);
+                    resetForm();
+                  }}>
+                    <option value="to_retained">Spendable → Protected</option>
+                    <option value="to_spendable">Protected → Spendable</option>
+                  </select>
+                )}
               </label>
+              <label className="dialog-user-field">
+                Amount (USDT)
+                <input type="number" inputMode="decimal" min="0.01" max={limit} step="0.01"
+                  value={quantity} placeholder="0.00" onChange={(event) => setQuantity(event.target.value)}
+                  disabled={pending} required />
+              </label>
+              <button type="submit" className="dialog-user-btn"
+                disabled={pending || (isOffice && !officeEnabled) || (limit !== undefined && limit < 0.01)}>
+                {pending ? "Processing..." : isOffice ? "Transfer USDT" : "Move Cash"}
+              </button>
+              {isOffice && toOffice && protectedCash > 0 ? (
+                <label className="treasury-protected-cash-option treasury-cash-protected-option">
+                  <input type="checkbox" checked={allowProtected} disabled={pending}
+                    onChange={(event) => setAllowProtected(event.target.checked)} />
+                  <span>Allow Protected Cash ({formatCurrency(protectedCash)})</span>
+                </label>
+              ) : null}
+            </form>
+            {isOffice && !officeEnabled ? (
+              <p className="treasury-policy-note">Office transfers are disabled.</p>
+            ) : limit !== undefined ? (
+              <p className="treasury-policy-note">{isOffice ? "Transferable" : "Available to move"}: {formatCurrency(limit)}</p>
             ) : null}
-          </form>
-          {isOffice && !officeEnabled ? (
-            <p className="treasury-policy-note">Office transfers are disabled.</p>
-          ) : limit !== undefined ? (
-            <p className="treasury-policy-note">{isOffice ? "Transferable" : "Available to move"}: {formatCurrency(limit)}</p>
-          ) : null}
-          {status ? <p className="treasury-spot-order-stage" role="status">{status}</p> : null}
-          {error ? <p className="form-error" role="alert">{error}</p> : null}
-        </section>
-      ) : null}
+            {status ? <p className="treasury-spot-order-stage" role="status">{status}</p> : null}
+            {error ? <p className="form-error" role="alert">{error}</p> : null}
+          </section>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -2174,13 +2200,14 @@ function TreasuryCashActions({
 function CashPolicyPanel({
   summary,
   onUpdated,
+  onBusyChange,
 }: {
   summary: PortfolioSummary;
+  onBusyChange?: (busy: boolean) => void;
   onUpdated: (response: UpdateCashPolicyResponse) => void;
 }): JSX.Element {
-  const [expanded, setExpanded] = useState(false);
   const [retentionPct, setRetentionPct] = useState(String(summary.free_cash_retention_pct));
-  const [saving, setSaving] = useState(false);
+  const [saving, setSaving] = useReserveBusy(onBusyChange);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -2207,31 +2234,19 @@ function CashPolicyPanel({
   }
 
   return (
-    <section className="treasury-policy-panel">
-      <header className="treasury-asset-panel-head">
-        <button type="button" className="treasury-asset-panel-toggle" aria-expanded={expanded}
-          onClick={() => setExpanded((current) => !current)}>
-          <span>Cash Policy</span>
-          <span className="treasury-policy-summary">Retain {formatPercent(summary.free_cash_retention_pct)}</span>
-          <span className="treasury-asset-panel-chevron" aria-hidden="true" />
+    <div className="treasury-policy-content">
+      <form className="treasury-policy-form treasury-cash-policy-form" onSubmit={submitPolicy}>
+        <label className="dialog-user-field">
+          Cash Profit to Protect (%)
+          <input type="number" min="0" max="100" step="any" value={retentionPct}
+            onChange={(event) => setRetentionPct(event.target.value)} disabled={saving} required />
+        </label>
+        <button type="submit" className="dialog-user-btn" disabled={saving}>
+          {saving ? "Saving..." : "Update Policy"}
         </button>
-      </header>
-      {expanded ? (
-        <div className="treasury-policy-content">
-          <form className="treasury-policy-form treasury-cash-policy-form" onSubmit={submitPolicy}>
-            <label className="dialog-user-field">
-              Cash Profit to Protect (%)
-              <input type="number" min="0" max="100" step="any" value={retentionPct}
-                onChange={(event) => setRetentionPct(event.target.value)} disabled={saving} required />
-            </label>
-            <button type="submit" className="dialog-user-btn" disabled={saving}>
-              {saving ? "Saving..." : "Update Policy"}
-            </button>
-          </form>
-          {error ? <p className="form-error" role="alert">{error}</p> : null}
-        </div>
-      ) : null}
-    </section>
+      </form>
+      {error ? <p className="form-error" role="alert">{error}</p> : null}
+    </div>
   );
 }
 
@@ -2962,9 +2977,16 @@ function AssetLedger({
   );
 }
 
-function TreasuryCashBreakdown({ summary }: { summary: PortfolioSummary }): JSX.Element {
+function TreasuryCashBreakdown({ summary, bnbTotal }: {
+  summary: PortfolioSummary;
+  bnbTotal: number | null;
+}): JSX.Element {
+  const [showAssets, setShowAssets] = useState(false);
+  const breakdownId = useId();
   const commitments = summary.vault_reserve_commitments_by_asset;
   const shortfall = summary.vault_reserve_commitment_shortfall ?? 0;
+  const fuel = summary.spot_fee_fuel;
+  const fees = -trackedFeeCost(fuel);
   return (
     <div className="treasury-cash-breakdown" role="group" aria-label="Vault Reserve breakdown">
       <div className="treasury-cash-bucket treasury-cash-bucket-free">
@@ -2972,51 +2994,61 @@ function TreasuryCashBreakdown({ summary }: { summary: PortfolioSummary }): JSX.
           <span>Free Cash</span>
           <strong>{formatCurrency(summary.vault_reserve_available)}</strong>
         </div>
-        <div className="treasury-cash-free-split">
-          <div>
-            <span>Spendable</span>
-            <strong className={signedToneClass(summary.vault_reserve_spendable, "")}>
-              {formatCurrency(summary.vault_reserve_spendable)}
-            </strong>
-          </div>
-          <div>
-            <span>Protected</span>
-            <strong className="treasury-cash-protected-value">{formatCurrency(summary.vault_reserve_retained)}</strong>
-          </div>
+        <div className="treasury-cash-metrics">
+          <span>Spendable <strong className={signedToneClass(summary.vault_reserve_spendable, "")}>
+            {formatCurrency(summary.vault_reserve_spendable)}
+          </strong></span>
+          <span>Protected <strong className="treasury-cash-protected-value">
+            {formatCurrency(summary.vault_reserve_retained)}
+          </strong></span>
         </div>
       </div>
-      <details className="treasury-cash-bucket treasury-cash-commitments">
-        <summary>
-          <span className="treasury-cash-bucket-heading">
-            <span>Committed</span>
-            <strong>{formatCurrency(summary.vault_reserve_committed)}</strong>
-            <span className="treasury-asset-panel-chevron" aria-hidden="true" />
-          </span>
-          <span className="treasury-cash-bucket-caption">Reserved for open Bargains</span>
-        </summary>
-        <div className="treasury-cash-commitments-content">
-          {commitments === undefined ? (
-            <span className="treasury-cash-bucket-caption">Breakdown unavailable.</span>
-          ) : commitments.length === 0 ? (
-            <span className="treasury-cash-bucket-caption">No cash reserved for Bargains.</span>
-          ) : (
-            <dl className="treasury-cash-commitments-list" aria-label="Cash reserved by asset">
-              {commitments.map(({ asset_symbol, reserved_quote }) => (
-                <div key={asset_symbol}>
-                  <dt>{asset_symbol}</dt>
-                  <dd>{formatCurrency(reserved_quote)}</dd>
-                </div>
-              ))}
-            </dl>
-          )}
-          {shortfall >= 0.005 ? (
-            <div className="treasury-cash-commitments-shortfall">
-              <span>Reserve Shortfall</span>
-              <strong>{formatCurrency(shortfall)}</strong>
-            </div>
-          ) : null}
+      <button className="treasury-cash-bucket treasury-cash-commitments" type="button"
+        aria-expanded={showAssets} aria-controls={breakdownId} onClick={() => setShowAssets(!showAssets)}>
+        <span className="treasury-cash-bucket-heading">
+          <span>Committed</span>
+          <strong>{formatCurrency(summary.vault_reserve_committed)}</strong>
+        </span>
+        <span className="treasury-cash-metrics">
+          <span>Open Bargains <strong>{formatNumber(summary.open_swing_count, 0)}</strong></span>
+          <span className="treasury-cash-by-asset">By asset <span className="treasury-asset-panel-chevron" aria-hidden="true" /></span>
+        </span>
+      </button>
+      <div className="treasury-cash-bucket treasury-cash-fuel">
+        <div className="treasury-cash-bucket-heading">
+          <span>BNB Fee Fuel</span>
+          <strong>{formatNumber(fuel?.quantity_bnb ?? 0, 8)} BNB</strong>
         </div>
-      </details>
+        <div className="treasury-cash-metrics">
+          <span>At cost <strong>{formatCurrency(fuel?.book_value_quote ?? 0)}</strong></span>
+          <span>Fees <strong className={signedToneClass(fees, "")}>{formatSignedCurrency(fees, 4)}</strong></span>
+        </div>
+      </div>
+      {shortfall >= 0.005 ? (
+        <p className="treasury-spot-order-lock">Reserve Shortfall: {formatCurrency(shortfall)}</p>
+      ) : null}
+      {fuel && fuel.untracked_fees_bnb > 0 ? (
+        <p className="treasury-policy-note">Untracked fees: {formatNumber(fuel.untracked_fees_bnb, 8)} BNB</p>
+      ) : null}
+      {fuel && bnbTotal !== null && fuel.quantity_bnb - bnbTotal > 1e-8 ? (
+        <p className="treasury-spot-order-lock">Binance Spot holds less BNB than the tracked fuel balance.</p>
+      ) : null}
+      <div id={breakdownId} className="treasury-cash-commitments-content" hidden={!showAssets}>
+        {commitments === undefined ? (
+          <span className="treasury-cash-bucket-caption">Breakdown unavailable.</span>
+        ) : commitments.length === 0 ? (
+          <span className="treasury-cash-bucket-caption">No cash reserved for Bargains.</span>
+        ) : (
+          <dl className="treasury-cash-commitments-list" aria-label="Cash reserved by asset">
+            {commitments.map(({ asset_symbol, reserved_quote }) => (
+              <div key={asset_symbol}>
+                <dt>{asset_symbol}</dt>
+                <dd>{formatCurrency(reserved_quote)}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+      </div>
     </div>
   );
 }
@@ -3044,8 +3076,6 @@ function UsdtReserveCard({
     ? exchange.balances?.find((balance) => balance.asset_symbol === "BNB")?.total ?? 0
     : null;
   const bnbLabel = bnbTotal === null ? "—" : `${formatNumber(bnbTotal, 8)} BNB`;
-  const fuel = summary.spot_fee_fuel;
-  const fees = -trackedFeeCost(fuel);
   const refreshKey = [
     holding.quantity,
     holding.invested_capital,
@@ -3099,41 +3129,12 @@ function UsdtReserveCard({
         </button>
       </div>
       <div id="treasury-cash-details" className="treasury-asset-controls" hidden={!expanded}>
-        <TreasuryCashBreakdown summary={summary} />
-        <TreasuryCashActions
-          summary={summary}
-          exchange={exchange}
-          onUpdated={onPortfolioUpdated}
-          onExecuted={onReload}
-        />
-        <details className="treasury-cash-bucket treasury-cash-commitments">
-          <summary>
-            <span className="treasury-cash-bucket-heading">
-              <span>BNB Fee Fuel</span>
-              <strong>{formatNumber(fuel?.quantity_bnb ?? 0, 8)} BNB</strong>
-              <span className="treasury-asset-panel-chevron" aria-hidden="true" />
-            </span>
-            <span className="treasury-cash-bucket-caption">Tracked at cost · {formatCurrency(fuel?.book_value_quote ?? 0)}</span>
-          </summary>
-          <div className="treasury-cash-commitments-content treasury-cash-fees">
-            <span>Fees</span>
-            <strong className={signedToneClass(fees, "")}>{formatSignedCurrency(fees, 4)}</strong>
-          </div>
-          {fuel && fuel.untracked_fees_bnb > 0 ? (
-            <p className="treasury-policy-note">Untracked fees: {formatNumber(fuel.untracked_fees_bnb, 8)} BNB</p>
-          ) : null}
-          {fuel && bnbTotal !== null && fuel.quantity_bnb - bnbTotal > 1e-8 ? (
-            <p className="treasury-policy-note">Binance Spot holds less BNB than the tracked fuel balance.</p>
-          ) : null}
-          <SpotOrderPanel assetSymbol="BNB" feeFuel exchange={exchange} summary={summary} onExecuted={onReload} />
-        </details>
+        <TreasuryCashBreakdown summary={summary} bnbTotal={bnbTotal} />
+        <TreasuryCashActions holding={holding} summary={summary} exchange={exchange}
+          onPortfolioUpdated={onPortfolioUpdated} onReload={onReload} />
         {expanded ? (
-          <>
-            <AssetLedger holding={holding} summary={summary} refreshKey={refreshKey}
-              onPortfolioUpdated={onPortfolioUpdated} onReload={onReload} />
-            <CashPolicyPanel summary={summary} onUpdated={onPortfolioUpdated} />
-            <CustodyPanel holding={holding} onPortfolioUpdated={onPortfolioUpdated} />
-          </>
+          <AssetLedger holding={holding} summary={summary} refreshKey={refreshKey}
+            onPortfolioUpdated={onPortfolioUpdated} onReload={onReload} />
         ) : null}
       </div>
     </article>
@@ -3441,15 +3442,13 @@ export default function TreasuryPage(): JSX.Element {
   const managedCoinCount = holdings.filter(
     (holding) => !holding.is_dry_powder && holding.quantity > 0
   ).length;
-  const assetAllocationPct = (summary?.total_value ?? 0) > 0
-    ? ((summary?.assets_at_market ?? 0) / (summary?.total_value ?? 1)) * 100
-    : 0;
-  const cashAllocationPct = (summary?.total_value ?? 0) > 0
-    ? ((summary?.dry_powder ?? 0) / (summary?.total_value ?? 1)) * 100
-    : 0;
+  const totalValue = summary?.total_value ?? 0;
   const fuel = summary?.spot_fee_fuel;
   const fuelValue = fuel?.book_value_quote ?? 0;
-  const fuelAllocationPct = (summary?.total_value ?? 0) > 0 ? (fuelValue / (summary?.total_value ?? 1)) * 100 : 0;
+  const reserveWithFuel = (summary?.dry_powder ?? 0) + fuelValue;
+  const assetAllocationPct = totalValue > 0 ? ((summary?.assets_at_market ?? 0) / totalValue) * 100 : 0;
+  const reserveAllocationPct = totalValue > 0 ? (reserveWithFuel / totalValue) * 100 : 0;
+  const fuelAllocationPct = totalValue > 0 ? (fuelValue / totalValue) * 100 : 0;
   const holdingsWithFees = summary?.holdings_pnl == null ? null : summary.holdings_pnl - trackedFeeCost(fuel);
   let allocationCursor = 0;
   const allocationStops = allocationHoldings.map((holding, index) => {
@@ -3529,8 +3528,7 @@ export default function TreasuryPage(): JSX.Element {
                 <span className="treasury-summary-label">Treasure Composition</span>
                 <span className="treasury-summary-breakdown treasury-composition-values">
                   <span><small>Assets if sold now</small><strong>{formatCurrency(summary?.assets_at_market ?? 0)}</strong></span>
-                  <span><small>Cash</small><strong>{formatCurrency(summary?.dry_powder ?? 0)}</strong></span>
-                  {fuelValue > 0 ? <span><small>Fee Fuel at Cost</small><strong>{formatCurrency(fuelValue)}</strong></span> : null}
+                  <span><small>Vault Reserve</small><strong>{formatCurrency(reserveWithFuel)}</strong></span>
                 </span>
                 <span className="treasury-summary-card-footer treasury-composition-share">
                   <span>
@@ -3538,10 +3536,9 @@ export default function TreasuryPage(): JSX.Element {
                     <small>in {managedCoinCount} {managedCoinCount === 1 ? "coin" : "coins"}</small>
                   </span>
                   <span>
-                    <strong>{formatPercent(cashAllocationPct)}</strong>
-                    <small>in cash</small>
+                    <strong>{formatPercent(reserveAllocationPct)}</strong>
+                    <small>in Vault Reserve</small>
                   </span>
-                  {fuelValue > 0 ? <span><strong>{formatPercent(fuelAllocationPct)}</strong><small>in fee fuel</small></span> : null}
                 </span>
               </>}
             />
