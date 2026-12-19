@@ -3081,7 +3081,7 @@ function UsdtReserveCard({
           </span>
           <span className="treasury-cash-quick-balances">
             <span><small>USDT Total</small><strong>{formatCurrency(holding.market_value)}</strong></span>
-            <span><small>BNB Spot Total</small><strong>{bnbLabel}</strong></span>
+            <span><small>BNB Total</small><strong>{bnbLabel}</strong></span>
             <span>
               <small>Spendable</small>
               <strong className={signedToneClass(summary.vault_reserve_spendable, "")}>

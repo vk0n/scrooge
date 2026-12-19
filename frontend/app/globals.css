@@ -6002,7 +6002,8 @@ body.logs-page-active .logs-page-panel .log-box {
   }
 }
 
-@media (min-width: 761px) and (max-width: 1180px) and (orientation: landscape) {
+@media (min-width: 761px) and (max-width: 1180px) and (orientation: landscape),
+       (min-width: 961px) and (max-width: 1180px) {
   .treasury-holding-toggle {
     grid-template-columns: minmax(6.5rem, 0.66fr) minmax(0, 5.34fr) 0.7rem;
     gap: 0.3rem;
@@ -6042,6 +6043,56 @@ body.logs-page-active .logs-page-panel .log-box {
       minmax(max-content, 0.94fr)
       max-content
       minmax(max-content, 1.55fr);
+  }
+
+  @supports (grid-template-columns: subgrid) {
+    .treasury-holdings-grid {
+      /* Share the name, six metric tracks and chevron across all holdings. */
+      grid-template-columns:
+        minmax(8.75rem, 1.28fr)
+        minmax(0, 1.32fr)
+        minmax(max-content, 0.82fr)
+        minmax(max-content, 0.82fr)
+        minmax(max-content, 0.94fr)
+        max-content
+        minmax(max-content, 1.55fr)
+        1.25rem;
+      column-gap: 0;
+    }
+
+    .treasury-holdings-grid .treasury-holding-card,
+    .treasury-holdings-grid .treasury-holding-row,
+    .treasury-holdings-grid .treasury-holding-toggle,
+    .treasury-holdings-grid .treasury-holding-toggle.treasury-cash-toggle {
+      display: grid;
+      grid-column: 1 / -1;
+      grid-template-columns: subgrid;
+      column-gap: 0;
+    }
+
+    .treasury-holdings-grid .treasury-holding-head {
+      padding-right: 0.7rem;
+    }
+
+    .treasury-holdings-grid .treasury-holding-lines,
+    .treasury-holdings-grid .treasury-cash-quick-balances {
+      grid-column: 2 / -2;
+      grid-template-columns: subgrid;
+      gap: 0;
+    }
+
+    .treasury-cash-quick-balances > span:nth-child(-n + 2) {
+      grid-column: span 2;
+    }
+
+    .treasury-holdings-grid .treasury-holding-chevron {
+      grid-column: -2;
+      justify-self: center;
+    }
+
+    .treasury-holdings-grid .treasury-asset-controls {
+      grid-column: 1 / -1;
+    }
   }
 }
 
