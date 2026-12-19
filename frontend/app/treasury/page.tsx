@@ -3017,7 +3017,7 @@ function TreasuryCashBreakdown({ summary, bnbTotal }: {
       <div className="treasury-cash-bucket treasury-cash-fuel">
         <div className="treasury-cash-bucket-heading">
           <span>BNB Fee Fuel</span>
-          <strong>{formatNumber(fuel?.quantity_bnb ?? 0, 8)} BNB</strong>
+          <strong>{formatNumber(fuel?.quantity_bnb ?? 0, 8)}</strong>
         </div>
         <div className="treasury-cash-metrics">
           <span>At cost <strong>{formatCurrency(fuel?.book_value_quote ?? 0)}</strong></span>
@@ -3075,7 +3075,6 @@ function UsdtReserveCard({
   const bnbTotal = exchange?.is_balance_verified
     ? exchange.balances?.find((balance) => balance.asset_symbol === "BNB")?.total ?? 0
     : null;
-  const bnbLabel = bnbTotal === null ? "—" : `${formatNumber(bnbTotal, 8)} BNB`;
   const refreshKey = [
     holding.quantity,
     holding.invested_capital,
@@ -3111,7 +3110,7 @@ function UsdtReserveCard({
           </span>
           <span className="treasury-cash-quick-balances">
             <span><small>USDT Total</small><strong>{formatCurrency(holding.market_value)}</strong></span>
-            <span><small>BNB Total</small><strong>{bnbLabel}</strong></span>
+            <span><small>BNB Fuel</small><strong>{formatNumber(summary.spot_fee_fuel?.quantity_bnb ?? 0, 8)}</strong></span>
             <span>
               <small>Spendable</small>
               <strong className={signedToneClass(summary.vault_reserve_spendable, "")}>
