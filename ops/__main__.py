@@ -14,7 +14,9 @@ def main(argv: list[str] | None = None) -> int:
     check = commands.add_parser("check", help="Check local storage and summarize sync issues.")
     check.add_argument("--db-path", type=Path)
     inspect = commands.add_parser("inspect", help="Inspect local records without contacting Binance.")
-    treasury = inspect.add_subparsers(required=True).add_parser("treasury")
+    sections = inspect.add_subparsers(dest="section", required=True)
+    sections.add_parser("futures").add_argument("--db-path", type=Path)
+    treasury = sections.add_parser("treasury")
     treasury.add_argument("asset", type=str.upper)
     treasury.add_argument("--db-path", type=Path)
     repair = commands.add_parser("repair", help="Preview a reconciliation; use --apply to persist it.")
@@ -25,7 +27,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.operation == "check":
             report = diagnostics.check(args.db_path)
         elif args.operation == "inspect":
-            report = diagnostics.inspect_treasury(args.db_path, args.asset)
+            if args.section == "futures":
+                report = diagnostics.inspect_futures(args.db_path)
+            else:
+                report = diagnostics.inspect_treasury(args.db_path, args.asset)
         else:
             report = spot_reconciliation.run(args)
     except (sqlite3.Error, OSError, ValueError, LookupError, RuntimeError) as exc:

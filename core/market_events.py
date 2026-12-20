@@ -104,6 +104,7 @@ class OrderTradeUpdateEvent:
     commission: float | None = None
     reduce_only: bool = False
     source: str = "order_trade_update"
+    client_order_id: str | None = None
     schema_version: int = field(init=False, default=MARKET_EVENT_SCHEMA_VERSION)
     event_type: str = field(init=False, default="order_trade_update")
 
@@ -221,6 +222,7 @@ def market_event_to_dict(event: MarketEvent) -> dict[str, Any]:
             "commission_asset": event.commission_asset,
             "commission": event.commission,
             "reduce_only": event.reduce_only,
+            "client_order_id": event.client_order_id,
             "source": event.source,
             "schema_version": event.schema_version,
             "event_type": event.event_type,
@@ -363,6 +365,7 @@ def _build_market_event(payload: dict[str, Any]) -> MarketEvent:
             commission_asset=payload.get("commission_asset"),
             commission=payload.get("commission"),
             reduce_only=payload.get("reduce_only", False),
+            client_order_id=payload.get("client_order_id"),
             source=payload.get("source", "order_trade_update"),
         )
     raise ValueError(f"Unknown market event type: {event_type or '<empty>'}")

@@ -43,6 +43,12 @@ def _enqueue_action(
         )
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=detail)
 
+    if action in {"update_sl", "update_tp", "close_position"}:
+        position_id = request.query_params.get("position_id")
+        if not position_id:
+            raise HTTPException(status_code=409, detail="Refresh Office before changing a position.")
+        payload = dict(payload or {}, position_id=position_id)
+
     try:
         return enqueue_control_command(action=action, requested_by=_requested_by(request), payload=payload)
     except ValueError as exc:

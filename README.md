@@ -35,6 +35,9 @@ scrooge/
 
 Office is the live Binance USD-M Futures book. It owns the current leveraged trade, realtime market and account streams, indicator-driven decisions, Safety Net, Treasure Mark, Tail Guard, and operator controls.
 
+See [live Futures reconciliation](docs/futures-lifecycle.md) for deployment,
+pending orders, external exits, PnL boundaries and the optional emergency stop.
+
 #### Strategy Modes
 
 - `strategy_mode: discrete`
@@ -247,6 +250,7 @@ Run from the repository root with `ops/requirements.txt` installed, or use the
 ```bash
 python -m ops check
 python -m ops inspect treasury BTC
+python -m ops inspect futures
 python -m ops repair spot --help
 docker compose pull ops
 docker compose run --rm ops check

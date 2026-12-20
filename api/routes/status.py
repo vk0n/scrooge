@@ -14,6 +14,7 @@ from services.state_service import (
     resolve_open_trade_info,
     resolve_trade_status,
     resolve_trading_enabled,
+    resolve_futures_guard,
     resolve_trailing_state,
 )
 
@@ -83,6 +84,7 @@ def get_status() -> dict[str, object]:
     return {
         "bot_running_status": bot_running_status,
         "trading_enabled": trading_enabled,
+        "futures_guard": resolve_futures_guard(state),
         "balance": balance_value,
         "last_price": last_price,
         "last_price_updated_at": resolve_last_price_updated_at(state),

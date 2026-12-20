@@ -1,10 +1,11 @@
 """Local diagnostics only: no exchanges, migrations or portfolio backfills."""
 
+import json
 import sqlite3
 from pathlib import Path
 from typing import Any
 
-from core.runtime_db import RUNTIME_DB_SCHEMA_VERSION, read_runtime_db
+from core.runtime_db import RUNTIME_DB_SCHEMA_VERSION, STATE_SNAPSHOT_KEY, read_runtime_db
 
 
 def _spot_issues(db: sqlite3.Connection, asset: str | None = None) -> list[dict[str, Any]]:
@@ -50,11 +51,39 @@ def check(path: Path | None) -> dict[str, Any]:
             """
             SELECT code, COUNT(*) AS events, MAX(sort_ts_ms) AS last_at_ms
             FROM event_history
-            WHERE code IN ('position_sync_cleared', 'position_sync_unmanaged', 'position_sync_unexpected_fill')
+            WHERE code IN ('position_sync_cleared', 'position_sync_unmanaged', 'position_sync_unexpected_fill', 'futures_reconciliation')
             GROUP BY code ORDER BY code
             """
         )]
         return report
+
+
+def inspect_futures(path: Path | None) -> dict[str, Any]:
+    with read_runtime_db(path) as db:
+        row = db.execute("SELECT payload_json FROM runtime_state_snapshot WHERE state_key = ?",
+                         (STATE_SNAPSHOT_KEY,)).fetchone()
+        if row is None:
+            return {"issues": ["missing runtime snapshot"]}
+        state = json.loads(row[0])
+        position = state.get("position") or {}
+        issues = [state[key] for key in ("futures_issue", "futures_review") if state.get(key)]
+        fields = ("symbol", "side", "size", "entry", "entry_time", "leverage", "position_id",
+                  "entry_order_id", "entry_last_fill", "initial_size", "sl", "tp",
+                  "emergency_sl", "stop_client_id", "stop_trigger", "stop_status")
+        for action in ("open", "close"):
+            if position.get(action + "_pending"):
+                issues.append(f"Pending {action}")
+                fields += (action + "_client_id", action + "_requested_at", f"pending_{action}_order_id")
+        return {
+            "issues": issues,
+            "trading_enabled": state.get("trading_enabled"),
+            "local": {key: position[key] for key in fields if key in position} or None,
+            "last_observation": state.get("exchange_position"),
+            "recent_exits": [dict(r) for r in db.execute(
+                "SELECT side, size, entry_time, exit_time, exit_reason, net_pnl FROM trade_history "
+                "ORDER BY sort_ts_ms DESC LIMIT 5"
+            )],
+        }
 
 
 def inspect_treasury(path: Path | None, asset: str) -> dict[str, Any]:

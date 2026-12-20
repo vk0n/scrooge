@@ -10,16 +10,10 @@ from typing import Any, Callable, Iterable
 import pandas as pd
 from tqdm import tqdm
 
+from bot import futures
 from bot.event_log import emit_event, get_technical_logger
-from bot.state import load_state, save_state, update_balance, update_position
-from bot.trade import (
-    can_open_trade,
-    close_position,
-    compute_qty,
-    get_balance,
-    get_order_execution_summary,
-    open_position,
-)
+from bot.state import load_state, save_state, update_position
+from bot.trade import can_open_trade, compute_qty
 from core.event_store import build_event_record, get_event_store
 from core.feature_engine import FeatureEngine, floor_ns, interval_to_ns
 from core.indicator_inputs import (
@@ -1380,7 +1374,15 @@ def consume_manual_trade_suggestion(state: dict[str, Any], live: bool) -> dict[s
         return None
     state["manual_trade_suggestion"] = None
     if live:
-        save_state(state)
+        save_state(state, strict=True)
+        try:
+            age = (datetime.now(UTC) - datetime.fromisoformat(suggestion["requested_at"])).total_seconds()
+        except (TypeError, ValueError, KeyError):
+            age = float("inf")
+        if not -5 <= age <= 60:
+            emit_event(code="manual_trade_expired", category="command", ts=utc_now_text("%Y-%m-%d %H:%M:%S"),
+                       level="warning", persist_ui=True, ui_message="The trade suggestion expired before a live tick.")
+            return None
     return suggestion
 
 
@@ -1671,7 +1673,7 @@ def resolve_entry_decision(
     manual_long = manual_side == "buy"
     manual_short = manual_side == "sell"
 
-    if (price < lower and rsi < config.rsi_long_open_threshold and price >= ema) or manual_long:
+    if manual_long or (manual_side is None and price < lower and rsi < config.rsi_long_open_threshold and price >= ema):
         size = qty_local * 0.5 if rsi > config.rsi_long_qty_threshold else qty_local
         sl = price - atr * config.sl_mult
         tp = price + atr * config.tp_mult
@@ -1696,7 +1698,7 @@ def resolve_entry_decision(
             trigger=trigger,
         )
 
-    if (price > upper and rsi > config.rsi_short_open_threshold and price < ema) or manual_short:
+    if manual_short or (manual_side is None and price > upper and rsi > config.rsi_short_open_threshold and price < ema):
         size = qty_local * 0.5 if rsi < config.rsi_short_qty_threshold else qty_local
         sl = price + atr * config.sl_mult
         tp = price - atr * config.tp_mult
@@ -1741,100 +1743,6 @@ def build_position_from_entry(decision: EntryDecision, *, row_ts: str) -> dict[s
     }
 
 
-def _execution_summary_ts(summary: dict[str, Any] | None, fallback: str) -> str:
-    if not isinstance(summary, dict):
-        return fallback
-    return format_event_timestamp(summary.get("update_time_ms")) if summary.get("update_time_ms") is not None else fallback
-
-
-def _apply_entry_execution_summary(
-    position: dict[str, Any],
-    summary: dict[str, Any] | None,
-    *,
-    side: str,
-    fallback_ts: str,
-) -> None:
-    if not isinstance(summary, dict):
-        return
-
-    avg_price = to_float(summary.get("avg_price"))
-    executed_qty = to_float(summary.get("executed_qty"))
-    commission = to_float(summary.get("commission"))
-    order_id = summary.get("order_id")
-    ts_label = _execution_summary_ts(summary, fallback=fallback_ts)
-
-    if avg_price is not None and avg_price > 0:
-        position["entry"] = avg_price
-        position["exchange_entry_price"] = avg_price
-    if executed_qty is not None and executed_qty > 0:
-        position["size"] = executed_qty
-        position["exchange_position_amt"] = executed_qty if side == "long" else -executed_qty
-    if commission is not None:
-        position["entry_fee_paid"] = commission
-    if order_id is not None:
-        position["entry_order_id"] = order_id
-    position["entry_time"] = ts_label
-    position["time"] = ts_label
-    position["entry_execution_time"] = ts_label
-    position["exchange_position_side"] = "LONG" if side == "long" else "SHORT"
-    position["exchange_position_updated_at"] = ts_label
-
-
-def _apply_exit_execution_summary(
-    trade: dict[str, Any],
-    position: dict[str, Any],
-    summary: dict[str, Any] | None,
-    *,
-    fee_rate: float,
-) -> float:
-    entry_fee_paid = to_float(position.get("entry_fee_paid"))
-    if entry_fee_paid is None:
-        entry_fee_paid = _position_entry_fee(position, fee_rate)
-
-    if not isinstance(summary, dict):
-        return float(trade["net_pnl"])
-
-    avg_price = to_float(summary.get("avg_price"))
-    close_commission = to_float(summary.get("commission"))
-    realized_pnl = to_float(summary.get("realized_pnl"))
-    executed_qty = to_float(summary.get("executed_qty"))
-    order_id = summary.get("order_id")
-    execution_ts = _execution_summary_ts(summary, fallback=str(trade.get("exit_time") or ""))
-
-    if avg_price is not None and avg_price > 0:
-        trade["exit"] = avg_price
-    if executed_qty is not None and executed_qty > 0:
-        trade["exit_execution_qty"] = executed_qty
-    if order_id is not None:
-        trade["exit_order_id"] = order_id
-    trade["exit_time"] = execution_ts
-    trade["exit_execution_time"] = execution_ts
-    if entry_fee_paid is not None:
-        trade["entry_fee"] = entry_fee_paid
-    if close_commission is not None:
-        trade["exit_fee"] = close_commission
-
-    gross_pnl = realized_pnl if realized_pnl is not None else to_float(trade.get("gross_pnl"))
-    if gross_pnl is not None:
-        trade["gross_pnl"] = gross_pnl
-
-    total_fee = None
-    if entry_fee_paid is not None and close_commission is not None:
-        total_fee = entry_fee_paid + close_commission
-    elif to_float(trade.get("fee")) is not None:
-        total_fee = to_float(trade.get("fee"))
-
-    if total_fee is not None:
-        trade["fee"] = total_fee
-
-    if gross_pnl is not None and total_fee is not None:
-        trade["net_pnl"] = gross_pnl - total_fee
-    elif gross_pnl is not None and close_commission is None and entry_fee_paid is not None:
-        trade["net_pnl"] = gross_pnl - entry_fee_paid
-
-    return float(trade["net_pnl"])
-
-
 def sanitize_trade_for_history(trade: dict[str, Any]) -> dict[str, Any]:
     sanitized: dict[str, Any] = {}
     for key, value in trade.items():
@@ -1842,50 +1750,6 @@ def sanitize_trade_for_history(trade: dict[str, Any]) -> dict[str, Any]:
             continue
         sanitized[key] = value
     return sanitized
-
-
-def _mark_position_close_pending(
-    position: dict[str, Any],
-    *,
-    trade: dict[str, Any],
-    event_payload: dict[str, Any],
-    event_ts: str,
-    runtime_mode: str,
-    strategy_mode: str | None,
-    order_id: Any = None,
-) -> dict[str, Any]:
-    pending_position = dict(position)
-    pending_position["close_pending"] = True
-    pending_position["close_requested_at"] = event_ts
-    pending_position["pending_close_trade"] = sanitize_trade_for_history(trade)
-    pending_position["pending_close_event"] = dict(event_payload)
-    pending_position["pending_close_event_ts"] = str(trade.get("exit_time") or event_ts)
-    pending_position["pending_close_runtime_mode"] = runtime_mode
-    pending_position["pending_close_strategy_mode"] = strategy_mode
-    if order_id is not None:
-        pending_position["pending_close_order_id"] = order_id
-    return pending_position
-
-
-def _mark_position_open_pending(
-    position: dict[str, Any],
-    *,
-    event_payload: dict[str, Any],
-    event_ts: str,
-    runtime_mode: str,
-    strategy_mode: str | None,
-    order_id: Any = None,
-) -> dict[str, Any]:
-    pending_position = dict(position)
-    pending_position["open_pending"] = True
-    pending_position["open_requested_at"] = event_ts
-    pending_position["pending_open_event"] = dict(event_payload)
-    pending_position["pending_open_event_ts"] = event_ts
-    pending_position["pending_open_runtime_mode"] = runtime_mode
-    pending_position["pending_open_strategy_mode"] = strategy_mode
-    if order_id is not None:
-        pending_position["pending_open_order_id"] = order_id
-    return pending_position
 
 
 def build_exit_trade(
@@ -2109,7 +1973,7 @@ def resolve_management_decision(
     atr = float(snapshot.atr)
     rsi = float(snapshot.rsi)
 
-    if side == "long" and price <= metrics.liquidation_price:
+    if config.runtime_mode != "live" and side == "long" and price <= metrics.liquidation_price:
         return ExitDecision(
             event_code="trade_liquidated",
             category="risk",
@@ -2122,7 +1986,7 @@ def resolve_management_decision(
             liq_price=metrics.liquidation_price,
         )
 
-    if side == "short" and price >= metrics.liquidation_price:
+    if config.runtime_mode != "live" and side == "short" and price >= metrics.liquidation_price:
         return ExitDecision(
             event_code="trade_liquidated",
             category="risk",
@@ -2340,78 +2204,9 @@ def apply_exit_decision(
             symbol=config.symbol,
             net_pnl=float(trade["net_pnl"]),
         )
-        active_position = position
-        pending_position = _mark_position_close_pending(
-            position,
-            trade=trade,
-            event_payload=pending_event,
-            event_ts=log_ts,
-            runtime_mode=config.runtime_mode,
-            strategy_mode=config.strategy_mode,
-        )
-        update_position(state, pending_position)
-        position = state.get("position") if isinstance(state.get("position"), dict) else pending_position
-        close_order = None
-        if decision.reason != "liquidation":
-            close_order = close_position(config.symbol)
-            if not isinstance(close_order, dict) or close_order.get("orderId") is None:
-                update_position(state, active_position)
-                emit_event(
-                    code="trade_close_submission_failed",
-                    category="error",
-                    ts=log_ts,
-                    level="error",
-                    notify=True,
-                    persist_ui=True,
-                    runtime_mode=config.runtime_mode,
-                    strategy_mode=config.strategy_mode,
-                    symbol=config.symbol,
-                    side=position.get("side"),
-                    exit_reason=decision.reason,
-                    ui_message=(
-                        f"I tried to close the {str(position.get('side') or 'position')} on {config.symbol} "
-                        f"by {decision.reason}, but the exchange gave me no order confirmation. "
-                        "I shall keep the position active and try again on the next qualifying tick."
-                    ),
-                )
-                technical_logger.error(
-                    "live_exit_submission_failed symbol=%s reason=%s side=%s close_order=%s",
-                    config.symbol,
-                    decision.reason,
-                    position.get("side"),
-                    close_order,
-                )
-                return balance, active_position
-            execution_summary = get_order_execution_summary(config.symbol, close_order)
-            _apply_exit_execution_summary(
-                trade,
-                position,
-                execution_summary,
-                fee_rate=config.fee_rate,
-            )
-        current_position = state.get("position")
-        if isinstance(current_position, dict) and bool(current_position.get("close_pending")):
-            close_requested_at = str(current_position.get("close_requested_at") or "")
-            if close_requested_at == log_ts:
-                refreshed_pending_position = dict(current_position)
-                refreshed_pending_position["pending_close_trade"] = sanitize_trade_for_history(trade)
-                refreshed_pending_position["pending_close_event"] = dict(
-                    build_exit_event_payload(
-                        decision,
-                        symbol=config.symbol,
-                        net_pnl=float(trade["net_pnl"]),
-                    )
-                )
-                refreshed_pending_position["pending_close_event_ts"] = str(trade.get("exit_time") or log_ts)
-                if isinstance(close_order, dict) and close_order.get("orderId") is not None:
-                    refreshed_pending_position["pending_close_order_id"] = close_order.get("orderId")
-                update_position(state, refreshed_pending_position)
-                position = refreshed_pending_position
-        current_balance = get_balance()
-        balance = current_balance
-        update_balance(state, balance)
-        current_position = state.get("position")
-        position = current_position if isinstance(current_position, dict) else position
+        futures.submit_exit(state, config.symbol, reason=decision.reason,
+                            event=pending_event, details=sanitize_trade_for_history(trade))
+        position = state["position"]
     else:
         balance, _ = apply_backtest_exit_transition(
             balance,
@@ -2513,7 +2308,7 @@ def process_discrete_row(
             runtime.balance = balance
             runtime.position = position
             return
-        if not config.allow_entries:
+        if not config.allow_entries or (live and (state.get("futures_issue") or state.get("futures_review"))):
             if trace_candidates:
                 _trace_entry_external_blocker(
                     runtime,
@@ -2530,6 +2325,10 @@ def process_discrete_row(
         manual_trade_suggestion = consume_manual_trade_suggestion(state, live) if live else None
         manual_side = manual_trade_suggestion["side"] if manual_trade_suggestion else None
 
+        if live and manual_side is None and not entry_trace_enabled:
+            if resolve_entry_decision(snapshot, config=config, qty_local=1, manual_side=None) is None:
+                runtime.balance, runtime.position = balance, None
+                return
         qty_local = compute_qty(
             config.symbol,
             balance,
@@ -2628,99 +2427,8 @@ def process_discrete_row(
                         fee=entry_fee,
                         rsi=rsi,
                     )
-                    pending_position = _mark_position_open_pending(
-                        position,
-                        event_payload=event_kwargs,
-                        event_ts=log_ts,
-                        runtime_mode=config.runtime_mode,
-                        strategy_mode=config.strategy_mode,
-                    )
-                    update_position(state, pending_position)
-                    position = state.get("position") if isinstance(state.get("position"), dict) else pending_position
-                    side_command = "BUY" if entry_decision.side == "long" else "SELL"
-                    open_order = open_position(
-                        config.symbol,
-                        side_command,
-                        entry_decision.size,
-                        entry_decision.sl,
-                        entry_decision.tp,
-                        config.leverage,
-                    )
-                    if not isinstance(open_order, dict) or open_order.get("orderId") is None:
-                        update_position(state, None)
-                        emit_event(
-                            code="trade_open_submission_failed",
-                            category="error",
-                            ts=log_ts,
-                            level="error",
-                            notify=True,
-                            persist_ui=True,
-                            runtime_mode=config.runtime_mode,
-                            strategy_mode=config.strategy_mode,
-                            symbol=config.symbol,
-                            side=entry_decision.side,
-                            trigger=entry_decision.trigger,
-                            ui_message=(
-                                f"I refused to open a new {entry_decision.side} on {config.symbol} because "
-                                "the exchange did not confirm a fresh opening order. "
-                                "I shall leave the ledger untouched."
-                            ),
-                        )
-                        runtime.balance = balance
-                        runtime.position = None
-                        return
-                    execution_summary = get_order_execution_summary(config.symbol, open_order)
-                    _apply_entry_execution_summary(
-                        position,
-                        execution_summary,
-                        side=entry_decision.side,
-                        fallback_ts=row_ts,
-                    )
-                    refresh_position_snapshot(position, price, config.leverage, row_ts)
-                    factual_entry_fee = to_float(position.get("entry_fee_paid"))
-                    if factual_entry_fee is not None:
-                        entry_fee = factual_entry_fee
-                    current_position = state.get("position")
-                    if isinstance(current_position, dict) and bool(current_position.get("open_pending")):
-                        open_requested_at = str(current_position.get("open_requested_at") or "")
-                        if open_requested_at == log_ts:
-                            refreshed_pending_position = dict(current_position)
-                            event_kwargs["entry"] = float(position["entry"])
-                            event_kwargs["size"] = float(position["size"])
-                            refreshed_pending_position.update(
-                                {
-                                    "side": position.get("side"),
-                                    "size": position.get("size"),
-                                    "entry": position.get("entry"),
-                                    "time": position.get("time"),
-                                    "entry_time": position.get("entry_time"),
-                                    "stake_mode": position.get("stake_mode"),
-                                    "trigger": position.get("trigger"),
-                                    "entry_rsi": position.get("entry_rsi"),
-                                    "decision_time": row_ts,
-                                    "entry_fee_paid": position.get("entry_fee_paid"),
-                                    "entry_order_id": position.get("entry_order_id"),
-                                    "entry_execution_time": position.get("entry_execution_time"),
-                                    "exchange_position_amt": position.get("exchange_position_amt"),
-                                    "exchange_entry_price": position.get("exchange_entry_price"),
-                                    "exchange_unrealized_pnl": position.get("exchange_unrealized_pnl"),
-                                    "exchange_position_side": position.get("exchange_position_side"),
-                                    "exchange_isolated_margin": position.get("exchange_isolated_margin"),
-                                    "exchange_mark_price": position.get("exchange_mark_price"),
-                                    "exchange_liq_price": position.get("exchange_liq_price"),
-                                    "exchange_break_even_price": position.get("exchange_break_even_price"),
-                                    "exchange_position_updated_at": position.get("exchange_position_updated_at"),
-                                    "pending_open_event": dict(event_kwargs),
-                                }
-                            )
-                            if isinstance(open_order, dict) and open_order.get("orderId") is not None:
-                                refreshed_pending_position["pending_open_order_id"] = open_order.get("orderId")
-                            update_position(state, refreshed_pending_position)
-                            position = refreshed_pending_position
-                    balance = get_balance()
-                    update_balance(state, balance)
-                    current_position = state.get("position")
-                    position = current_position if isinstance(current_position, dict) else position
+                    futures.submit_entry(state, config.symbol, position, config.leverage, event_kwargs)
+                position = state.get("position")
             else:
                 balance -= _position_entry_fee(position, config.fee_rate)
                 event_kwargs = build_trade_opened_event_payload(

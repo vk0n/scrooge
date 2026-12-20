@@ -24,19 +24,15 @@ from bot.spot_account import SpotBalanceMonitor
 from bot.spot_execution import SpotOrderExecutor
 from bot.spot_signal import RollingSpotSignalMonitor
 from bot.spot_strategy import ProgressiveSpotSwingExecutor
-from bot.state import add_closed_trade, load_state, save_state, update_balance, update_position
+from bot import futures
+from bot.state import load_state, save_state, update_balance
 from bot.strategy_chart import StrategyChartRecorder
 from bot.treasury_transfer import TreasuryTransferExecutor
 from bot.trade import (
-    close_position,
     get_balance,
     get_cached_balance_age_seconds,
     get_cached_balance,
-    get_cached_open_position,
-    get_cached_position_age_seconds,
     get_open_position,
-    get_order_execution_summary,
-    set_leverage,
 )
 from core.event_store import reset_event_store
 from core.engine import initialize_realtime_strategy_processor, run_strategy_on_snapshot
@@ -426,83 +422,15 @@ def _append_latest_chart_candle(
         return last_ts_ms
 
 
-def _optional_float(value: Any) -> float | None:
-    try:
-        numeric = float(value)
-    except (TypeError, ValueError):
-        return None
-    if not math.isfinite(numeric):
-        return None
-    return numeric
-
-
-def _sync_exchange_position_snapshot_into_state(
-    current_state: dict[str, Any],
-    *,
-    symbol: str,
-    position_snapshot: dict[str, Any],
-    ts_label: str,
-) -> None:
-    position_amt = _optional_float(position_snapshot.get("positionAmt"))
-    entry_price = _optional_float(position_snapshot.get("entryPrice"))
-    unrealized_pnl = _optional_float(position_snapshot.get("unRealizedProfit"))
-    isolated_margin = (
-        _optional_float(position_snapshot.get("isolatedWallet"))
-        or _optional_float(position_snapshot.get("isolatedMargin"))
-    )
-    mark_price = _optional_float(position_snapshot.get("markPrice"))
-    liq_price = _optional_float(position_snapshot.get("liquidationPrice"))
-    break_even_price = _optional_float(position_snapshot.get("breakEvenPrice"))
-    position_side = position_snapshot.get("positionSide")
-
-    current_state["exchange_position"] = {
-        "symbol": symbol,
-        "position_amt": position_amt,
-        "entry_price": entry_price,
-        "unrealized_pnl": unrealized_pnl,
-        "position_side": position_side,
-        "isolated_margin": isolated_margin,
-        "mark_price": mark_price,
-        "liq_price": liq_price,
-        "break_even_price": break_even_price,
-        "updated_at": ts_label,
-        "source": "rest_position_snapshot",
-    }
-
-    current_position = current_state.get("position")
-    if not isinstance(current_position, dict):
-        return
-
-    current_position["exchange_position_amt"] = position_amt
-    current_position["exchange_entry_price"] = entry_price
-    current_position["exchange_unrealized_pnl"] = unrealized_pnl
-    current_position["exchange_position_side"] = position_side
-    current_position["exchange_isolated_margin"] = isolated_margin
-    current_position["exchange_mark_price"] = mark_price
-    current_position["exchange_liq_price"] = liq_price
-    current_position["exchange_break_even_price"] = break_even_price
-    current_position["exchange_position_updated_at"] = ts_label
-
-
 def _build_command_kwargs(
     symbol: str,
     *,
-    leverage: float,
-    fee_rate: float,
     spot_order_executor: SpotOrderExecutor | None = None,
     treasury_transfer_executor: TreasuryTransferExecutor | None = None,
 ) -> dict[str, Any]:
     return {
         "symbol": symbol,
-        "close_position_fn": close_position,
         "get_open_position_fn": get_open_position,
-        "get_balance_fn": get_balance,
-        "update_position_fn": update_position,
-        "update_balance_fn": update_balance,
-        "add_closed_trade_fn": add_closed_trade,
-        "get_order_execution_summary_fn": get_order_execution_summary,
-        "leverage": leverage,
-        "fee_rate": fee_rate,
         "execute_spot_order_fn": spot_order_executor.execute if spot_order_executor is not None else None,
         "execute_treasury_transfer_fn": (
             treasury_transfer_executor.execute if treasury_transfer_executor is not None else None
@@ -578,7 +506,7 @@ if __name__ == "__main__":
         treasury_config = treasury_strategy_config_from_mapping(cfg.get("treasury"))
         spot_client = create_binance_client(api_key, api_secret, logger=technical_logger, ping=False)
         # Load or create state
-        state = load_state()
+        state = load_state(strict=True)
         db_path = runtime_db_path()
         if spot_execution_enabled:
             start_spot_fee_fuel_tracking(db_path)
@@ -593,7 +521,6 @@ if __name__ == "__main__":
         last_trading_enabled: bool | None = None
         cache_health_flags = {
             "balance_cache_stale_logged": False,
-            "position_cache_stale_logged": False,
         }
         last_balance_refresh_monotonic = 0.0
         last_strategy_candle_open_time: str | None = None
@@ -618,8 +545,6 @@ if __name__ == "__main__":
         )
         command_kwargs = _build_command_kwargs(
             symbol,
-            leverage=lvrg,
-            fee_rate=0.0005,
             spot_order_executor=spot_order_executor,
             treasury_transfer_executor=treasury_transfer_executor,
         )
@@ -631,7 +556,7 @@ if __name__ == "__main__":
             lvrg,
             strategy_mode,
         )
-        set_leverage(symbol, lvrg)
+        last_reconciliation = next_reconciliation = 0.0
         live_market_stream = LiveMarketStream(
             api_key=api_key,
             api_secret=api_secret,
@@ -644,10 +569,10 @@ if __name__ == "__main__":
             fetch_historical_fn=fetch_historical,
             indicator_inputs=indicator_inputs,
             get_balance_fn=get_balance,
-            get_open_position_fn=get_open_position,
         )
         if not live_market_stream.start():
             raise RuntimeError("Live market stream failed to start.")
+
         def resolve_live_balance() -> float:
             cached_balance = get_cached_balance()
             cache_age = get_cached_balance_age_seconds()
@@ -683,58 +608,6 @@ if __name__ == "__main__":
                 cache_health_flags["balance_cache_stale_logged"] = True
 
             return get_balance()
-
-        def resolve_live_position(current_symbol: str, expect_position: bool) -> dict[str, Any] | None:
-            cached_position = get_cached_open_position(current_symbol)
-            cache_age = get_cached_position_age_seconds(current_symbol)
-            user_stream_connected = live_market_stream.is_user_stream_connected() if live_market_stream is not None else False
-            if (
-                cached_position is not None
-                and (
-                    user_stream_connected
-                    or (cache_age is not None and cache_age <= user_stream_stale_after_seconds)
-                )
-            ):
-                if cache_health_flags["position_cache_stale_logged"]:
-                    technical_logger.info(
-                        "user_stream_position_cache_restored symbol=%s age=%.2f threshold=%.2f connected=%s",
-                        current_symbol,
-                        -1.0 if cache_age is None else cache_age,
-                        user_stream_stale_after_seconds,
-                        user_stream_connected,
-                    )
-                    cache_health_flags["position_cache_stale_logged"] = False
-                return cached_position
-
-            if (
-                cached_position is not None
-                and cache_age is not None
-                and expect_position
-                and not user_stream_connected
-                and not cache_health_flags["position_cache_stale_logged"]
-            ):
-                technical_logger.warning(
-                    "user_stream_position_cache_stale symbol=%s age=%.2f threshold=%.2f fallback=rest",
-                    current_symbol,
-                    cache_age,
-                    user_stream_stale_after_seconds,
-                )
-                cache_health_flags["position_cache_stale_logged"] = True
-
-            pos = get_open_position(current_symbol) if expect_position else get_cached_open_position(current_symbol)
-            if pos is not None:
-                with state_lock:
-                    current_state = runtime_context.get("state")
-                    if isinstance(current_state, dict):
-                        _sync_exchange_position_snapshot_into_state(
-                            current_state,
-                            symbol=current_symbol,
-                            position_snapshot=pos,
-                            ts_label=utc_now_text("%Y-%m-%d %H:%M:%S"),
-                        )
-                        runtime_context["state"] = current_state
-                cache_health_flags["position_cache_stale_logged"] = False
-            return pos
 
         def initialize_live_realtime_processor(current_state: dict[str, Any]) -> Any:
             if live_market_stream is None:
@@ -813,6 +686,16 @@ if __name__ == "__main__":
                 technical_logger.info("spot_signal_monitor_disabled reason=execution_disabled")
             while True:
                 try:
+                    pending = state.get("position") or {}
+                    urgent = pending.get("open_pending") or pending.get("close_pending") or state.get("futures_issue")
+                    now = time.monotonic()
+                    if (live_market_stream.futures_dirty.is_set() or now >= next_reconciliation
+                            or (urgent and now >= last_reconciliation + 2)):
+                        live_market_stream.futures_dirty.clear()
+                        with state_lock:
+                            futures.reconcile(state, symbol, lvrg)
+                        last_reconciliation = time.monotonic()
+                        next_reconciliation = last_reconciliation + 20
                     if control_client is None:
                         control_client = get_control_client()
 
@@ -820,7 +703,7 @@ if __name__ == "__main__":
                         state, restart_now = process_pending_commands(
                             control_client,
                             state,
-                            save_state,
+                            lambda current: save_state(current, strict=True),
                             pending_restarts=pending_restarts,
                             **command_kwargs,
                         )
@@ -829,6 +712,11 @@ if __name__ == "__main__":
 
                     if restart_requested:
                         next_cfg = load_config()
+                        if (state.get("position") or state.get("futures_issue")) and (
+                            next_cfg["symbol"] != symbol or next_cfg["leverage"] != lvrg
+                        ):
+                            restart_requested = False
+                            raise ValueError("Cannot switch Futures symbol or leverage during an active position or reconciliation")
                         next_revision = config_revision(next_cfg)
                         next_treasury_config = treasury_strategy_config_from_mapping(
                             next_cfg.get("treasury")
@@ -848,11 +736,9 @@ if __name__ == "__main__":
                         intervals = cfg["intervals"]
                         indicator_inputs = _resolve_live_indicator_inputs(cfg, strategy_mode=strategy_mode)
                         params = cfg["params"]
-                        set_leverage(symbol, lvrg)
+                        next_reconciliation = 0.0
                         command_kwargs = _build_command_kwargs(
                             symbol,
-                            leverage=lvrg,
-                            fee_rate=0.0005,
                             spot_order_executor=spot_order_executor,
                             treasury_transfer_executor=treasury_transfer_executor,
                         )
@@ -894,7 +780,6 @@ if __name__ == "__main__":
                         report_config_reload(control_client, pending_restarts, next_revision)
                         restart_requested = False
                         cache_health_flags["balance_cache_stale_logged"] = False
-                        cache_health_flags["position_cache_stale_logged"] = False
                         last_balance_refresh_monotonic = 0.0
                         last_strategy_candle_open_time = None
                         technical_logger.info(
@@ -938,20 +823,6 @@ if __name__ == "__main__":
                         with state_lock:
                             trading_enabled = bool(state.get("trading_enabled", True))
                             has_position = isinstance(state.get("position"), dict)
-
-                        pos = resolve_live_position(symbol, has_position)
-                        if pos:
-                            with state_lock:
-                                position = state.get("position") if isinstance(state.get("position"), dict) else {}
-                            technical_logger.debug(
-                                "live_open_position amount=%s symbol=%s tp=%s sl=%s",
-                                pos.get("positionAmt"),
-                                pos.get("symbol"),
-                                position.get("tp", "n/a"),
-                                position.get("sl", "n/a"),
-                            )
-                        else:
-                            technical_logger.debug("live_no_open_positions symbol=%s", symbol)
 
                         if debug_strategy_ticks:
                             technical_logger.debug(
@@ -1013,20 +884,6 @@ if __name__ == "__main__":
                     if not trading_enabled and not has_position:
                         technical_logger.debug("live_skip_strategy_on_closed_candle trading_enabled=false has_position=false")
                         continue
-
-                    pos = resolve_live_position(symbol, has_position)
-                    if pos:
-                        with state_lock:
-                            position = state.get("position") if isinstance(state.get("position"), dict) else {}
-                        technical_logger.debug(
-                            "live_open_position amount=%s symbol=%s tp=%s sl=%s",
-                            pos.get("positionAmt"),
-                            pos.get("symbol"),
-                            position.get("tp", "n/a"),
-                            position.get("sl", "n/a"),
-                        )
-                    else:
-                        technical_logger.debug("live_no_open_positions symbol=%s", symbol)
 
                     if debug_strategy_ticks:
                         technical_logger.info(

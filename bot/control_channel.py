@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from datetime import datetime
 from typing import Any, Callable
 from bot.event_log import emit_event, get_technical_logger
-from core.engine import sanitize_trade_for_history
+from bot import futures
 from core.fee_fuel import FUEL_COMMAND
-from core.time_utils import utc_now_iso, utc_now_text, utc_text_from_timestamp
+from core.time_utils import utc_now_iso, utc_now_text
 
 try:
     import redis
@@ -64,69 +65,9 @@ def _as_float(value: Any) -> float | None:
         numeric = float(value)
     except (TypeError, ValueError):
         return None
-    if not numeric == numeric:  # NaN check without math import
+    if not math.isfinite(numeric):
         return None
     return numeric
-
-
-def _extract_exit_price(order_response: Any) -> float | None:
-    if not isinstance(order_response, dict):
-        return None
-    for key in ("avgPrice", "price", "stopPrice"):
-        candidate = _as_float(order_response.get(key))
-        if candidate is not None and candidate > 0:
-            return candidate
-    return None
-
-
-def _ratio_to_percent(numerator: Any, denominator: Any) -> float | None:
-    left = _as_float(numerator)
-    right = _as_float(denominator)
-    if left is None or right is None or right == 0:
-        return None
-    return (left / right) * 100.0
-
-
-def _manual_close_trade_pnl(
-    position: dict[str, Any],
-    *,
-    exit_price: float | None,
-    fee_rate: float | None,
-    leverage: float | None,
-    entry_fee_paid: float | None = None,
-    realized_pnl: float | None = None,
-    exit_commission: float | None = None,
-) -> tuple[float | None, float | None, float | None, float | None]:
-    side = str(position.get("side", "")).strip().lower()
-    size = _as_float(position.get("size"))
-    entry_price = _as_float(position.get("exchange_entry_price")) or _as_float(position.get("entry"))
-    margin_used = _as_float(position.get("exchange_isolated_margin")) or _as_float(position.get("margin_used"))
-    if margin_used is None and entry_price is not None and size is not None:
-        leverage_value = _as_float(leverage)
-        if leverage_value is not None and leverage_value > 0:
-            margin_used = (entry_price * size) / leverage_value
-
-    if side not in {"long", "short"} or size is None or size <= 0 or entry_price is None or entry_price <= 0 or exit_price is None:
-        return None, None, None, margin_used
-
-    position_value = entry_price * size
-    if realized_pnl is not None:
-        gross_pnl = realized_pnl
-    elif side == "long":
-        gross_pnl = (exit_price - entry_price) * size
-    else:
-        gross_pnl = (entry_price - exit_price) * size
-
-    fee_total = None
-    if entry_fee_paid is not None and exit_commission is not None:
-        fee_total = entry_fee_paid + exit_commission
-    else:
-        fee_rate_value = _as_float(fee_rate)
-        if fee_rate_value is not None and fee_rate_value >= 0:
-            fee_total = position_value * fee_rate_value * 2.0
-
-    net_pnl = gross_pnl - fee_total if fee_total is not None else gross_pnl
-    return net_pnl, gross_pnl, fee_total, margin_used
 
 
 def _validate_level_update(action: str, new_value: float, position: dict[str, Any]) -> None:
@@ -247,15 +188,7 @@ def process_pending_commands(
     save_state_fn: Callable[[dict[str, Any]], None],
     logger: Callable[[str], None] | None = None,
     symbol: str | None = None,
-    close_position_fn: Callable[[str], Any] | None = None,
     get_open_position_fn: Callable[[str], Any] | None = None,
-    get_balance_fn: Callable[[], float] | None = None,
-    update_position_fn: Callable[[dict[str, Any], dict[str, Any] | None], None] | None = None,
-    update_balance_fn: Callable[[dict[str, Any], float], None] | None = None,
-    add_closed_trade_fn: Callable[[dict[str, Any], dict[str, Any]], None] | None = None,
-    get_order_execution_summary_fn: Callable[[str, Any], dict[str, Any] | None] | None = None,
-    leverage: float | None = None,
-    fee_rate: float | None = None,
     execute_spot_order_fn: Callable[[str], dict[str, Any]] | None = None,
     execute_treasury_transfer_fn: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     pending_restarts: list[str] | None = None,
@@ -318,7 +251,26 @@ def process_pending_commands(
             was_enabled = bool(state.get("trading_enabled", True))
             event_ts = utc_now_text(TRADE_TIMESTAMP_FORMAT)
             command_result: dict[str, Any] | None = None
+            if action in {"suggest_trade", "update_sl", "update_tp", "close_position", "start"}:
+                age = (datetime.fromisoformat(_now_iso()) - datetime.fromisoformat(payload["created_at"])).total_seconds()
+                if not -5 <= age <= 60:
+                    raise ValueError("Expired Futures command")
+                if action in {"update_sl", "update_tp", "close_position"}:
+                    current = state.get("position") or {}
+                    if not current.get("position_id") or current["position_id"] != command_payload.get("position_id"):
+                        raise ValueError("The position changed. Refresh Office.")
+                    if current.get("open_pending") or current.get("close_pending"):
+                        raise ValueError("Order confirmation is pending")
+                seen = state.get("futures_commands", [])
+                if command_id in seen:
+                    raise ValueError("Futures command already processed")
+                state["futures_commands"] = [*seen[-255:], command_id]
+                save_state_fn(state)
             if action == "start":
+                current = state.get("position") or {}
+                if state.get("futures_issue") or current.get("open_pending") or current.get("close_pending"):
+                    raise ValueError("Resolve the Futures discrepancy before restarting")
+                state["futures_review"] = None
                 state["trading_enabled"] = True
                 message = "Trading resumed." if not was_enabled else "Trading is already running."
                 if not was_enabled:
@@ -342,7 +294,6 @@ def process_pending_commands(
                         symbol=symbol,
                     )
             elif action == "restart":
-                state["trading_enabled"] = True
                 restart_requested = True
                 message = "Trading restart requested. Config reload scheduled."
                 save_state_fn(state)
@@ -355,6 +306,8 @@ def process_pending_commands(
                     notify=True,
                 )
             elif action == "suggest_trade":
+                if state.get("futures_issue") or state.get("futures_review") or state.get("manual_trade_suggestion"):
+                    raise ValueError("Review the pending Futures action in Office first")
                 if isinstance(state.get("position"), dict):
                     raise ValueError("Cannot suggest a trade while a position is already open")
                 exchange_position = get_open_position_fn(symbol) if (get_open_position_fn and symbol) else None
@@ -407,6 +360,8 @@ def process_pending_commands(
                 # so the bot cannot consume it and log an opening ahead of the suggestion itself.
                 save_state_fn(state)
             elif action in {"update_sl", "update_tp"}:
+                if state.get("futures_issue"):
+                    raise ValueError("Wait for Futures reconciliation before changing levels")
                 position = state.get("position")
                 if not isinstance(position, dict):
                     message = "Skipped: no open position in state."
@@ -437,162 +392,9 @@ def process_pending_commands(
                         new_value=new_value,
                     )
             elif action == "close_position":
-                if close_position_fn is None:
-                    raise ValueError("Close-position handler is not configured")
-                if not symbol:
-                    raise ValueError("Close-position requires configured symbol")
-
-                exchange_position = get_open_position_fn(symbol) if get_open_position_fn else None
-                local_position = state.get("position")
-                has_local_position = isinstance(local_position, dict)
-                has_exchange_position = isinstance(exchange_position, dict)
-                if not has_local_position and not has_exchange_position:
-                    message = "Skipped: no open position to close."
-                elif not has_local_position and has_exchange_position:
-                    raise ValueError(
-                        "Refusing to close the live exchange position because it is not tracked in Scrooge state."
-                    )
-                elif has_local_position and bool(local_position.get("close_pending")):
-                    message = "Close request already in flight; awaiting exchange confirmation."
-                else:
-                    pending_position = dict(local_position)
-                    pending_position["close_pending"] = True
-                    pending_position["close_requested_at"] = event_ts
-                    state["position"] = pending_position
-                    if update_position_fn is not None:
-                        update_position_fn(state, pending_position)
-                    else:
-                        save_state_fn(state)
-
-                    previous_balance = _as_float(state.get("balance"))
-                    fallback_exit_price = _as_float(exchange_position.get("markPrice")) if has_exchange_position else None
-                    order_result = close_position_fn(symbol)
-                    if has_exchange_position and order_result is None:
-                        state["position"] = local_position
-                        if update_position_fn is not None:
-                            update_position_fn(state, local_position)
-                        else:
-                            save_state_fn(state)
-                        raise RuntimeError("Exchange close request did not return order confirmation")
-
-                    latest_balance = None
-                    if get_balance_fn is not None:
-                        latest_balance = _as_float(get_balance_fn())
-
-                    if has_local_position and isinstance(local_position, dict):
-                        trade_record = dict(local_position)
-                        trade_record["exit_reason"] = "manual_close"
-                        trade_record["exit_time"] = utc_now_text(TRADE_TIMESTAMP_FORMAT)
-                        execution_summary = (
-                            get_order_execution_summary_fn(symbol, order_result)
-                            if get_order_execution_summary_fn is not None
-                            else None
-                        )
-                        if isinstance(execution_summary, dict) and execution_summary.get("update_time_ms") is not None:
-                            try:
-                                trade_record["exit_time"] = utc_text_from_timestamp(
-                                    execution_summary["update_time_ms"],
-                                    TRADE_TIMESTAMP_FORMAT,
-                                )
-                            except (TypeError, ValueError, OSError):
-                                pass
-                        exit_price = _extract_exit_price(order_result)
-                        if isinstance(execution_summary, dict):
-                            summary_exit_price = _as_float(execution_summary.get("avg_price"))
-                            if summary_exit_price is not None and summary_exit_price > 0:
-                                exit_price = summary_exit_price
-                        if exit_price is None:
-                            exit_price = fallback_exit_price
-                        if exit_price is None:
-                            exit_price = _as_float(local_position.get("entry"))
-                        if exit_price is not None:
-                            trade_record["exit"] = exit_price
-                        entry_fee_paid = _as_float(local_position.get("entry_fee_paid"))
-                        realized_pnl = (
-                            _as_float(execution_summary.get("realized_pnl"))
-                            if isinstance(execution_summary, dict)
-                            else None
-                        )
-                        exit_commission = (
-                            _as_float(execution_summary.get("commission"))
-                            if isinstance(execution_summary, dict)
-                            else None
-                        )
-                        computed_net_pnl, computed_gross_pnl, computed_fee_total, margin_used = _manual_close_trade_pnl(
-                            local_position,
-                            exit_price=exit_price,
-                            fee_rate=fee_rate,
-                            leverage=leverage,
-                            entry_fee_paid=entry_fee_paid,
-                            realized_pnl=realized_pnl,
-                            exit_commission=exit_commission,
-                        )
-                        if computed_net_pnl is not None:
-                            trade_record["net_pnl"] = computed_net_pnl
-                        elif previous_balance is not None and latest_balance is not None:
-                            trade_record["net_pnl"] = latest_balance - previous_balance
-                        if computed_gross_pnl is not None:
-                            trade_record["gross_pnl"] = computed_gross_pnl
-                        if computed_fee_total is not None:
-                            trade_record["fee"] = computed_fee_total
-                        if margin_used is not None:
-                            trade_record["margin_used"] = margin_used
-                            if trade_record.get("net_pnl") is not None and margin_used > 0:
-                                try:
-                                    trade_record["roi_pct"] = (float(trade_record["net_pnl"]) / margin_used) * 100.0
-                                except (TypeError, ValueError):
-                                    pass
-                        if entry_fee_paid is not None:
-                            trade_record["entry_fee"] = entry_fee_paid
-                        if exit_commission is not None:
-                            trade_record["exit_fee"] = exit_commission
-                        if isinstance(execution_summary, dict):
-                            trade_record["exit_order_id"] = execution_summary.get("order_id")
-                        pending_position = dict(state.get("position")) if isinstance(state.get("position"), dict) else dict(local_position)
-                        pending_position["close_pending"] = True
-                        pending_position["close_requested_at"] = event_ts
-                        pending_position["pending_close_trade"] = sanitize_trade_for_history(trade_record)
-                        pending_position["pending_close_event"] = {
-                            "code": "trade_closed_manual",
-                            "category": "trade",
-                            "level": "info",
-                            "notify": True,
-                            "symbol": symbol,
-                            "side": local_position.get("side"),
-                            "exit": trade_record.get("exit"),
-                            "net_pnl": trade_record.get("net_pnl"),
-                            "roi_pct": _ratio_to_percent(
-                                trade_record.get("net_pnl"),
-                                trade_record.get("margin_used"),
-                            ),
-                        }
-                        pending_position["pending_close_event_ts"] = str(trade_record.get("exit_time") or event_ts)
-                        pending_position["pending_close_runtime_mode"] = "live"
-                        pending_position["pending_close_strategy_mode"] = None
-                        if isinstance(execution_summary, dict):
-                            pending_position["pending_close_order_id"] = execution_summary.get("order_id")
-                        state["position"] = pending_position
-                        if latest_balance is not None and update_balance_fn is not None:
-                            if update_position_fn is not None:
-                                update_position_fn(state, pending_position)
-                            else:
-                                save_state_fn(state)
-                            update_balance_fn(state, latest_balance)
-                        else:
-                            if latest_balance is not None:
-                                state["balance"] = latest_balance
-                            if update_position_fn is not None:
-                                update_position_fn(state, pending_position)
-                            else:
-                                save_state_fn(state)
-                    else:
-                        if latest_balance is not None and update_balance_fn is not None:
-                            update_balance_fn(state, latest_balance)
-                        elif latest_balance is not None:
-                            state["balance"] = latest_balance
-                            save_state_fn(state)
-
-                    message = "Manual close submitted; awaiting exchange confirmation."
+                if not futures.submit_exit(state, symbol):
+                    raise ValueError(state.get("futures_issue") or "Exit not confirmed; check Office")
+                message = "Manual close submitted; awaiting exchange confirmation."
             elif action in {"spot_order", FUEL_COMMAND}:
                 if execute_spot_order_fn is None:
                     raise ValueError("Spot-order executor is not configured")

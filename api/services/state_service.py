@@ -204,22 +204,19 @@ def _extract_exchange_position_snapshot(
     return None
 
 
-def _has_explicit_flat_exchange_position(
-    position: dict[str, Any],
-    *,
-    state: dict[str, Any] | None = None,
-) -> bool:
-    state_exchange = state.get("exchange_position") if isinstance(state, dict) else None
-    if isinstance(state_exchange, dict):
-        position_amt = _maybe_float(state_exchange.get("position_amt"))
-        if position_amt is not None and abs(position_amt) <= 1e-12:
-            return True
-
-    position_amt = _maybe_float(position.get("exchange_position_amt"))
-    if position_amt is not None and abs(position_amt) <= 1e-12:
-        return True
-
-    return False
+def visible_futures_position(position: Any, state: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A fresh flat or opposite-side snapshot overrides stale per-position fields."""
+    if not isinstance(position, dict) or position.get("open_pending"):
+        return None
+    observed = (state or {}).get("exchange_position")
+    amount = _maybe_float(observed.get("position_amt")) if isinstance(observed, dict) else None
+    if amount is None:
+        amount = _maybe_float(position.get("exchange_position_amt"))
+    if amount is not None:
+        side = _normalize_position_side(position.get("side"))
+        if abs(amount) <= 1e-12 or (side and side != ("long" if amount > 0 else "short")):
+            return None
+    return position
 
 
 def _status_from_code(code: str, labels: dict[str, str]) -> UiStatus | None:
@@ -295,15 +292,10 @@ def resolve_open_trade_info(
     leverage: Any = None,
     last_price: Any = None,
 ) -> OpenTradeInfo | None:
-    if not isinstance(position, dict):
+    position = visible_futures_position(position, state)
+    if not position:
         return None
-
     exchange_snapshot = _extract_exchange_position_snapshot(position, state=state)
-    if exchange_snapshot is None and _has_explicit_flat_exchange_position(position, state=state):
-        return None
-    if bool(position.get("open_pending")) and exchange_snapshot is None:
-        return None
-
     side = (
         (exchange_snapshot.get("side") if isinstance(exchange_snapshot, dict) else None)
         or _normalize_position_side(position.get("side"))
@@ -479,6 +471,24 @@ def resolve_last_update_timestamp(state: dict[str, Any]) -> str | None:
         except (TypeError, ValueError, OSError):
             continue
     return None
+
+
+def resolve_futures_guard(state: dict[str, Any]) -> dict[str, Any]:
+    position = state.get("position") or {}
+    observed = state.get("exchange_position") or {}
+    pending = "Entry" if position.get("open_pending") else "Exit" if position.get("close_pending") else None
+    return {
+        "position_id": position.get("position_id"),
+        "pending": pending,
+        "stop_status": position.get("stop_status", "UNCONFIRMED") if position.get("emergency_sl") else None,
+        "stop_trigger": _maybe_float(position.get("stop_trigger")),
+        "issue": state.get("futures_issue"),
+        "review": state.get("futures_review"),
+        "amount": observed.get("position_amt"),
+        "symbol": observed.get("symbol"),
+        "entry": observed.get("entry_price"),
+        "checked_at": observed.get("updated_at"),
+    }
 
 
 def resolve_trading_enabled(state: dict[str, Any]) -> bool:

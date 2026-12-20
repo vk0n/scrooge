@@ -12,7 +12,7 @@ from typing import Any
 
 from services.config_service import load_config
 from services.history_service import load_balance_history, load_trade_history
-from services.state_service import load_state
+from services.state_service import load_state, visible_futures_position
 from core.runtime_db import list_strategy_chart_snapshots
 
 
@@ -1163,7 +1163,7 @@ def build_chart_payload(
         if int(datetime.now(UTC).timestamp() * 1000) - range_end_ms > stale_after_ms:
             warnings.append("Local chart candles are stale. Showing the latest recorded candles.")
 
-    open_position = _normalize_open_position(state_for_chart.get("position"))
+    open_position = _normalize_open_position(visible_futures_position(state_for_chart.get("position"), state_for_chart))
     current_levels = _build_current_levels(open_position)
     rsi_levels = _build_rsi_levels(config)
     entry_rule_spec = _build_entry_rule_spec(config)

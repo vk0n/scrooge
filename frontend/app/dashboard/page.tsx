@@ -14,6 +14,18 @@ import { formatDateTimeEu, parseTimestampMs } from "../../lib/datetime";
 type StatusPayload = {
   bot_running_status: string;
   trading_enabled?: boolean;
+  futures_guard?: {
+    position_id: string | null;
+    pending: "Entry" | "Exit" | null;
+    stop_status: string | null;
+    stop_trigger: number | null;
+    issue: string | null;
+    review: string | null;
+    amount: number | null;
+    symbol: string | null;
+    entry: number | null;
+    checked_at: string | null;
+  };
   balance: number | null;
   last_price: number | null;
   last_price_updated_at?: string | null;
@@ -1120,9 +1132,15 @@ function DashboardContent(): JSX.Element {
     setCommandStatus(null);
     try {
       await sendInstruction(endpoint, !!options?.closeFloor, {
-        submit: (step) => fetchApi<CommandStatus>(`/api/control/${step}`, {
-          method: "POST", body: options?.body, signal: AbortSignal.timeout(15000)
-        }),
+        submit: (step) => {
+          const bound = ["close-position", "update-sl", "update-tp"].includes(step);
+          const id = data?.futures_guard?.position_id;
+          if (bound && !id) throw new Error("Refresh Office before changing a position.");
+          const query = bound ? "?position_id=" + encodeURIComponent(id!) : "";
+          return fetchApi<CommandStatus>(`/api/control/${step}${query}`, {
+            method: "POST", body: options?.body, signal: AbortSignal.timeout(15000)
+          });
+        },
         read: (id) => fetchApi<CommandStatus>(`/api/control/commands/${encodeURIComponent(id)}`, {
           signal: AbortSignal.timeout(5000)
         }),
@@ -1320,7 +1338,9 @@ function DashboardContent(): JSX.Element {
     };
   }, [commandStatus, dismissedInstructionId, pinnedInstructionId]);
 
-  const openTradeInfo = data?.open_trade_info ?? null;
+  const guard = data?.futures_guard;
+  const guardNotice = guard?.issue || guard?.review || (guard?.pending && "Awaiting exchange confirmation.");
+  const openTradeInfo = guard?.pending === "Entry" ? null : data?.open_trade_info ?? null;
   const sl = openTradeInfo?.sl ?? null;
   const tp = openTradeInfo?.tp ?? null;
   const liquidationPrice = openTradeInfo?.liq_price ?? null;
@@ -1356,7 +1376,8 @@ function DashboardContent(): JSX.Element {
   const performanceNetPnl = performanceSummary?.net_pnl_total ?? null;
   const performanceWinRate = performanceSummary?.win_rate_pct ?? null;
   const performanceClosedTrades = performanceSummary?.total_trades ?? 0;
-  const positionSummaryText = tradeSummaryText(tradeStatus);
+  const positionSummaryText = guard?.pending ? `${guard.pending} pending`
+    : guard?.issue ? "Reconciliation required" : tradeSummaryText(tradeStatus);
   const positionSummaryPhraseClass = tradeSummaryPhraseClass(tradeStatus);
   const positionUpnlBadgeText = positionSummaryBadgeText(hasOpenPosition, roiPercent);
   const showPositionUpnlBadge = positionUpnlBadgeText !== null;
@@ -1548,6 +1569,22 @@ function DashboardContent(): JSX.Element {
                 Last Price: <span className="status-helper-value">{formatPrice(lastPrice)}</span>
               </span>
             </p>
+            {guardNotice && (
+              <ul className="warning-list" role="status">
+                <li>
+                  {guardNotice} New Futures entries blocked.
+                  {guard?.checked_at && (
+                    <> Last check: {guard.symbol} {guard.amount == null ? "unknown" : guard.amount === 0 ? "flat" : `${guard.amount < 0 ? "SHORT" : "LONG"} ${Math.abs(guard.amount)}`}{guard.entry ? ` @ ${formatPrice(guard.entry)}` : ""} ({guard.checked_at} UTC).</>
+                  )}
+                </li>
+              </ul>
+            )}
+            {guard?.stop_status && (
+              <p className="status-helper">
+                Fixed exchange stop: {guard.issue || guard.pending ? "Unconfirmed" : guard.stop_status}
+                {guard.stop_trigger != null && ` @ ${formatPrice(guard.stop_trigger)} (mark)`}
+              </p>
+            )}
             <details
               className="position-accordion position-accordion-featured"
               open={hasOpenPosition && positionExpanded}
@@ -1853,7 +1890,7 @@ function DashboardContent(): JSX.Element {
               </div>
             </details>
             <div className={hasOpenPosition ? undefined : "office-idle-actions"}>
-              {!hasOpenPosition ? (
+              {!hasOpenPosition && !guardNotice ? (
                 <div className="trade-suggest-toolbar">
                   <button
                     type="button"
@@ -1899,7 +1936,7 @@ function DashboardContent(): JSX.Element {
                         }
                       })
                     }
-                    disabled={busyAction !== null}
+                    disabled={busyAction !== null || !!guard?.issue || !!guard?.pending}
                   >
                     Open for Business
                   </button>

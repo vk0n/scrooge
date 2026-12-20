@@ -21,6 +21,7 @@ from services.state_service import (
     resolve_open_trade_info,
     resolve_trade_status,
     resolve_trading_enabled,
+    resolve_futures_guard,
     resolve_trailing_state,
 )
 
@@ -85,6 +86,7 @@ def _build_status_snapshot() -> dict[str, Any]:
     return {
         "bot_running_status": "running" if trading_enabled else "paused",
         "trading_enabled": trading_enabled,
+        "futures_guard": resolve_futures_guard(state),
         "balance": balance_value,
         "last_price": last_price,
         "last_price_updated_at": resolve_last_price_updated_at(state),

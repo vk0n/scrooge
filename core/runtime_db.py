@@ -106,7 +106,7 @@ def _as_float_or_none(value: Any) -> float | None:
 
 def _trade_record(trade: dict[str, Any]) -> tuple[Any, ...]:
     return (
-        _row_key(trade),
+        f"futures:{trade['position_id']}" if trade.get("position_id") else _row_key(trade),
         _trade_sort_ts_ms(trade),
         trade.get("exit_time"),
         trade.get("entry_time"),
@@ -1364,7 +1364,7 @@ def balance_history_row_count(path: Path | None = None) -> int:
     return int(row["count"]) if row is not None else 0
 
 
-def append_trade_history_row(trade: dict[str, Any], path: Path | None = None) -> None:
+def append_trade_history_row(trade: dict[str, Any], path: RuntimeDb | None = None) -> None:
     with _connection(path) as connection:
         connection.execute(
             """
@@ -1592,7 +1592,7 @@ def load_runtime_state_snapshot(path: Path | None = None) -> dict[str, Any] | No
     return payload if isinstance(payload, dict) else None
 
 
-def save_runtime_state_snapshot(state: dict[str, Any], path: Path | None = None) -> None:
+def save_runtime_state_snapshot(state: dict[str, Any], path: RuntimeDb | None = None) -> None:
     payload_json = _json_text(state)
     updated_at_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
     with _connection(path) as connection:

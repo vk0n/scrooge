@@ -5,7 +5,6 @@ from typing import Any
 from bot.event_log import get_technical_logger
 from core.runtime_db import (
     append_balance_history_row as append_balance_history_db_row,
-    append_trade_history_row as append_trade_history_db_row,
     list_balance_history_values as list_balance_history_db_values,
     list_trade_history_rows as list_trade_history_db_rows,
     load_runtime_state_snapshot as load_runtime_state_db_snapshot,
@@ -266,7 +265,7 @@ def _write_balance_history_snapshot(history: list[float]) -> None:
     replace_balance_history_db_snapshot(history)
 
 
-def load_state(include_history: bool = False) -> dict[str, Any]:
+def load_state(include_history: bool = False, *, strict: bool = False) -> dict[str, Any]:
     """
     Load runtime state snapshot.
     `trade_history` and `balance_history` are loaded only when include_history=True.
@@ -274,6 +273,8 @@ def load_state(include_history: bool = False) -> dict[str, Any]:
     try:
         db_state = load_runtime_state_db_snapshot()
     except OSError as exc:
+        if strict:
+            raise
         technical_logger.warning("state_db_read_failed error=%s", exc)
         db_state = None
 
@@ -292,7 +293,7 @@ def load_state(include_history: bool = False) -> dict[str, Any]:
     return default
 
 
-def save_state(state: dict[str, Any]) -> None:
+def save_state(state: dict[str, Any], *, connection=None, strict: bool = False) -> None:
     """
     Persist the normalized runtime snapshot to the SQLite runtime store.
     If legacy history keys are present in-memory, migrate them into DB snapshots.
@@ -326,22 +327,13 @@ def save_state(state: dict[str, Any]) -> None:
             normalized["balance"] = latest[-1]
 
     try:
-        save_runtime_state_db_snapshot(normalized)
+        save_runtime_state_db_snapshot(normalized, path=connection)
     except OSError as exc:
+        if strict or connection is not None:
+            raise
         technical_logger.warning("state_db_write_failed error=%s", exc)
     state.clear()
     state.update(normalized)
-
-
-def add_closed_trade(state: dict[str, Any], trade: dict[str, Any]) -> None:
-    """
-    Append a closed trade to trade history and persist.
-    """
-    try:
-        append_trade_history_db_row(trade)
-    except OSError as exc:
-        technical_logger.warning("trade_history_db_append_failed error=%s", exc)
-    save_state(state)
 
 
 def update_position(state: dict[str, Any], position: dict[str, Any] | None) -> None:
