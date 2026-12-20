@@ -2,9 +2,9 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Scrooge Control Plane",
+    name: "Scrooge",
     short_name: "Scrooge",
-    description: "Control and monitoring interface for Scrooge bot",
+    description: "Your Office, Treasury, Market Map and Ledger.",
     start_url: "/",
     display: "standalone",
     background_color: "#d71926",

@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import copy
+import fcntl
 import os
 import shutil
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from core.config_revision import config_revision
 from core.indicator_inputs import INDICATOR_INPUT_KEYS, normalize_indicator_inputs
 from core.treasury_strategy_config import (
     TreasuryStrategyConfig,
@@ -80,12 +83,35 @@ def extract_treasury_rules(config: dict[str, Any]) -> dict[str, Any]:
     return treasury_strategy_config_from_mapping(config.get("treasury")).as_mapping()
 
 
-def load_treasury_rules_text() -> str:
-    return yaml.safe_dump(
-        extract_treasury_rules(load_config()),
-        sort_keys=False,
-        allow_unicode=False,
-    )
+@contextmanager
+def config_write_lock():
+    # Atomic replacement changes the config inode. Lock the stable directory.
+    lock = os.open(CONFIG_PATH.parent, os.O_RDONLY)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(lock)
+
+
+class _DraftLoader(yaml.SafeLoader):
+    def construct_mapping(self, node, deep=False):
+        mapping = super().construct_mapping(node, deep=deep)
+        if len(mapping) != len(node.value):
+            raise ValueError("Duplicate YAML key. Keep one value per field.")
+        if not all(isinstance(key, str) for key in mapping):
+            raise ValueError("Config keys must be names.")
+        return mapping
+
+
+def parse_draft(text: str) -> dict[str, Any]:
+    try:
+        value = yaml.load(text, Loader=_DraftLoader)
+    except yaml.YAMLError as exc:
+        raise ValueError(f"Malformed YAML: {exc}") from exc
+    if not isinstance(value, dict) or not value:
+        raise ValueError("Supply a non-empty YAML mapping.")
+    return value
 
 
 def parse_config_text(raw_text: str) -> dict[str, Any]:
@@ -293,39 +319,19 @@ def update_editable_config(patch: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def update_raw_config_text(raw_text: str) -> dict[str, Any]:
-    if not isinstance(raw_text, str) or not raw_text.strip():
-        raise ValueError("raw_text cannot be empty")
+def office_contract(config: dict[str, Any]) -> dict[str, Any]:
+    # Process mode and startup capital are not hot-reloadable Office clauses.
+    contract = extract_editable_config(config)
+    del contract["live"], contract["initial_balance"]
+    return contract
 
-    current_text = load_raw_config_text()
-    normalized_current = current_text.rstrip() + "\n"
-    normalized_next = raw_text.rstrip() + "\n"
-    parsed_next = parse_config_text(normalized_next)
-    current_config = parse_config_text(normalized_current)
-    if "treasury" in current_config and "treasury" not in parsed_next:
-        raise ValueError("treasury cannot be removed from the live config")
-    if "treasury" in parsed_next:
-        extract_treasury_rules(parsed_next)
 
-    if normalized_next == normalized_current:
-        return {
-            "updated": False,
-            "restart_required": False,
-            "changed_fields": [],
-            "backup_path": None,
-            "editable": extract_editable_config(parse_config_text(normalized_current)),
-            "raw_text": normalized_current,
-        }
-
-    backup_path = _create_backup()
-    _write_raw_config_text(normalized_next)
+def render_parchment(config: dict[str, Any], *, treasury: bool) -> dict[str, Any]:
+    values = extract_treasury_rules(config) if treasury else office_contract(config)
     return {
-        "updated": True,
-        "restart_required": True,
-        "changed_fields": [],
-        "backup_path": str(backup_path),
-        "editable": extract_editable_config(parsed_next),
-        "raw_text": normalized_next,
+        "rules" if treasury else "editable": values,
+        "raw_text": yaml.safe_dump(values, sort_keys=False),
+        "revision": config_revision(config),
     }
 
 

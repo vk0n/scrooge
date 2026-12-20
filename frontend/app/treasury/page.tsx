@@ -2,8 +2,12 @@
 
 import { FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 
+import { Parchment } from "../../components/Parchment";
 import AuthGate from "../../components/AuthGate";
+import { useConfirmation, type Decision } from "../../components/Confirmation";
 import { fetchApi } from "../../lib/api";
+import { vaultReserve } from "../../lib/vault-reserve";
+import { confirmedFill, transferMatches, type TreasuryReceipt } from "../../lib/treasury-receipts";
 import { formatDateTimeEu } from "../../lib/datetime";
 
 type SpotFeeFuel = {
@@ -63,6 +67,15 @@ type PortfolioSummary = {
   binance_spot_usdt_free: number | null;
   binance_spot_usdt_locked: number | null;
 };
+
+function FlipCue(): JSX.Element {
+  return (
+    <svg className="treasury-flip-cue" viewBox="0 0 16 16" aria-hidden="true" fill="none"
+      stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M2 5h12l-3-3M14 11H2l3 3" />
+    </svg>
+  );
+}
 
 function SummaryFlipCard({
   hero = false,
@@ -139,6 +152,7 @@ type SpotOrderIntent = {
   projected_holding_quantity: number | null;
   status: string;
   request?: {
+    preview_expires_at_ms?: number;
     use_protected_cash?: boolean;
     estimated_protected_cash_required?: number;
     projected_target_quantity?: number | null;
@@ -151,20 +165,6 @@ type SpotOrderQueueResponse = {
   status: string;
   intent: SpotOrderIntent;
   idempotent_replay: boolean;
-};
-
-type ControlCommandStatus = {
-  command_id: string;
-  action: string;
-  status: "pending" | "processing" | "completed" | "failed";
-  message?: string;
-  result?: {
-    order_id?: string;
-    executed_quantity?: number;
-    fee_fuel_bnb_received?: number;
-    executed_quote_quantity?: number;
-    average_price?: number;
-  };
 };
 
 type TreasuryRules = {
@@ -189,19 +189,10 @@ type TreasuryRules = {
       required_reverse_level: number;
     };
     aging: Array<{ min_age_days: number; required_reverse_level: number }>;
-    capacity_cleanup: { enabled: boolean; min_age_days: number };
+    deep_loss_enabled: boolean;
+    aging_cleanup_enabled: boolean;
+    capacity_cleanup: { enabled: boolean; min_age_days: number; required_reverse_level: number };
   };
-};
-
-type TreasuryRulesResponse = {
-  rules: TreasuryRules;
-  raw_text: string;
-  path: string;
-};
-
-type SaveTreasuryRulesResponse = TreasuryRulesResponse & {
-  updated: boolean;
-  restart_required: boolean;
 };
 
 type PortfolioHolding = {
@@ -894,7 +885,7 @@ function TimelineSeries({
   return (
     <div className={`treasury-timeline-series treasury-timeline-series-${tone}`}>
       <header>
-        <span>{title}</span>
+        <span>{title}<FlipCue /></span>
         <strong>{formatValue(latest)}</strong>
       </header>
       <div className={`treasury-timeline-chart${isHodl ? " treasury-timeline-chart-hodl" : ""}`}>
@@ -1018,7 +1009,7 @@ function BargainFlowSeries({
   return (
     <div className="treasury-timeline-series treasury-bargain-flow-series">
       <header>
-        <span>Bargain Flow</span>
+        <span>Bargain Flow<FlipCue /></span>
         <strong>{rangeLabel}{unit}</strong>
       </header>
       <div className="treasury-timeline-chart treasury-bargain-flow-chart">
@@ -1119,6 +1110,19 @@ function useReserveBusy(onChange?: (busy: boolean) => void) {
   }] as const;
 }
 
+function custodyDecision(action: "deposit" | "withdraw", asset: string, quantity: string, location: CustodyLocation,
+  price?: string, quote?: string, fee?: string, feeAsset?: string): Decision {
+  const deposit = action === "deposit";
+  const details: [string, string][] = [["Amount", `${quantity} ${asset}`], ["Custody", CUSTODY_LABELS[location]]];
+  if (deposit && price) details.push(["Entry cost", `${price} ${quote}`]);
+  if (deposit && Number(fee) > 0) details.push(["Fee", `${fee} ${feeAsset || quote}`]);
+  return {
+    title: deposit ? "Bring Treasure In" : "Release Treasure",
+    action: deposit ? "Record Deposit" : "Record Release", details,
+    message: "I'll update your Treasury records only. No funds move on Binance or the blockchain."
+  };
+}
+
 function CustodyPanel({
   holding,
   onPortfolioUpdated,
@@ -1150,6 +1154,7 @@ function CustodyPanel({
   const available = custodyQuantity(holding, source);
   const releasable = custodyQuantity(holding, boundaryCustody);
   const fundedLocations = CUSTODY_LOCATIONS.filter((location) => custodyQuantity(holding, location) > 0);
+  const { ask, dialog } = useConfirmation(JSON.stringify([holding.asset_symbol, available, releasable]));
 
   function changeSource(nextSource: CustodyLocation): void {
     setSource(nextSource);
@@ -1161,6 +1166,11 @@ function CustodyPanel({
 
   async function submitTransfer(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
+    if (saving || !await ask({
+      title: "Move Treasure", action: "Record Move",
+      message: "I'll update custody records only. No funds move on Binance or the blockchain.",
+      details: [["Amount", `${quantity} ${holding.asset_symbol}`], ["From", CUSTODY_LABELS[source]], ["To", CUSTODY_LABELS[destination]]]
+    })) return;
     setSaving(true);
     setError(null);
     try {
@@ -1199,6 +1209,8 @@ function CustodyPanel({
   async function submitBoundaryChange(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     const isBringIn = action === "bring_in";
+    if (saving || !await ask(custodyDecision(isBringIn ? "deposit" : "withdraw",
+      holding.asset_symbol, boundaryQuantity, boundaryCustody, entryCost, holding.quote_symbol, feeAmount, feeAsset))) return;
     setSaving(true);
     setError(null);
     try {
@@ -1233,6 +1245,7 @@ function CustodyPanel({
 
   return (
     <section className="treasury-custody-panel">
+      {dialog}
       {!inline ? <header className="treasury-asset-panel-head">
         <button
           type="button"
@@ -1433,77 +1446,66 @@ function CustodyPanel({
   );
 }
 
-async function waitForControlCommand(commandId: string): Promise<ControlCommandStatus> {
+async function waitForControlCommand(commandId: string): Promise<TreasuryReceipt> {
+  const deadline = Date.now() + 90000;
   for (let attempt = 0; attempt < 180; attempt += 1) {
-    const command = await fetchApi<ControlCommandStatus>(`/api/control/commands/${encodeURIComponent(commandId)}`);
+    if (Date.now() >= deadline) break;
+    const command = await fetchApi<TreasuryReceipt>(`/api/control/commands/${encodeURIComponent(commandId)}`, {
+      signal: AbortSignal.timeout(5000)
+    }).catch(() => null);
+    if (!command || command.command_id !== commandId || command.confirmation_expired) break;
     if (command.status === "completed" || command.status === "failed") {
       return command;
     }
     await new Promise((resolve) => window.setTimeout(resolve, 500));
   }
-  throw new Error("The command is still awaiting confirmation. Check the Treasury Ledger before retrying.");
+  throw new Error("I couldn't confirm the result. Check the Ledger before retrying.");
 }
 
-function TreasuryRulesPanel(): JSX.Element {
-  const [rules, setRules] = useState<TreasuryRules | null>(null);
-  const [rawText, setRawText] = useState<string>("");
-  const [draft, setDraft] = useState<string>("");
-  const [expanded, setExpanded] = useState<boolean>(false);
-  const [editing, setEditing] = useState<boolean>(false);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [saving, setSaving] = useState<boolean>(false);
-  const [error, setError] = useState<string | null>(null);
-  const [info, setInfo] = useState<string | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    async function loadRules(): Promise<void> {
-      try {
-        const payload = await fetchApi<TreasuryRulesResponse>("/api/config/treasury-rules");
-        if (!active) return;
-        setRules(payload.rules);
-        setRawText(payload.raw_text);
-        setDraft(payload.raw_text);
-      } catch (loadError) {
-        if (active) setError(loadError instanceof Error ? loadError.message : "Could not read Treasury Rules.");
-      } finally {
-        if (active) setLoading(false);
-      }
-    }
-    void loadRules();
-    return () => { active = false; };
-  }, []);
-
-  async function saveRules(): Promise<void> {
-    if (!window.confirm("Seal these Treasury Rules and reopen for business with them?")) return;
-    setSaving(true);
-    setError(null);
-    setInfo(null);
-    try {
-      const saved = await fetchApi<SaveTreasuryRulesResponse>("/api/config/treasury-rules", {
-        method: "POST",
-        body: { raw_text: draft },
-      });
-      setRules(saved.rules);
-      setRawText(saved.raw_text);
-      setDraft(saved.raw_text);
-      setEditing(false);
-      if (!saved.updated) {
-        setInfo("The rules were already identical. No restart was needed.");
-        return;
-      }
-      setInfo("Rules sealed. I am reopening the Treasury...");
-      const queued = await fetchApi<TreasuryTransferQueueResponse>("/api/control/restart", { method: "POST" });
-      const command = await waitForControlCommand(queued.command_id);
-      if (command.status !== "completed") throw new Error(command.message || "I could not apply the new rules.");
-      setInfo("Treasury Rules are active.");
-    } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : "Could not update Treasury Rules.");
-    } finally {
-      setSaving(false);
-    }
+function spotDecision(preview: SpotOrderIntent, options: {
+  feeFuel?: boolean;
+  intake?: boolean;
+  bargain?: string;
+  pnl?: number | null;
+}): Decision {
+  const { feeFuel, intake, bargain, pnl } = options;
+  const side = preview.side === "buy" ? "Buy" : "Sell";
+  const asset = preview.asset_symbol;
+  const details: [string, string][] = [
+    [feeFuel ? "Est. before fees" : "Quantity", `${formatNumber(preview.requested_quantity, 8)} ${asset}`],
+    [feeFuel ? "Spendable budget" : "Estimated value", `${formatNumber(preview.estimated_quote_value, 8)} ${preview.quote_symbol}`]
+  ];
+  if (bargain) details.push(["Open PnL", formatSignedCurrency(pnl)]);
+  if (intake) details.push(["New Target", `${preview.requested_quantity} ${asset} (100% protected)`]);
+  else if (preview.request?.projected_target_quantity != null) {
+    details.push(["Projected Target", `${formatNumber(preview.request.projected_target_quantity, 8)} ${asset}`]);
   }
+  if (preview.request?.use_protected_cash) {
+    details.push(["Protected Cash", `Allowed (est. ${formatCurrency(preview.request.estimated_protected_cash_required ?? 0)})`]);
+  }
+  return {
+    title: bargain ? `Close ${bargain}` : feeFuel ? "Top Up BNB Fuel" : `${side} ${asset}`,
+    action: `${side} ${asset}`, danger: true, details,
+    message: `I'll send a real Binance Spot ${preview.side} order. It may fill immediately and cannot be undone.`,
+    expiresAt: preview.preview_expires_at_ms ?? preview.request?.preview_expires_at_ms
+  };
+}
 
+async function executeConfirmedSpotOrder(preview: SpotOrderIntent, feeFuel = false): Promise<number> {
+  const queued = await fetchApi<SpotOrderQueueResponse>(
+    `/api/portfolio/spot-orders/${encodeURIComponent(preview.intent_id)}/execute`,
+    { method: "POST", body: { confirmation: "CONFIRM_SPOT_ORDER" }, signal: AbortSignal.timeout(15000) }
+  );
+  const command = await waitForControlCommand(queued.command_id);
+  if (command.status === "failed") throw new Error(command.message || "Binance Spot order failed.");
+  const quantity = confirmedFill(command, preview.intent_id, feeFuel);
+  if (quantity === null) {
+    throw new Error("I couldn't confirm the fill. Check the Ledger before retrying.");
+  }
+  return quantity;
+}
+
+function treasuryClauses(rules: TreasuryRules): JSX.Element {
   const levelText = rules?.signal.levels_pct.map((value) => `${value}%`).join(" / ") ?? "...";
   const accumulationLevelText =
     (rules?.signal.accumulation_levels_pct ?? rules?.signal.levels_pct)
@@ -1516,53 +1518,15 @@ function TreasuryRulesPanel(): JSX.Element {
     .join("; ") ?? "...";
 
   return (
-    <section className="section-block treasury-rules-section">
-      {loading ? <p className="dialog-scrooge">Reviewing the rules...</p> : editing ? (
-        <div className="contract-editor">
-          <p className="contract-editor-note">Only the Treasury strategy section is editable here. The Futures contract remains untouched.</p>
-          <label className="dialog-user-field contract-editor-field">
-            <span className="kv-label">Technical Rules</span>
-            <textarea value={draft} onChange={(event) => setDraft(event.target.value)} disabled={saving} spellCheck={false} />
-          </label>
-        </div>
-      ) : rules ? (
-        <div className={`contract-scroll${expanded ? " contract-scroll-open" : ""}`}>
-          <button type="button" className="contract-scroll-toggle" onClick={() => setExpanded((value) => !value)} aria-expanded={expanded} aria-controls="treasury-rules-body">
-            <span className="contract-scroll-toggle-copy">
-              <span className="contract-scroll-toggle-label">{expanded ? "Roll the parchment back up" : "Unroll the parchment"}</span>
-              <span className="contract-scroll-toggle-teaser">
-                {expanded
-                  ? "7 clauses are open for inspection."
-                  : "My rules are sealed. 7 clauses await inspection."}
-              </span>
-            </span>
-            <span className="contract-scroll-toggle-icon" aria-hidden="true">▾</span>
-          </button>
-          <div className="contract-scroll-body-shell" id="treasury-rules-body">
-            <div className="contract-scroll-body">
-              <div className="contract-sheet" aria-label="My treasury rules">
-                <p>1. <span className="contract-term">Market bell.</span> Every <span className="contract-value">{rules.signal_refresh_seconds}s</span>, I shall inspect each coin&apos;s 24-hour move and decide whether the market is offering a buying or selling opportunity.</p>
-                <p>2. <span className="contract-term">Signal ladders.</span> Bargain moves of <span className="contract-value">{levelText}</span> and accumulation drops of <span className="contract-value">{accumulationLevelText}</span> shall open their respective Levels 1 through {rules.signal.levels_pct.length}.</p>
-                <p>3. <span className="contract-term">Campaign stakes.</span> When I am building cash, Bargain Levels shall commit <span className="contract-value">{sellText}</span> of the campaign purse. When I am gathering more of the asset, Accumulation Levels shall commit <span className="contract-value">{buyText}</span> of spendable reserve.</p>
-                <p>4. <span className="contract-term">Bargain goal.</span> I shall settle every profitable Bargain once its gross return reaches <span className="contract-value">{rules.progression.close_profit_pct}%</span>.</p>
-                <p>5. <span className="contract-term">Inventory discipline.</span> A new selling campaign may command <span className="contract-value">{rules.progression.campaign_capacity_pct}%</span> of the policy-sellable inventory kept in my Binance custody. Cold Storage stays beyond my reach. Once no more than <span className="contract-value">{rules.progression.full_deploy_threshold_pct}%</span> of that allowance remains, I may deploy all of it.</p>
-                <p>6. <span className="contract-term">Patient waiters.</span> Cleanup is <span className="contract-value">{rules.waiter_cleanup.enabled ? "active" : "paused"}</span>, and I shall keep no more than <span className="contract-value">{rules.waiter_cleanup.max_open_bargains_per_asset}</span> open Bargains for one asset. For aging positions, {agingText}.</p>
-                <p>7. <span className="contract-term">Loss and capacity relief.</span> After <span className="contract-value">{rules.waiter_cleanup.deep_loss.min_age_days}d</span> at or below <span className="contract-value">{rules.waiter_cleanup.deep_loss.unrealized_pnl_pct}%</span>, a Level <span className="contract-value">{rules.waiter_cleanup.deep_loss.required_reverse_level}</span> reverse signal may release the position. Capacity relief is <span className="contract-value">{rules.waiter_cleanup.capacity_cleanup.enabled ? "active" : "paused"}</span> after <span className="contract-value">{rules.waiter_cleanup.capacity_cleanup.min_age_days}d</span>.</p>
-              </div>
-            </div>
-          </div>
-        </div>
-      ) : null}
-      <div className={`toolbar config-toolbar${!editing ? " config-toolbar-centered" : ""}`}>
-        {editing ? <>
-          <button type="button" className="dialog-user-btn config-action-btn" onClick={() => void saveRules()} disabled={saving}>Seal Rules and Restart</button>
-          <button type="button" className="dialog-user-btn config-action-btn" onClick={() => { setDraft(rawText); setEditing(false); setError(null); }} disabled={saving}>Cancel Revision</button>
-        </> : <button type="button" className="dialog-user-btn config-action-btn config-action-btn-centered treasury-primary-action" onClick={() => { setDraft(rawText); setEditing(true); setExpanded(true); setError(null); setInfo(null); }} disabled={loading || saving || !rules}>Revise Rules</button>}
-        {saving ? <span className="dialog-scrooge dialog-scrooge-compact">Sealing rules...</span> : null}
-      </div>
-      {error ? <p className="dialog-scrooge dialog-scrooge-error">{error}</p> : null}
-      {info ? <p className="dialog-scrooge">{info}</p> : null}
-    </section>
+    <>
+      <p>1. <span className="contract-term">Market bell.</span> Every <span className="contract-value">{rules.signal_refresh_seconds}s</span>, I shall inspect each coin&apos;s 24-hour move and decide whether the market is offering a buying or selling opportunity.</p>
+      <p>2. <span className="contract-term">Signal ladders.</span> Bargain moves of <span className="contract-value">{levelText}</span> and accumulation drops of <span className="contract-value">{accumulationLevelText}</span> shall open their respective Levels 1 through {rules.signal.levels_pct.length}.</p>
+      <p>3. <span className="contract-term">Campaign stakes.</span> When I am building cash, Bargain Levels shall commit <span className="contract-value">{sellText}</span> of the campaign purse. When I am gathering more of the asset, Accumulation Levels shall commit <span className="contract-value">{buyText}</span> of spendable reserve.</p>
+      <p>4. <span className="contract-term">Bargain goal.</span> I shall settle every profitable Bargain once its gross return reaches <span className="contract-value">{rules.progression.close_profit_pct}%</span>.</p>
+      <p>5. <span className="contract-term">Inventory discipline.</span> A new selling campaign may command <span className="contract-value">{rules.progression.campaign_capacity_pct}%</span> of the policy-sellable inventory kept in my Binance custody. Cold Storage stays beyond my reach. Once no more than <span className="contract-value">{rules.progression.full_deploy_threshold_pct}%</span> of that allowance remains, I may deploy all of it.</p>
+      <p>6. <span className="contract-term">Patient waiters.</span> Cleanup is <span className="contract-value">{rules.waiter_cleanup.enabled ? "active" : "paused"}</span>, and I shall keep no more than <span className="contract-value">{rules.waiter_cleanup.max_open_bargains_per_asset}</span> open Bargains for one asset. {rules.waiter_cleanup.aging_cleanup_enabled ? "For aging positions, " + agingText : "Aging relief is paused"}.</p>
+      <p>7. <span className="contract-term">Loss and capacity relief.</span> Deep loss is <span className="contract-value">{rules.waiter_cleanup.deep_loss_enabled ? "active" : "paused"}</span>. After <span className="contract-value">{rules.waiter_cleanup.deep_loss.min_age_days}d</span> at or below <span className="contract-value">{rules.waiter_cleanup.deep_loss.unrealized_pnl_pct}%</span>, a Level <span className="contract-value">{rules.waiter_cleanup.deep_loss.required_reverse_level}</span> reverse signal may release the position. Capacity relief is <span className="contract-value">{rules.waiter_cleanup.capacity_cleanup.enabled ? "active" : "paused"}</span> after <span className="contract-value">{rules.waiter_cleanup.capacity_cleanup.min_age_days}d</span> with a Level <span className="contract-value">{rules.waiter_cleanup.capacity_cleanup.required_reverse_level}</span> reverse signal.</p>
+    </>
   );
 }
 
@@ -1614,6 +1578,7 @@ function SpotOrderPanel({
     side === "buy" ? summary.vault_reserve_committed : null,
   ]);
   const preview = prepared?.context === previewContext ? prepared.order : null;
+  const { ask, dialog } = useConfirmation(preview?.intent_id);
 
   useEffect(() => {
     if (tradeSide !== null) quantityInput.current?.focus({ preventScroll: true });
@@ -1671,34 +1636,21 @@ function SpotOrderPanel({
     if (!preview || !executionReady || busy) {
       return;
     }
-    const confirmed = window.confirm(
-      feeFuel
-        ? `Buy BNB for Spot fees using up to ${formatCurrency(preview.estimated_quote_value)} of Spendable Cash on Binance?`
-        : `Send a REAL Binance Spot ${preview.side.toUpperCase()} for ${formatNumber(preview.requested_quantity, 8)} ${preview.asset_symbol}?\n\nEstimated value: ${formatCurrency(preview.estimated_quote_value)}\nThis action may execute immediately and cannot be undone.`
-    );
-    if (!confirmed) {
+    const decision = spotDecision(preview, { feeFuel, intake: treasuryIntake });
+    if (!await ask(decision)) {
+      if (decision.expiresAt != null && Date.now() >= decision.expiresAt) {
+        setPrepared(null);
+        setStage("Preview expired. No order was sent. Preview again.");
+      }
       return;
     }
     setPrepared(null);
     setBusy(true);
     setError(null);
-    setStage("Order accepted by the Control Plane. I am preparing it...");
+    setStage("I'm sending your instruction...");
     try {
-      const queued = await fetchApi<SpotOrderQueueResponse>(
-        `/api/portfolio/spot-orders/${encodeURIComponent(preview.intent_id)}/execute`,
-        { method: "POST", body: { confirmation: "CONFIRM_SPOT_ORDER" } }
-      );
-      setStage("I am validating fresh balances and submitting the order...");
-      const command = await waitForControlCommand(queued.command_id);
-      if (command.status !== "completed") {
-        throw new Error(command.message || "Binance Spot order failed.");
-      }
-      const executedQuantity = feeFuel ? command.result?.fee_fuel_bnb_received : command.result?.executed_quantity;
-      setStage(
-        typeof executedQuantity === "number"
-          ? `Filled ${formatNumber(executedQuantity, 8)} ${preview.asset_symbol}. Treasury Ledger updated.`
-          : command.message || "Order filled. Treasury Ledger updated."
-      );
+      const executedQuantity = await executeConfirmedSpotOrder(preview, feeFuel);
+      setStage(`Filled ${formatNumber(executedQuantity, 8)} ${preview.asset_symbol}. Treasury Ledger updated.`);
       setQuantity("");
       await onExecuted();
     } catch (executeError) {
@@ -1714,6 +1666,7 @@ function SpotOrderPanel({
       className={`treasury-spot-order-panel${buyOnly ? " treasury-spot-order-panel-intake" : ""}`}
       aria-label={`Trade ${resolvedAsset || "a new treasure"} on Binance`}
     >
+      {dialog}
       {!buyOnly ? (
         <header className="treasury-asset-trade-bar">
           <div className="treasury-asset-trade-label">
@@ -2032,6 +1985,7 @@ function TreasuryCashActions({
     : undefined;
   const moveLimit = cashDirection === "to_retained" ? spendable : protectedCash;
   const officeEnabled = exchange?.treasury_transfer_enabled === true;
+  const { ask, dialog } = useConfirmation(JSON.stringify([menu, spendable, protectedCash, officeLimit, officeEnabled]));
 
   function resetForm(): void {
     setQuantity("");
@@ -2050,7 +2004,11 @@ function TreasuryCashActions({
     const amount = asNumber(quantity);
     if (pending || amount === null || amount <= 0 || amount > moveLimit) return;
     const direction = cashDirection === "to_retained" ? "Spendable to Protected" : "Protected to Spendable";
-    if (!window.confirm(`Move ${formatCurrency(amount)} from ${direction}?`)) return;
+    if (!await ask({
+      title: "Move Cash", action: "Move Cash",
+      message: "I'll reallocate Free Cash. No Binance transfer or change to Invested Capital.",
+      details: [["Amount", `${amount} USDT`], ["Direction", direction]]
+    })) return;
 
     setPending(true);
     setError(null);
@@ -2077,17 +2035,23 @@ function TreasuryCashActions({
     const protectedAmount = toOffice ? Math.max(0, amount - spendable) : 0;
     const usesProtected = allowProtected && protectedAmount > 0;
     const direction = toOffice ? "Treasury to Futures Office" : "Futures Office to Treasury";
-    const funding = usesProtected ? ` Includes ${formatCurrency(protectedAmount)} of Protected Cash.` : "";
-    if (!window.confirm(
-      `Transfer ${formatNumber(amount, 2)} USDT from ${direction}?${funding}\n\nThis is a real Binance transfer and changes Treasury invested capital.`
-    )) return;
+    const details: [string, string][] = [
+      ["Amount", `${amount} USDT`], ["Direction", direction],
+      ["Invested Capital", `${toOffice ? "-" : "+"}${amount} USDT`]
+    ];
+    if (usesProtected) details.push(["Protected Cash", formatCurrency(protectedAmount, 8)]);
+    if (!await ask({
+      title: "Office Transfer", action: "Transfer USDT", danger: true, details,
+      message: "I'll transfer real USDT between your Binance Spot and Futures wallets."
+    })) return;
 
     setPending(true);
     setError(null);
-    setStatus("Transfer queued. Revalidating both accounts...");
+    setStatus("I'm sending your transfer request...");
     try {
       const queued = await fetchApi<TreasuryTransferQueueResponse>("/api/portfolio/office-transfers", {
         method: "POST",
+        signal: AbortSignal.timeout(15000),
         body: {
           direction: officeDirection,
           quantity: amount,
@@ -2098,6 +2062,9 @@ function TreasuryCashActions({
       const command = await waitForControlCommand(queued.command_id);
       if (command.status !== "completed") {
         throw new Error(command.message || "Office transfer failed.");
+      }
+      if (!transferMatches(command, officeDirection, amount)) {
+        throw new Error("I couldn't verify this transfer with Binance.");
       }
       setQuantity("");
       setAllowProtected(false);
@@ -2115,6 +2082,7 @@ function TreasuryCashActions({
   const limit = isOffice ? officeLimit : moveLimit;
   return (
     <div className="treasury-cash-actions" role="group" aria-label="Cash management">
+      {dialog}
       <div className="treasury-cash-action-bar">
         {([
           ["spendable", "Move Cash"],
@@ -2267,6 +2235,9 @@ function SwingLedgerRow({
   const [closeError, setCloseError] = useState<string | null>(null);
   const [useProtectedCash, setUseProtectedCash] = useState<boolean>(false);
   const economics = swing.economics;
+  const { ask, dialog } = useConfirmation(JSON.stringify([
+    swing.swing_id, economics.status, economics.remaining_quantity, useProtectedCash, summary.vault_reserve_retained
+  ]));
   const showsRealizedAssetPnl = economics.status === "closed"
     && swing.trading_objective === "accumulate_asset";
   const pnl = showsRealizedAssetPnl
@@ -2294,6 +2265,7 @@ function SwingLedgerRow({
     && summary.vault_reserve_retained > 0;
 
   async function closeBargain(): Promise<void> {
+    if (closing || !canClose) return;
     setClosing(true);
     setCloseError(null);
     setCloseStatus("I am pricing the closing order...");
@@ -2302,30 +2274,16 @@ function SwingLedgerRow({
         `/api/portfolio/bargains/${encodeURIComponent(swing.swing_id)}/close-preview`,
         { method: "POST", body: { use_protected_cash: useProtectedCash } }
       );
-      const confirmed = window.confirm(
-        `Close ${swingIdentity(swing.swing_id)} with a REAL Binance Spot ${preview.side.toUpperCase()} for ` +
-        `${formatNumber(preview.requested_quantity, 8)} ${preview.asset_symbol}?\n\n` +
-        `Estimated value: ${formatCurrency(preview.estimated_quote_value)}\n` +
-        `Current open PnL: ${formatSignedCurrency(economics.unrealized_pnl_quote)}\n` +
-        ((preview.request?.estimated_protected_cash_required ?? 0) > 0
-          ? `Protected Cash required: ${formatCurrency(preview.request?.estimated_protected_cash_required)}\n`
-          : "") +
-        "This action may execute immediately and cannot be undone."
-      );
+      const confirmed = await ask(spotDecision(preview, {
+        bargain: swingIdentity(swing.swing_id), pnl: economics.unrealized_pnl_quote
+      }));
       if (!confirmed) {
         setCloseStatus(null);
         return;
       }
-      setCloseStatus("Closing order accepted. I am validating fresh balances...");
-      const queued = await fetchApi<SpotOrderQueueResponse>(
-        `/api/portfolio/spot-orders/${encodeURIComponent(preview.intent_id)}/execute`,
-        { method: "POST", body: { confirmation: "CONFIRM_SPOT_ORDER" } }
-      );
-      const command = await waitForControlCommand(queued.command_id);
-      if (command.status !== "completed") {
-        throw new Error(command.message || "Bargain closing order failed.");
-      }
-      setCloseStatus(command.message || "Bargain closed. Treasury Ledger updated.");
+      setCloseStatus("I'm sending your closing order...");
+      const filled = await executeConfirmedSpotOrder(preview);
+      setCloseStatus(`Filled ${formatNumber(filled, 8)} ${preview.asset_symbol}. Treasury Ledger updated.`);
       await onBargainClosed();
     } catch (error) {
       setCloseStatus(null);
@@ -2337,6 +2295,7 @@ function SwingLedgerRow({
 
   return (
     <article className={`treasury-swing-row treasury-swing-row-${economics.status}`}>
+      {dialog}
       <button
         type="button"
         className="treasury-swing-toggle"
@@ -2458,7 +2417,7 @@ function SwingLedgerRow({
               <button
                 type="button"
                 className={signedToneClass(pnl, "dialog-user-btn treasury-swing-close-button")}
-                disabled={closing}
+                aria-disabled={closing}
                 onClick={() => void closeBargain()}
               >
                 {closing ? "Closing..." : "Close Bargain"}
@@ -2690,6 +2649,7 @@ function AssetLedger({
   const [sortDirection, setSortDirection] = useState<BargainLedgerDirection>("desc");
   const [loading, setLoading] = useState<boolean>(true);
   const [updatingTransactionId, setUpdatingTransactionId] = useState<string | null>(null);
+  const { ask, dialog } = useConfirmation(refreshKey);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<boolean>(false);
   const requestRef = useRef<AbortController | null>(null);
@@ -2759,12 +2719,12 @@ function AssetLedger({
 
   async function setTransactionStatus(transaction: PortfolioTransaction): Promise<void> {
     const nextStatus = transaction.status === "voided" ? "settled" : "voided";
-    if (
-      nextStatus === "voided" &&
-      !window.confirm(`Void this ${transactionLabel(transaction.tx_type).toLowerCase()} entry for ${transaction.asset_symbol}?`)
-    ) {
-      return;
-    }
+    const verb = nextStatus === "voided" ? "Void" : "Restore";
+    if (updatingTransactionId || !await ask({
+      title: `${verb} ${transactionLabel(transaction.tx_type)}`, action: `${verb} Entry`, danger: nextStatus === "voided",
+      message: "I'll change your Treasury records only. This won't reverse or place an exchange order.",
+      details: [["Amount", `${transaction.quantity} ${transaction.asset_symbol}`], ["Recorded", formatDateTimeEu(transaction.executed_at)]]
+    })) return;
     setUpdatingTransactionId(transaction.transaction_id);
     setError(null);
     const currentRequest = requestRef.current;
@@ -2796,6 +2756,7 @@ function AssetLedger({
 
   return (
     <section className="treasury-asset-ledger">
+      {dialog}
       <header className="treasury-asset-panel-head">
         <button
           type="button"
@@ -2977,14 +2938,14 @@ function AssetLedger({
   );
 }
 
-function TreasuryCashBreakdown({ summary, bnbTotal }: {
+function TreasuryCashBreakdown({ summary, exchange }: {
   summary: PortfolioSummary;
-  bnbTotal: number | null;
+  exchange: PortfolioExchange | null;
 }): JSX.Element {
   const [showAssets, setShowAssets] = useState(false);
   const breakdownId = useId();
   const commitments = summary.vault_reserve_commitments_by_asset;
-  const shortfall = summary.vault_reserve_commitment_shortfall ?? 0;
+  const { cashShortfall, fuelShortfall } = vaultReserve(summary, exchange);
   const fuel = summary.spot_fee_fuel;
   const fees = -trackedFeeCost(fuel);
   return (
@@ -3024,13 +2985,13 @@ function TreasuryCashBreakdown({ summary, bnbTotal }: {
           <span>Fees <strong className={signedToneClass(fees, "")}>{formatSignedCurrency(fees, 4)}</strong></span>
         </div>
       </div>
-      {shortfall >= 0.005 ? (
-        <p className="treasury-spot-order-lock">Reserve Shortfall: {formatCurrency(shortfall)}</p>
+      {cashShortfall > 0 ? (
+        <p className="treasury-spot-order-lock">Reserve Shortfall: {formatCurrency(cashShortfall)}</p>
       ) : null}
       {fuel && fuel.untracked_fees_bnb > 0 ? (
         <p className="treasury-policy-note">Untracked fees: {formatNumber(fuel.untracked_fees_bnb, 8)} BNB</p>
       ) : null}
-      {fuel && bnbTotal !== null && fuel.quantity_bnb - bnbTotal > 1e-8 ? (
+      {fuelShortfall ? (
         <p className="treasury-spot-order-lock">Binance Spot holds less BNB than the tracked fuel balance.</p>
       ) : null}
       <div id={breakdownId} className="treasury-cash-commitments-content" hidden={!showAssets}>
@@ -3072,9 +3033,6 @@ function UsdtReserveCard({
 }: HoldingCardProps): JSX.Element {
   const [expanded, setExpanded] = useState(false);
   const cardRef = useRef<HTMLElement>(null);
-  const bnbTotal = exchange?.is_balance_verified
-    ? exchange.balances?.find((balance) => balance.asset_symbol === "BNB")?.total ?? 0
-    : null;
   const refreshKey = [
     holding.quantity,
     holding.invested_capital,
@@ -3128,7 +3086,7 @@ function UsdtReserveCard({
         </button>
       </div>
       <div id="treasury-cash-details" className="treasury-asset-controls" hidden={!expanded}>
-        <TreasuryCashBreakdown summary={summary} bnbTotal={bnbTotal} />
+        <TreasuryCashBreakdown summary={summary} exchange={exchange} />
         <TreasuryCashActions holding={holding} summary={summary} exchange={exchange}
           onPortfolioUpdated={onPortfolioUpdated} onReload={onReload} />
         {expanded ? (
@@ -3319,6 +3277,7 @@ function HoldingCard({
 }
 
 export default function TreasuryPage(): JSX.Element {
+  const { ask, dialog } = useConfirmation();
   const [portfolio, setPortfolio] = useState<PortfolioPayload | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
@@ -3331,6 +3290,7 @@ export default function TreasuryPage(): JSX.Element {
   const [reserveFocusRequest, setReserveFocusRequest] = useState<number>(0);
   const refreshInFlight = useRef<boolean>(false);
   const initialLoadSettled = useRef<boolean>(false);
+  const hasConfirmedData = useRef(false);
   const backgroundFailureCount = useRef<number>(0);
 
   const loadPortfolio = useCallback(async (background = false): Promise<void> => {
@@ -3350,6 +3310,7 @@ export default function TreasuryPage(): JSX.Element {
       for (let attempt = 0; ; attempt += 1) {
         try {
           const payload = await fetchApi<PortfolioPayload>("/api/portfolio");
+          hasConfirmedData.current = true;
           setPortfolio(payload);
           backgroundFailureCount.current = 0;
           setError(null);
@@ -3363,7 +3324,7 @@ export default function TreasuryPage(): JSX.Element {
         }
       }
     } catch (loadError) {
-      if (background && initialLoadSettled.current) {
+      if (background && initialLoadSettled.current && hasConfirmedData.current) {
         backgroundFailureCount.current += 1;
         if (backgroundFailureCount.current >= 2) {
           setError(
@@ -3394,6 +3355,8 @@ export default function TreasuryPage(): JSX.Element {
 
   async function submitTransaction(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
+    if (saving || !await ask(custodyDecision("deposit", form.asset_symbol, form.quantity,
+      form.custody_location, form.price, form.quote_symbol, form.fee_amount, form.fee_asset))) return;
     setSaving(true);
     setError(null);
     try {
@@ -3422,7 +3385,32 @@ export default function TreasuryPage(): JSX.Element {
     }
   }
 
-  const summary = portfolio?.summary;
+  if (!portfolio) {
+    return (
+      <AuthGate>
+        <section className="panel page-shell treasury-page-shell" aria-busy={loading}>
+          <p className={error ? "dialog-scrooge dialog-scrooge-error" : "dialog-scrooge"} role="status">
+            {error ? "I couldn't count the vault. I'll keep trying." : "I am counting the vault before any coin gets a crown."}
+          </p>
+          <div className="treasury-summary-grid">
+            {["Total Treasure", "Total Gain", "Vault Reserve", "Bargains"].map(label => (
+              <div key={label} className="treasury-summary-card">
+                <span className="treasury-summary-label">{label}</span>
+                <strong>&mdash;</strong>
+              </div>
+            ))}
+          </div>
+          {error ? (
+            <button type="button" className="dialog-user-btn" disabled={loading} onClick={() => void loadPortfolio()}>
+              Try Again
+            </button>
+          ) : null}
+        </section>
+      </AuthGate>
+    );
+  }
+
+  const summary = portfolio.summary;
   const exchange = portfolio?.exchange ?? null;
   const spotExecutionEnabled = exchange?.spot_execution_enabled === true;
   const activeIntakeMode: TreasureIntakeMode = spotExecutionEnabled ? intakeMode : "bring_in";
@@ -3443,10 +3431,13 @@ export default function TreasuryPage(): JSX.Element {
   ).length;
   const totalValue = summary?.total_value ?? 0;
   const fuel = summary?.spot_fee_fuel;
-  const fuelValue = fuel?.book_value_quote ?? 0;
-  const reserveWithFuel = (summary?.dry_powder ?? 0) + fuelValue;
-  const assetAllocationPct = totalValue > 0 ? ((summary?.assets_at_market ?? 0) / totalValue) * 100 : 0;
-  const reserveAllocationPct = totalValue > 0 ? (reserveWithFuel / totalValue) * 100 : 0;
+  const { total: reserveWithFuel, allocationPct: reserveAllocationPct, fuelValue, cashShortfall, fuelShortfall } =
+    vaultReserve(summary, exchange);
+  const reserveIssues = [
+    cashShortfall > 0 && `I'm short ${formatCurrency(cashShortfall)} for open Bargains.`,
+    fuelShortfall && "Binance holds less BNB than my fuel records show."
+  ].filter(Boolean).join(" ");
+  const assetAllocationPct = totalValue > 0 ? (summary.assets_at_market / totalValue) * 100 : 0;
   const fuelAllocationPct = totalValue > 0 ? (fuelValue / totalValue) * 100 : 0;
   const holdingsWithFees = summary?.holdings_pnl == null ? null : summary.holdings_pnl - trackedFeeCost(fuel);
   let allocationCursor = 0;
@@ -3467,13 +3458,27 @@ export default function TreasuryPage(): JSX.Element {
   return (
     <AuthGate>
       <section className="panel page-shell treasury-page-shell">
-        <p className="dialog-scrooge treasury-mode-banner">
-          {portfolio === null
-            ? "I am counting the vault before any coin gets a crown."
-            : spotExecutionEnabled
-              ? "The vault is open for business. I am growing my treasure."
-              : "My vault is under lock. I can count every coin, but none leaves my treasury."}
-        </p>
+        {dialog}
+        {reserveIssues ? (
+          <p className="dialog-scrooge dialog-scrooge-warning treasury-mode-banner" role="alert">
+            {reserveIssues} {reserveHolding ? (
+              <button type="button" className="treasury-reserve-link" onClick={() => setReserveFocusRequest(current => current + 1)}>
+                Review Vault Reserve
+              </button>
+            ) : null}
+          </p>
+        ) : !error && portfolio.warnings.length ? (
+          <p className="dialog-scrooge dialog-scrooge-warning treasury-mode-banner">
+            I found something that needs your attention. <a href="#treasury-red-flags">Review Red Flags</a>
+          </p>
+        ) : !error ? (
+          <p className="dialog-scrooge treasury-mode-banner">
+            {!spotExecutionEnabled ? "My vault is under lock. Spot trading is paused."
+              : !exchange?.is_balance_verified ? "I haven't confirmed the latest Binance balances yet."
+              : !exchange.can_trade ? "I can't trade on Binance Spot right now."
+              : "The vault is open for business. Here's my latest count."}
+          </p>
+        ) : null}
 
         <section className="treasury-overview" aria-busy={loading}>
           {error ? <p className="dialog-scrooge dialog-scrooge-error">{error}</p> : null}
@@ -3484,7 +3489,7 @@ export default function TreasuryPage(): JSX.Element {
               frontLabel="Show Total Treasure"
               backLabel="Show Total Treasure breakdown"
               front={<>
-                <span className="treasury-summary-label">Total Treasure</span>
+                <span className="treasury-summary-label">Total Treasure<FlipCue /></span>
                 <strong className="vault-value treasury-total-value">
                   <span
                     className={signedToneClass(summary?.total_gain, "treasury-total-dollar")}
@@ -3524,7 +3529,7 @@ export default function TreasuryPage(): JSX.Element {
                 </span>
               </>}
               back={<>
-                <span className="treasury-summary-label">Treasure Composition</span>
+                <span className="treasury-summary-label">Treasure Composition<FlipCue /></span>
                 <span className="treasury-summary-breakdown treasury-composition-values">
                   <span><small>Assets if sold now</small><strong>{formatCurrency(summary?.assets_at_market ?? 0)}</strong></span>
                   <span><small>Vault Reserve</small><strong>{formatCurrency(reserveWithFuel)}</strong></span>
@@ -3545,7 +3550,7 @@ export default function TreasuryPage(): JSX.Element {
               frontLabel="Show Total Gain"
               backLabel="Show Total Gain breakdown"
               front={<>
-                <span className="treasury-summary-label">Total Gain</span>
+                <span className="treasury-summary-label">Total Gain<FlipCue /></span>
                 <strong className={signedToneClass(summary?.total_gain, "treasury-gain-total")}>
                   {formatSignedCurrency(summary?.total_gain ?? 0)}
                 </strong>
@@ -3557,7 +3562,7 @@ export default function TreasuryPage(): JSX.Element {
                 </span>
               </>}
               back={<>
-                <span className="treasury-summary-label">Gain Composition</span>
+                <span className="treasury-summary-label">Gain Composition<FlipCue /></span>
                 <span className="treasury-summary-breakdown treasury-summary-gain-breakdown">
                   <span>
                     <small>Holdings+Fees</small>
@@ -3591,12 +3596,19 @@ export default function TreasuryPage(): JSX.Element {
             <button
               type="button"
               className="treasury-summary-card treasury-summary-card-reserve"
-              aria-controls="treasury-holding-usdt"
+              aria-controls={reserveHolding ? "treasury-holding-usdt" : undefined}
+              disabled={!reserveHolding}
               onClick={() => setReserveFocusRequest((current) => current + 1)}
             >
               <span className="treasury-summary-label">Vault Reserve</span>
-              <strong className="treasury-reserve-total">{formatCurrency(summary?.vault_reserve ?? 0)}</strong>
+              <strong className="treasury-reserve-total">{formatCurrency(reserveWithFuel)}</strong>
               <span className="treasury-reserve-breakdown">
+                {fuelValue > 0 ? (
+                  <span>
+                    <small>BNB Fuel</small>
+                    <strong>{formatCurrency(fuelValue)}</strong>
+                  </span>
+                ) : null}
                 <span>
                   <small>Available</small>
                   <strong>{formatCurrency(summary?.vault_reserve_available ?? 0)}</strong>
@@ -3722,7 +3734,7 @@ export default function TreasuryPage(): JSX.Element {
               </div>
               <footer className="treasury-allocation-foot">
                 <span>Top 3 concentration <strong>{formatPercent(topThreeAllocation)}</strong></span>
-                <span>Vault Reserve <strong>{formatPercent(summary?.vault_reserve_pct)}</strong></span>
+                <span>Vault Reserve <strong>{formatPercent(reserveAllocationPct)}</strong></span>
               </footer>
             </article>
 
@@ -3956,7 +3968,7 @@ export default function TreasuryPage(): JSX.Element {
         </section>
 
         {portfolio?.warnings.length ? (
-          <section className="section-block">
+          <section className="section-block" id="treasury-red-flags">
             <h2>Red Flags</h2>
             <div className="dialog-scrooge dialog-scrooge-warning">
               {portfolio.warnings.map((warning) => (
@@ -3968,7 +3980,7 @@ export default function TreasuryPage(): JSX.Element {
 
         <p className="dialog-scrooge page-bottom-section">My treasury rules:</p>
 
-        <TreasuryRulesPanel />
+        <Parchment<TreasuryRules> scope="treasury">{treasuryClauses}</Parchment>
       </section>
     </AuthGate>
   );

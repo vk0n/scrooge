@@ -1957,6 +1957,11 @@ def load_portfolio_bargain_ledger(
     }
 
 
+def _with_preview_deadline(intent: dict[str, Any]) -> dict[str, Any]:
+    intent["preview_expires_at_ms"] = int(intent["created_at_ms"] + SPOT_ORDER_PREVIEW_TTL_SECONDS * 1000)
+    return intent
+
+
 def _create_spot_order_intent_preview(
     payload: dict[str, Any],
     *,
@@ -2126,7 +2131,7 @@ def _create_spot_order_intent_preview(
             )
 
     intent_id = uuid.uuid4().hex
-    return create_spot_order_intent(
+    intent = create_spot_order_intent(
         {
             "intent_id": intent_id,
             "client_order_id": f"scr{intent_id}",
@@ -2164,6 +2169,7 @@ def _create_spot_order_intent_preview(
             "preview_expires_at_ms": int((time.time() + SPOT_ORDER_PREVIEW_TTL_SECONDS) * 1000),
         }
     )
+    return _with_preview_deadline(intent)
 
 
 def create_spot_order_preview(payload: dict[str, Any]) -> dict[str, Any]:
@@ -2188,7 +2194,7 @@ def create_fee_fuel_preview(budget_quote: float) -> dict[str, Any]:
     if price is None or price <= 0:
         raise ValueError("A current BNB price is required for the preview.")
     intent_id = uuid.uuid4().hex
-    return create_spot_order_intent({
+    intent = create_spot_order_intent({
         "intent_id": intent_id,
         "client_order_id": f"scr{intent_id}",
         "account_key": DEFAULT_ACCOUNT_KEY,
@@ -2204,6 +2210,7 @@ def create_fee_fuel_preview(budget_quote: float) -> dict[str, Any]:
         "order_purpose": FUEL_PURPOSE,
         "fee_fuel_budget_quote": str(budget),
     })
+    return _with_preview_deadline(intent)
 
 
 def create_bargain_close_preview(
@@ -2282,7 +2289,7 @@ def get_spot_order_intent(intent_id: str) -> dict[str, Any]:
     intent = load_spot_order_intent(intent_id)
     if intent is None:
         raise LookupError("Spot order preview was not found.")
-    intent["preview_expires_at_ms"] = int(intent["created_at_ms"] + SPOT_ORDER_PREVIEW_TTL_SECONDS * 1000)
+    _with_preview_deadline(intent)
     intent["is_preview_expired"] = (
         intent["status"] == "previewed"
         and time.time() * 1000 > intent["preview_expires_at_ms"]

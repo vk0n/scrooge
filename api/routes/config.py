@@ -1,19 +1,23 @@
 from __future__ import annotations
 
 import re
+from typing import Any
+
+import yaml
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from core.treasury_strategy_config import treasury_strategy_config_from_mapping
 from services.config_service import (
+    config_write_lock,
     CONFIG_PATH,
     extract_editable_config,
     load_config,
-    load_raw_config_text,
-    load_treasury_rules_text,
-    load_treasury_strategy_config,
+    office_contract,
+    parse_draft,
+    render_parchment,
     update_editable_config,
-    update_raw_config_text,
     update_treasury_rules_text,
 )
 
@@ -21,7 +25,7 @@ router = APIRouter()
 
 
 class EditableParamsPayload(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     sl_mult: float | None = Field(default=None, gt=0)
     tp_mult: float | None = Field(default=None, gt=0)
@@ -39,7 +43,7 @@ class EditableParamsPayload(BaseModel):
 
 
 class EditableIntervalsPayload(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     small: str | None = Field(default=None, min_length=2, max_length=6)
     medium: str | None = Field(default=None, min_length=2, max_length=6)
@@ -51,13 +55,13 @@ class EditableIntervalsPayload(BaseModel):
         if value is None:
             return None
         normalized = value.strip().lower()
-        if not re.fullmatch(r"\d+[mhdw]", normalized):
+        if not re.fullmatch(r"[1-9]\d*[mhdw]", normalized):
             raise ValueError("interval must look like 1m, 1h, 4h, 1d, or 1w")
         return normalized
 
 
 class EditableIndicatorInputsPayload(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     ema: str | None = Field(default=None)
     rsi: str | None = Field(default=None)
@@ -80,7 +84,7 @@ class EditableIndicatorInputsPayload(BaseModel):
 
 
 class EditableConfigPayload(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     live: bool | None = None
     strategy_mode: str | None = None
@@ -116,16 +120,13 @@ class EditableConfigPayload(BaseModel):
         return normalized
 
 
-class RawConfigPayload(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class DraftPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
-    raw_text: str = Field(min_length=1)
-
-
-class TreasuryRulesPayload(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    raw_text: str = Field(min_length=1)
+    revision: str = Field(min_length=64, max_length=64)
+    raw_text: str | None = None
+    values: dict[str, Any] | None = None
+    preview: bool
 
 
 @router.get("")
@@ -163,7 +164,8 @@ def update_editable(payload: EditableConfigPayload) -> dict[str, object]:
         raise HTTPException(status_code=422, detail="No editable fields provided")
 
     try:
-        result = update_editable_config(patch)
+        with config_write_lock():
+            result = update_editable_config(patch)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -172,62 +174,77 @@ def update_editable(payload: EditableConfigPayload) -> dict[str, object]:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     return result
+
+
+def _validate_contract(draft: dict[str, Any]) -> dict[str, Any]:
+    contract = EditableConfigPayload.model_validate(draft, strict=True)
+    values = contract.model_dump()
+    del values["initial_balance"], values["live"]
+    if set(values) != set(draft):
+        raise ValueError("Use only the Futures contract fields; keep all clauses.")
+    for key, value in values.items():
+        if key != "qty" and value is None:
+            raise ValueError(f"{key} is required.")
+        if isinstance(value, dict):
+            for field, number in value.items():
+                if number is None:
+                    raise ValueError(f"{key}.{field} is required.")
+    if not contract.use_full_balance and contract.qty is None:
+        raise ValueError("Set a positive fixed quantity when full balance is off.")
+    return values
+
+
+def _parchment(treasury: bool, payload: DraftPayload | None = None) -> dict[str, Any]:
+    try:
+        if payload is None:
+            return render_parchment(load_config(), treasury=treasury)
+        if (payload.raw_text is None) == (payload.values is None):
+            raise ValueError("Supply either YAML or clause values.")
+        draft = payload.values if payload.values is not None else parse_draft(payload.raw_text or "")
+        values = (treasury_strategy_config_from_mapping(draft).as_mapping()
+                  if treasury else _validate_contract(draft))
+        raw = yaml.safe_dump(values, sort_keys=False)
+        with config_write_lock():
+            current = load_config()
+            base = render_parchment(current, treasury=treasury)
+            if payload.revision != base["revision"]:
+                raise HTTPException(status_code=409, detail="The configuration changed. Reload before editing.")
+            key = "rules" if treasury else "editable"
+            if payload.preview:
+                return {key: values, "raw_text": raw, "revision": base["revision"]}
+            if payload.raw_text is None:
+                raise ValueError("Seal the reviewed YAML.")
+            if values == base[key]:
+                return {**base, "updated": False, "restart_required": False}
+            if treasury:
+                result = update_treasury_rules_text(raw)
+            else:
+                before = office_contract(current)
+                result = update_editable_config({k: v for k, v in values.items() if v != before[k]})
+            return {**result, **render_parchment(load_config(), treasury=treasury)}
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
 @router.get("/raw")
-def get_raw_config() -> dict[str, object]:
-    try:
-        raw_text = load_raw_config_text()
-        config = load_config()
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except OSError as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
-
-    return {
-        "raw_text": raw_text,
-        "editable": extract_editable_config(config),
-        "path": str(CONFIG_PATH),
-    }
+def get_raw_config() -> dict[str, Any]:
+    return _parchment(False)
 
 
 @router.post("/raw")
-def update_raw_config(payload: RawConfigPayload) -> dict[str, object]:
-    try:
-        result = update_raw_config_text(payload.raw_text)
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except OSError as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
-
-    return result
+def update_raw_config(payload: DraftPayload) -> dict[str, Any]:
+    return _parchment(False, payload)
 
 
 @router.get("/treasury-rules")
-def get_treasury_rules() -> dict[str, object]:
-    try:
-        config = load_treasury_strategy_config()
-        raw_text = load_treasury_rules_text()
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except OSError as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
-    return {"rules": config.as_mapping(), "raw_text": raw_text, "path": str(CONFIG_PATH)}
+def get_treasury_rules() -> dict[str, Any]:
+    return _parchment(True)
 
 
 @router.post("/treasury-rules")
-def update_treasury_rules(payload: TreasuryRulesPayload) -> dict[str, object]:
-    try:
-        return update_treasury_rules_text(payload.raw_text)
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except OSError as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+def update_treasury_rules(payload: DraftPayload) -> dict[str, Any]:
+    return _parchment(True, payload)

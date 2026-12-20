@@ -229,6 +229,18 @@ def _update_status(client: Any, command_id: str, fields: dict[str, Any], logger:
         _log_message(logger, "warning", f"[CONTROL] Failed to update command status for {command_id}: {exc}")
 
 
+def report_config_reload(client: Any, pending: list[str], revision: str | None) -> None:
+    """A restart can consume several requests, but loads only one configuration."""
+    for command_id in pending:
+        _update_status(client, command_id, {
+            "status": "completed" if revision else "failed",
+            "updated_at": _now_iso(),
+            "message": "Config loaded." if revision else "Reload encountered an error. Active rules unconfirmed.",
+            "result": {"revision": revision},
+        }, None)
+    pending.clear()
+
+
 def process_pending_commands(
     client: Any | None,
     state: dict[str, Any],
@@ -246,6 +258,7 @@ def process_pending_commands(
     fee_rate: float | None = None,
     execute_spot_order_fn: Callable[[str], dict[str, Any]] | None = None,
     execute_treasury_transfer_fn: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    pending_restarts: list[str] | None = None,
 ) -> tuple[dict[str, Any], bool]:
     """
     Consume queued control commands and apply them to bot runtime state.
@@ -691,6 +704,9 @@ def process_pending_commands(
         }
         if command_result is not None:
             completed_fields["result"] = command_result
+        if action == "restart" and pending_restarts is not None:
+            pending_restarts.append(command_id)
+            completed_fields["status"] = "processing"
         _update_status(
             client,
             command_id,

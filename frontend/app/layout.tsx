@@ -5,8 +5,8 @@ import Nav from "../components/Nav";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Scrooge Control Plane",
-  description: "Control and monitoring interface for Scrooge bot"
+  title: "Scrooge",
+  description: "Your Office, Treasury, Market Map and Ledger."
 };
 
 type RootLayoutProps = {

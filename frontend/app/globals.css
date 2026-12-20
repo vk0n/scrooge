@@ -44,8 +44,44 @@ body {
   min-height: 100dvh;
 }
 
-body.chart-fullscreen-active {
+body.chart-fullscreen-active,
+body:has(.decision[open]) {
   overflow: hidden;
+}
+
+.decision {
+  width: min(27rem, calc(100% - 1.5rem));
+  max-height: 90dvh;
+  padding: 1rem;
+  color: var(--text);
+  background: linear-gradient(150deg, #182231, var(--panel) 65%);
+  border: 1px solid #465c78;
+  border-radius: 14px;
+  box-shadow: 0 18px 65px #0009;
+  overflow-wrap: anywhere;
+}
+
+.decision::backdrop { background: #03060bba; }
+.decision h2 { margin: 0 0 0.8rem; font-size: 1.05rem; }
+.decision dl { margin: 0.5rem 0; font-size: 0.86rem; }
+.decision dl div, .decision footer {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.65rem;
+}
+.decision dl div { padding: 0.5rem 0; border-bottom: 1px solid var(--border); }
+.decision dt { color: var(--muted); min-width: min-content; overflow-wrap: normal; }
+.decision dd { margin: 0; text-align: right; font-weight: bold; }
+.decision [role="alert"] { color: var(--warn); font-size: 0.85rem; }
+.decision footer { margin-top: 1rem; align-items: stretch; }
+.decision button { min-height: 2.65rem; flex: 1; }
+.decision button:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 2px; }
+
+@media (max-width: 360px) {
+  .decision { padding: 0.8rem; }
+  .decision footer button { padding-inline: 0.35rem; font-size: 0.82rem; }
+  .decision dl div { font-size: 0.8rem; }
 }
 
 a {
@@ -831,6 +867,18 @@ pre {
   line-height: 1.3;
 }
 
+.office-receipt {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.65rem;
+  overflow-wrap: anywhere;
+}
+
+.office-receipt a {
+  text-decoration: underline;
+}
+
 .instruction-toast-dismiss {
   min-width: 2rem;
   min-height: 2rem;
@@ -1283,11 +1331,73 @@ pre {
   gap: 0.62rem;
 }
 
-.contract-editor-note {
+.clause-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  font-size: 0.9rem;
+}
+
+.clause-heading button {
+  font-size: 0.8rem;
+}
+
+.clause-sheet {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.clause-sheet fieldset {
   margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.clause-sheet fieldset:not(:last-child) {
+  padding-bottom: 0.8rem;
+  border-bottom: 1px solid var(--line, #263144);
+}
+
+.clause-sheet legend {
+  font-size: 0.87rem;
+  padding: 0 0 0.45rem;
+}
+
+.clause-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr));
+  gap: 0.6rem;
+}
+
+.clause-fields label {
+  display: grid;
+  align-content: end;
+  gap: 0.24rem;
   color: #b8c4d4;
-  font-size: 0.82rem;
-  line-height: 1.45;
+  font-size: 0.76rem;
+  min-width: 0;
+}
+
+.clause-fields :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.3rem;
+}
+
+@media (max-width: 680px) {
+  .clause-sheet {
+    padding: 0.6rem;
+  }
+
+  .clause-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .clause-fields label:only-child {
+    grid-column: 1 / -1;
+  }
 }
 
 .contract-editor-field {
@@ -2208,6 +2318,14 @@ pre {
     linear-gradient(180deg, #111823, #090e15);
 }
 
+.treasury-flip-cue {
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.14em;
+  margin-left: 0.45em;
+  color: #8094b0;
+}
+
 button.treasury-summary-card-flip {
   display: flex;
   flex-direction: column;
@@ -2448,6 +2566,23 @@ button.treasury-summary-card-flip:focus-visible {
   font-size: clamp(0.52rem, 1.15vw, 0.66rem);
   letter-spacing: -0.025em;
   white-space: nowrap;
+}
+
+#treasury-red-flags {
+  scroll-margin-top: 11rem;
+}
+
+.treasury-mode-banner a {
+  text-decoration: underline;
+}
+
+.treasury-reserve-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  text-decoration: underline;
+  font: inherit;
 }
 
 button.treasury-summary-card-reserve {
@@ -5879,11 +6014,25 @@ body.logs-page-active .logs-page-panel .log-box {
 }
 
 .notifications-panel-nav {
+  position: relative;
   display: flex;
   align-items: flex-end;
   justify-content: flex-end;
   min-width: 0;
   flex: 0 0 auto;
+}
+
+.nav-bell-notice {
+  position: absolute;
+  top: calc(100% + 0.65rem);
+  right: 0;
+  width: min(19rem, 82vw);
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  box-shadow: 0 8px 24px #0008;
+  background-color: var(--nav-bg);
+  overflow-wrap: anywhere;
 }
 
 .nav-service-btn {
@@ -6241,8 +6390,15 @@ body.logs-page-active .logs-page-panel .log-box {
   }
 
   .top-nav {
-    padding: 0.9rem;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.65rem;
     border-radius: 14px;
+  }
+
+  .nav-header {
+    flex: 1;
   }
 
   .nav-brand {
@@ -6256,7 +6412,7 @@ body.logs-page-active .logs-page-panel .log-box {
   }
 
   .nav-links {
-    margin-top: 0;
+    display: none;
   }
 
   .nav-link {
@@ -6268,8 +6424,8 @@ body.logs-page-active .logs-page-panel .log-box {
   }
 
   .nav-footer {
-    margin-top: 0.64rem;
-    gap: 0.42rem;
+    display: flex;
+    margin-top: 0;
   }
 
   .nav-service-btn {
@@ -6741,7 +6897,7 @@ body.logs-page-active .logs-page-panel .log-box {
   }
 
   .position-accordion-summary-empty {
-    grid-template-columns: max-content max-content;
+    grid-template-columns: minmax(0, 1fr) max-content;
     grid-template-areas: "title phrase";
     justify-content: space-between;
     align-items: center;
@@ -6943,6 +7099,44 @@ body.logs-page-active .logs-page-panel .log-box {
   .chart-surface .modebar-container,
   .chart-surface .modebar {
     display: none !important;
+  }
+}
+
+@media (max-width: 380px) {
+  .nav-brand-suffix {
+    display: none;
+  }
+
+  .status-performance-head {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .status-performance-window-toggle {
+    justify-content: space-between;
+  }
+
+  .treasury-summary-card-flip .treasury-summary-label {
+    display: flex;
+    align-items: center;
+    font-size: 0.7rem;
+  }
+
+  .treasury-flip-cue {
+    flex: none;
+    margin-left: 0.25em;
+  }
+
+  .office-receipt {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .office-receipt > span {
+    grid-column: 1 / -1;
+  }
+
+  .office-receipt > button {
+    grid-column: 2;
+    grid-row: 1;
   }
 }
 

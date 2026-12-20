@@ -1,0 +1,106 @@
+"use client";
+
+import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+
+export type Decision = {
+  title: string;
+  action: string;
+  message: string;
+  details?: [string, string][];
+  expiresAt?: number;
+  danger?: boolean;
+};
+
+// Keep consent local to its owner: navigating away or removing a row cancels it.
+export function useConfirmation(scope = "") {
+  const [request, setRequest] = useState<{ decision: Decision; scope: string } | null>(null);
+  const pending = useRef<((accepted: boolean) => void) | null>(null);
+  const mounted = useRef(false);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      pending.current?.(false);
+      pending.current = null;
+    };
+  }, []);
+
+  function ask(decision: Decision): Promise<boolean> {
+    if (!mounted.current || pending.current || document.querySelector("dialog[open]")) return Promise.resolve(false);
+    return new Promise(resolve => {
+      pending.current = resolve;
+      setRequest({ decision, scope });
+    });
+  }
+
+  function finish(accepted: boolean) {
+    const resolve = pending.current;
+    pending.current = null;
+    setRequest(null);
+    resolve?.(accepted);
+  }
+
+  const dialog = request && createPortal(
+    <Confirmation decision={request.decision} changed={request.scope !== scope} finish={finish} />,
+    document.body
+  );
+  return { ask, dialog };
+}
+
+function Confirmation({ decision, changed, finish }: {
+  decision: Decision;
+  changed: boolean;
+  finish: (accepted: boolean) => void;
+}) {
+  const id = useId();
+  const ref = useRef<HTMLDialogElement>(null);
+  const { title, message, details, action, danger, expiresAt } = decision;
+  const [invalid, setInvalid] = useState("");
+
+  useEffect(() => {
+    const node = ref.current!;
+    node.showModal();
+    return () => node.close();
+  }, []);
+
+  useEffect(() => {
+    if (changed) {
+      setInvalid("The details changed. Review them again.");
+      return;
+    }
+    if (expiresAt == null) return;
+    const timer = window.setTimeout(() => setInvalid("Preview expired. Request a new preview."), expiresAt - Date.now());
+    return () => window.clearTimeout(timer);
+  }, [changed, expiresAt]);
+
+  function decide(accepted: boolean) {
+    // A suspended tab can resume before its expiration timer fires.
+    if (accepted && (changed || invalid || (expiresAt != null && Date.now() >= expiresAt))) {
+      if (!invalid && !changed) setInvalid("Preview expired. Request a new preview.");
+      return;
+    }
+    ref.current?.close();
+    finish(accepted);
+  }
+
+  return (
+    <dialog ref={ref} className="decision" aria-labelledby={id} aria-describedby={id + "-message"}
+      onCancel={event => { event.preventDefault(); decide(false); }}>
+      <h2 id={id}>{title}</h2>
+      <p className="dialog-scrooge" id={id + "-message"}>{message}</p>
+      {details?.length ? <dl>
+        {details.map(([label, value]) => (
+          <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
+        ))}
+      </dl> : null}
+      {invalid ? <p role="alert">{invalid}</p> : null}
+      <footer>
+        <button type="button" onClick={() => decide(false)}>Cancel</button>
+        <button type="button" className={danger ? "dialog-user-btn button-danger" : "dialog-user-btn"}
+          disabled={changed || !!invalid} onClick={() => decide(true)}>{action}</button>
+      </footer>
+    </dialog>
+  );
+}

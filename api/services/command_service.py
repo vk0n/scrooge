@@ -150,6 +150,7 @@ def get_command_status(command_id: str) -> dict[str, Any] | None:
                 else COMMAND_STALE_AFTER_SECONDS
             )
             if age_seconds >= stale_after_seconds:
+                payload["confirmation_expired"] = True
                 payload["status"] = "failed"
                 payload["message"] = (
                     "The instruction sat unanswered on Scrooge's desk for too long. "

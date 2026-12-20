@@ -171,7 +171,7 @@ def spot_order_settlement_message(
     target_ratchet = settlement.get("target_ratchet")
     if isinstance(target_ratchet, dict) and float(target_ratchet.get("applied_gain_quantity") or 0) > 0:
         details.append(
-            f"I secured {_number(target_ratchet['applied_gain_quantity'])} {asset} of Swing profit "
+            f"I secured {_number(target_ratchet['applied_gain_quantity'])} {asset} of Bargain profit "
             f"in Target, now {_number(target_ratchet.get('next_target_quantity'))} {asset}."
         )
 

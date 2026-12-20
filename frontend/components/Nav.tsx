@@ -13,6 +13,11 @@ export default function Nav(): JSX.Element {
   const pathname = usePathname();
   const router = useRouter();
   const [isAuthed, setIsAuthed] = useState<boolean>(false);
+  const activeLink = PRIMARY_LINKS.find(link => pathname === link.href || pathname.startsWith(`${link.href}/`));
+
+  useEffect(() => {
+    document.title = activeLink ? `Scrooge | ${activeLink.label}` : "Scrooge";
+  }, [activeLink]);
 
   useEffect(() => {
     let cancelled = false;
@@ -23,16 +28,6 @@ export default function Nav(): JSX.Element {
       cancelled = true;
     };
   }, [pathname]);
-
-  function linkClass(href: string): string {
-    const isActive = pathname === href || pathname.startsWith(`${href}/`);
-    return `nav-link${isActive ? " active" : ""}`;
-  }
-
-  function bottomLinkClass(href: string): string {
-    const isActive = pathname === href || pathname.startsWith(`${href}/`);
-    return `bottom-nav-link${isActive ? " active" : ""}`;
-  }
 
   return (
     <>
@@ -48,7 +43,7 @@ export default function Nav(): JSX.Element {
               priority
               unoptimized
             />
-            <span>Scrooge Control</span>
+            <span>Scrooge<span className="nav-brand-suffix"> Control</span></span>
           </Link>
           {isAuthed ? (
             <div className="nav-actions">
@@ -72,7 +67,8 @@ export default function Nav(): JSX.Element {
           <div className="nav-footer">
             <div className="nav-links">
               {PRIMARY_LINKS.map((link) => (
-                <Link key={link.href} href={link.href} className={linkClass(link.href)}>
+                <Link key={link.href} href={link.href} className={`nav-link${activeLink === link ? " active" : ""}`}
+                  aria-current={activeLink === link ? "page" : undefined}>
                   {link.label}
                 </Link>
               ))}
@@ -84,7 +80,8 @@ export default function Nav(): JSX.Element {
       {isAuthed ? (
         <nav className="bottom-nav" aria-label="Mobile navigation">
           {PRIMARY_LINKS.map((link) => (
-            <Link key={link.href} href={link.href} className={bottomLinkClass(link.href)}>
+            <Link key={link.href} href={link.href} className={`bottom-nav-link${activeLink === link ? " active" : ""}`}
+              aria-current={activeLink === link ? "page" : undefined}>
               {link.mobileLabel ?? link.label}
             </Link>
           ))}

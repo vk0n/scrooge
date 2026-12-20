@@ -78,10 +78,17 @@ Manual confirmed Binance BUY/SELL orders update asset quantity, USDT cash, and T
 
 - `GET /api/config`
 - `GET/POST /api/config/editable`
-- `GET/POST /api/config/raw`
+- `GET/POST /api/config/raw` (reloadable Futures contract only)
 - `GET/POST /api/config/treasury-rules`
 
-Writes create a backup and report `restart_required`. Treasury Rules strictly validate and replace only the `treasury` subtree.
+The two parchment endpoints return scoped YAML and a shared configuration
+`revision`. POST with that revision, `preview: true` and either `values` or
+`raw_text` to validate without writing. Submit the reviewed `raw_text` with
+`preview: false` and the same revision to save. A stale revision returns 409.
+Changes create a backup and report `restart_required`. Treasury Rules replace
+only the `treasury` subtree. A separate restart resumes Futures trading and
+reloads both sections. The runtime reports its loaded revision in the command
+result.
 
 ### Office / Futures Control
 

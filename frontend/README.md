@@ -2,6 +2,8 @@
 
 Next.js 14 operator interface for Scrooge's two live systems: Office / Futures and Treasury / Spot. Market Map and Ledger are shared supporting surfaces.
 
+See [Scrooge's interface philosophy](../docs/interface-philosophy.md) for voice, ownership and visual hierarchy.
+
 ## Run
 
 ```bash

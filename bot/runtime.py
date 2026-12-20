@@ -15,7 +15,8 @@ from dotenv import load_dotenv
 
 import bot.trade as trade_module
 import backtest.dataset as data_module
-from bot.control_channel import get_control_client, process_pending_commands
+from bot.control_channel import get_control_client, process_pending_commands, report_config_reload
+from core.config_revision import config_revision
 from backtest.dataset import fetch_historical
 from bot.event_log import get_technical_logger
 from bot.market_stream import LiveMarketStream
@@ -588,6 +589,7 @@ if __name__ == "__main__":
         state_lock = threading.RLock()
         control_client = get_control_client()
         restart_requested = False
+        pending_restarts: list[str] = []
         last_trading_enabled: bool | None = None
         cache_health_flags = {
             "balance_cache_stale_logged": False,
@@ -819,6 +821,7 @@ if __name__ == "__main__":
                             control_client,
                             state,
                             save_state,
+                            pending_restarts=pending_restarts,
                             **command_kwargs,
                         )
                         runtime_context["state"] = state
@@ -826,6 +829,7 @@ if __name__ == "__main__":
 
                     if restart_requested:
                         next_cfg = load_config()
+                        next_revision = config_revision(next_cfg)
                         next_treasury_config = treasury_strategy_config_from_mapping(
                             next_cfg.get("treasury")
                         )
@@ -887,6 +891,7 @@ if __name__ == "__main__":
                             # returning to the ordinary timed monitoring cycle.
                             spot_signal_monitor.refresh_once()
                             spot_signal_monitor.start(refresh_immediately=False)
+                        report_config_reload(control_client, pending_restarts, next_revision)
                         restart_requested = False
                         cache_health_flags["balance_cache_stale_logged"] = False
                         cache_health_flags["position_cache_stale_logged"] = False
@@ -1062,6 +1067,8 @@ if __name__ == "__main__":
                     )
 
                 except Exception as e:  # noqa: BLE001
+                    if pending_restarts:
+                        report_config_reload(control_client, pending_restarts, None)
                     technical_logger.exception("live_loop_error error=%s", e)
                     time.sleep(max(1, control_poll_slice_seconds))
         finally:

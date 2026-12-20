@@ -2,9 +2,13 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 
+import Link from "next/link";
+import { sendInstruction, type CommandStatus, type ControlAction, type ControlEndpoint } from "../../lib/office-instructions";
 import AuthGate from "../../components/AuthGate";
+import { useConfirmation, type Decision } from "../../components/Confirmation";
 import { buildWebSocketUrl, fetchApi } from "../../lib/api";
-import { buildContractParagraphs, type ContractParagraph, type EditableConfig } from "../../lib/contract";
+import { Parchment } from "../../components/Parchment";
+import { buildContractParagraphs, type EditableConfig } from "../../lib/contract";
 import { formatDateTimeEu, parseTimestampMs } from "../../lib/datetime";
 
 type StatusPayload = {
@@ -68,33 +72,7 @@ type TrailingState = {
 };
 
 type TradeSuggestionSide = "buy" | "sell";
-type ControlAction = "start" | "stop" | "restart" | "close_position" | "suggest_trade" | "update_sl" | "update_tp";
-type ControlEndpoint = "start" | "stop" | "restart" | "close-position" | "suggest-trade" | "update-sl" | "update-tp";
 type ControlActionLike = ControlAction | ControlEndpoint;
-
-type ControlResponse = {
-  action: ControlAction;
-  command_id: string;
-  status: string;
-  queued_at: string;
-};
-
-type CommandStatusResponse = {
-  command_id: string;
-  action: ControlAction;
-  status: string;
-  message: string;
-  updated_at: string;
-  trading_status?: {
-    trading_enabled: boolean;
-  } | string;
-};
-
-type RawConfigResponse = {
-  raw_text: string;
-  editable: EditableConfig;
-  path: string;
-};
 
 type TradeHistoryItem = {
   side: PositionSide;
@@ -150,15 +128,6 @@ type TradePerformanceSummaryResponse = {
 };
 
 type PerformanceWindowKey = "30d" | "90d" | "180d" | "365d" | "all";
-
-type SaveRawConfigResponse = {
-  updated: boolean;
-  restart_required: boolean;
-  changed_fields: string[];
-  backup_path: string | null;
-  raw_text: string;
-  editable: EditableConfig;
-};
 
 const POLL_MS = 60000;
 const WS_RECONNECT_MS = 5000;
@@ -871,15 +840,6 @@ function formatDateTimeEuTimeFirst(value: unknown, fallback = "N/A"): string {
   return formatted;
 }
 
-function buildContractTeaser(paragraphs: ContractParagraph[]): string {
-  const clauseCount = paragraphs.length;
-  if (clauseCount <= 0) {
-    return "No contract is loaded yet.";
-  }
-
-  return `The contract is sealed. ${clauseCount} clauses await inspection.`;
-}
-
 type TargetPnlPreview = {
   pnlUsd: number;
   tone: "positive" | "negative" | "neutral";
@@ -994,10 +954,6 @@ function instructionActionLabel(action: ControlActionLike | null | undefined): s
   }
 }
 
-function isInstructionPending(status: string | undefined): boolean {
-  return status === "pending" || status === "processing";
-}
-
 function isInstructionTerminal(status: string | undefined): boolean {
   return status === "completed" || status === "failed";
 }
@@ -1015,7 +971,7 @@ function isProminentInstruction(action: ControlActionLike | null | undefined): b
 
 function instructionStatusTitle(status: string | undefined): string {
   if (status === "completed") {
-    return "Instruction fulfilled";
+    return "Instruction processed";
   }
   if (status === "failed") {
     return "Instruction failed";
@@ -1036,32 +992,26 @@ function instructionStatusLabel(status: string | undefined): string {
   return "Pending";
 }
 
-function instructionOverlaySummary(action: ControlActionLike | null | undefined): string {
-  const normalized = normalizeControlAction(action);
-  switch (normalized) {
-    case "start":
-      return "Scrooge is opening the office and taking his post.";
-    case "stop":
-      return "Scrooge is closing the office and securing the floor.";
-    case "restart":
-      return "Scrooge is straightening the ledgers and reopening the office.";
-    case "close_position":
-      return "Scrooge is closing the trade and settling the books.";
-    case "suggest_trade":
-      return "Scrooge is acting on your instruction at the next live tick.";
-    default:
-  return "Scrooge is carrying out your instruction.";
+function instructionOverlaySummary(action: ControlActionLike | null): string {
+  switch (normalizeControlAction(action)) {
+    case "start": return "I'm opening the floor.";
+    case "stop": return "I'm pausing new trades.";
+    case "restart": return "I'm reopening the office with your contract.";
+    case "close_position": return "I'm requesting a close.";
+    case "suggest_trade": return "I'm checking your trade suggestion.";
+    default: return "I'm working on your instruction.";
   }
 }
 
-function buildQueuedCommandStatus(response: ControlResponse): CommandStatusResponse {
-  return {
-    command_id: response.command_id,
-    action: response.action,
-    status: response.status || "pending",
-    message: "",
-    updated_at: response.queued_at
-  };
+function officeGreeting(data: StatusPayload): string {
+  if (data.warnings.length) return "Something needs your attention. Check the Red Flags below.";
+  const position = data.open_trade_info;
+  const symbol = data.symbol || "the market";
+  if (data.trading_enabled === false) {
+    return position ? `I've paused new trades. Your ${symbol} ${position.side} is still on my books.` : "I've paused new trades.";
+  }
+  if (position) return `I have a ${position.side} on ${symbol}.`;
+  return data.bot_status ? `I'm watching ${symbol} for an opportunity.` : "Here's my latest report.";
 }
 
 function DashboardContent(): JSX.Element {
@@ -1072,21 +1022,13 @@ function DashboardContent(): JSX.Element {
   const [wsFallbackActive, setWsFallbackActive] = useState<boolean>(false);
   const [busyAction, setBusyAction] = useState<ControlEndpoint | null>(null);
   const [controlError, setControlError] = useState<string | null>(null);
-  const [commandResult, setCommandResult] = useState<ControlResponse | null>(null);
-  const [commandStatus, setCommandStatus] = useState<CommandStatusResponse | null>(null);
+  const [receipts, setReceipts] = useState<CommandStatus[]>([]);
+  const [commandStatus, setCommandStatus] = useState<CommandStatus | null>(null);
   const [dismissedInstructionId, setDismissedInstructionId] = useState<string | null>(null);
   const [pinnedInstructionId, setPinnedInstructionId] = useState<string | null>(null);
   const [showTradeSuggestions, setShowTradeSuggestions] = useState<boolean>(false);
   const [slValue, setSlValue] = useState<string>("");
   const [tpValue, setTpValue] = useState<string>("");
-  const [editableConfig, setEditableConfig] = useState<EditableConfig | null>(null);
-  const [rawConfigText, setRawConfigText] = useState<string>("");
-  const [rawConfigDraft, setRawConfigDraft] = useState<string>("");
-  const [contractEditing, setContractEditing] = useState<boolean>(false);
-  const [configLoading, setConfigLoading] = useState<boolean>(true);
-  const [configSaving, setConfigSaving] = useState<boolean>(false);
-  const [configError, setConfigError] = useState<string | null>(null);
-  const [configInfo, setConfigInfo] = useState<string | null>(null);
   const [positionExpanded, setPositionExpanded] = useState<boolean>(false);
   const [tradeHistory, setTradeHistory] = useState<TradeHistoryItem[]>([]);
   const [tradeHistoryError, setTradeHistoryError] = useState<string | null>(null);
@@ -1098,7 +1040,6 @@ function DashboardContent(): JSX.Element {
   const [performanceSummary, setPerformanceSummary] = useState<TradePerformanceSummaryResponse | null>(null);
   const [performanceSummaryError, setPerformanceSummaryError] = useState<string | null>(null);
   const [performanceSummaryLoading, setPerformanceSummaryLoading] = useState<boolean>(true);
-  const [contractExpanded, setContractExpanded] = useState<boolean>(false);
 
   async function loadStatus(silent = false): Promise<void> {
     if (!silent) {
@@ -1168,39 +1109,38 @@ function DashboardContent(): JSX.Element {
     }
   }
 
-  async function submitControlAction(endpoint: ControlEndpoint, body?: unknown): Promise<boolean> {
-    setBusyAction(endpoint);
-    setControlError(null);
-    setDismissedInstructionId(null);
-    try {
-      const response = await fetchApi<ControlResponse>(`/api/control/${endpoint}`, {
-        method: "POST",
-        body
-      });
-      setCommandResult(response);
-      setCommandStatus(buildQueuedCommandStatus(response));
-      return true;
-    } catch (err) {
-      setControlError(err instanceof Error ? err.message : `Failed to execute ${endpoint}`);
-      return false;
-    } finally {
-      setBusyAction(null);
-    }
-  }
-
   async function runControlAction(
     endpoint: ControlEndpoint,
-    options?: { confirmMessage?: string; body?: unknown }
-  ): Promise<boolean> {
-    const confirmMessage = options?.confirmMessage;
-    if (confirmMessage) {
-      const confirmed = window.confirm(confirmMessage);
-      if (!confirmed) {
-        return false;
-      }
+    options?: { decision?: Decision; body?: unknown; closeFloor?: boolean }
+  ): Promise<void> {
+    if (busyAction || (options?.decision && !await ask(options.decision))) return;
+    if (endpoint === "suggest-trade") setShowTradeSuggestions(false);
+    setBusyAction(endpoint);
+    setControlError(null);
+    setCommandStatus(null);
+    try {
+      await sendInstruction(endpoint, !!options?.closeFloor, {
+        submit: (step) => fetchApi<CommandStatus>(`/api/control/${step}`, {
+          method: "POST", body: options?.body, signal: AbortSignal.timeout(15000)
+        }),
+        read: (id) => fetchApi<CommandStatus>(`/api/control/commands/${encodeURIComponent(id)}`, {
+          signal: AbortSignal.timeout(5000)
+        }),
+        wait: () => new Promise(resolve => window.setTimeout(resolve, COMMAND_POLL_MS)),
+        report: (result) => {
+          if (result.action === "stop" || result.action === "close_position" || ["failed", "unknown"].includes(result.status)) {
+            setReceipts(previous => previous.some(r => r.command_id === result.command_id)
+              ? previous.map(r => r.command_id === result.command_id ? result : r)
+              : [...previous, result]);
+          } else if (result.status === "completed") {
+            setCommandStatus(result);
+          }
+        }
+      });
+    } finally {
+      setBusyAction(null);
+      void loadStatus(true);
     }
-
-    return submitControlAction(endpoint, options?.body);
   }
 
   async function runUpdate(endpoint: "update-sl" | "update-tp", rawValue: string): Promise<void> {
@@ -1213,7 +1153,11 @@ function DashboardContent(): JSX.Element {
     const label = endpoint === "update-sl" ? "SL" : "TP";
     await runControlAction(endpoint, {
       body: { value: numericValue },
-      confirmMessage: `Confirm ${label} update to ${numericValue}?`
+      decision: {
+        title: `Update ${label}`, action: `Set ${label}`,
+        message: `I'll change the ${label} for your open Futures trade.`,
+        details: [...positionDetails, ["New price", String(numericValue)]]
+      }
     });
   }
 
@@ -1225,94 +1169,36 @@ function DashboardContent(): JSX.Element {
 
     await runControlAction("update-sl", {
       body: { value: breakEvenTargetPrice },
-      confirmMessage: `Bring the Net to Even at ${breakEvenTargetPrice}?`
+      decision: {
+        title: "Bring the Net to Even", action: "Set SL",
+        message: "I'll move your Safety Net to the break-even price.",
+        details: [...positionDetails, ["New SL", String(breakEvenTargetPrice)]]
+      }
     });
   }
 
   async function runSuggestedTrade(side: TradeSuggestionSide): Promise<void> {
-    const actionLabel = side === "buy" ? "buy" : "sell";
     await runControlAction("suggest-trade", {
       body: { side },
-      confirmMessage: `Are you sure I should ${actionLabel} right now?`
+      decision: {
+        title: `Suggest a ${side} on ${data?.symbol ?? "the configured pair"}`,
+        action: side === "buy" ? "Suggest Buy" : "Suggest Sell",
+        message: `I may open a real Futures trade.${tradingEnabled ? "" : " This also resumes trading."}`
+      }
     });
-    setShowTradeSuggestions(false);
   }
 
   async function runCloseFloorFlow(): Promise<void> {
-    if (hasOpenPosition) {
-      const confirmed = window.confirm(
-        "There is an open trade on the floor. It will be closed before I shut the office. Proceed?"
-      );
-      if (!confirmed) {
-        return;
-      }
-
-      const closeQueued = await submitControlAction("close-position");
-      if (!closeQueued) {
-        return;
-      }
-
-      await submitControlAction("stop");
-      return;
-    }
-
     await runControlAction("stop", {
-      confirmMessage: "Close the trading floor for now?"
+      closeFloor: hasOpenPosition,
+      decision: {
+        title: "Close the Floor", action: hasOpenPosition ? "Close & Pause" : "Pause Trades",
+        message: hasOpenPosition
+          ? "I'll request a close and pause new trades. The pause does not confirm a fill."
+          : "I'll pause new Futures trades.",
+        details: positionDetails, danger: hasOpenPosition
+      }
     });
-  }
-
-  async function loadEditableConfig(): Promise<void> {
-    setConfigLoading(true);
-    setConfigError(null);
-    try {
-      const payload = await fetchApi<RawConfigResponse>("/api/config/raw");
-      setEditableConfig(payload.editable);
-      setRawConfigText(payload.raw_text);
-      setRawConfigDraft(payload.raw_text);
-      setContractEditing(false);
-    } catch (err) {
-      setConfigError(err instanceof Error ? err.message : "Failed to load contract");
-    } finally {
-      setConfigLoading(false);
-    }
-  }
-
-  async function saveEditableConfig(): Promise<void> {
-    if (!editableConfig) {
-      return;
-    }
-
-    const confirmed = window.confirm("Update the contract and reopen the office?");
-    if (!confirmed) {
-      return;
-    }
-
-    setConfigSaving(true);
-    setConfigError(null);
-    setConfigInfo(null);
-    try {
-      const result = await fetchApi<SaveRawConfigResponse>("/api/config/raw", {
-        method: "POST",
-        body: { raw_text: rawConfigDraft }
-      });
-      setEditableConfig(result.editable);
-      setRawConfigText(result.raw_text);
-      setRawConfigDraft(result.raw_text);
-      setContractEditing(false);
-      if (result.updated) {
-        setConfigInfo("Contract updated.");
-      } else {
-        setConfigInfo("No contract changes detected.");
-      }
-
-      if (result.updated) {
-        await runControlAction("restart");
-      }
-    } catch (err) {
-      setConfigError(err instanceof Error ? err.message : "Failed to update contract");
-    } finally {
-      setConfigSaving(false);
-    }
   }
 
   useEffect((): (() => void) => {
@@ -1370,10 +1256,6 @@ function DashboardContent(): JSX.Element {
     };
   }, []);
 
-  useEffect((): void => {
-    void loadEditableConfig();
-  }, []);
-
   useEffect((): (() => void) => {
     void loadTradeHistory(performanceWindow, tradeHistoryPage, false);
     const intervalId = window.setInterval(() => {
@@ -1409,42 +1291,6 @@ function DashboardContent(): JSX.Element {
       window.clearInterval(intervalId);
     };
   }, [wsConnected]);
-
-  useEffect(() => {
-    if (!commandResult) {
-      return () => undefined;
-    }
-
-    if (commandStatus && commandStatus.status !== "pending" && commandStatus.status !== "processing") {
-      return () => undefined;
-    }
-
-    const intervalId = window.setInterval(() => {
-      void (async () => {
-        try {
-          const statusPayload = await fetchApi<CommandStatusResponse>(`/api/control/commands/${commandResult.command_id}`);
-          setCommandStatus(statusPayload);
-        } catch {
-          // keep current status until next poll tick
-        }
-      })();
-    }, COMMAND_POLL_MS);
-
-    return () => {
-      window.clearInterval(intervalId);
-    };
-  }, [commandResult, commandStatus]);
-
-  useEffect(() => {
-    if (!commandStatus) {
-      return;
-    }
-    if (commandStatus.status === "completed") {
-      void loadStatus(true);
-      void loadTradeHistory(performanceWindow, tradeHistoryPage, true);
-      void loadPerformanceSummary(performanceWindow, true);
-    }
-  }, [commandStatus, performanceWindow, tradeHistoryPage]);
 
   useEffect(() => {
     if (!commandStatus?.command_id) {
@@ -1490,10 +1336,15 @@ function DashboardContent(): JSX.Element {
   const hasOpenPosition = openTradeInfo !== null;
   const openTradeSide = openTradeInfo?.side ?? null;
   const tradingEnabled = data?.trading_enabled ?? true;
+  const { ask, dialog } = useConfirmation(JSON.stringify([
+    data?.symbol, tradingEnabled, openTradeInfo?.entry_time, openTradeSide, positionSize, entryPrice, sl, tp, breakEvenPrice
+  ]));
+  const positionDetails: [string, string][] = openTradeInfo ? [
+    ["Position", `${data?.symbol ?? ""} ${openTradeInfo.side.toUpperCase()}`],
+    ["Size", String(openTradeInfo.size)], ["Entry", formatPrice(openTradeInfo.entry)]
+  ] : [];
   const botStatus = data?.bot_status ?? null;
   const tradeStatus = data?.trade_status ?? null;
-  const contractParagraphs = editableConfig ? buildContractParagraphs(editableConfig) : [];
-  const contractTeaser = buildContractTeaser(contractParagraphs);
   const selectedPerformanceWindow =
     PERFORMANCE_WINDOWS.find((windowOption) => windowOption.key === performanceWindow) ?? PERFORMANCE_WINDOWS[0];
   const tradeHistoryPageIndex = Math.max(0, Math.min(tradeHistoryPage, Math.max(0, tradeHistoryPageCount - 1)));
@@ -1545,12 +1396,8 @@ function DashboardContent(): JSX.Element {
     isFiniteNumber(unrealizedPnl) &&
     unrealizedPnl > 0 &&
     !alreadyAtBreakEvenOrBetter;
-  const latestCommandStatusMatchesResult =
-    commandStatus !== null && commandResult !== null && commandStatus.command_id === commandResult.command_id;
-  const pendingInstructionAction: ControlActionLike | null =
-    busyAction ?? (latestCommandStatusMatchesResult && isInstructionPending(commandStatus.status) ? commandStatus.action : null);
-  const showInstructionOverlay =
-    pendingInstructionAction !== null && isProminentInstruction(pendingInstructionAction);
+  const pendingInstructionAction = busyAction;
+  const showInstructionOverlay = busyAction !== "close-position" && busyAction !== "stop" && isProminentInstruction(busyAction);
   const showInstructionToast =
     commandStatus !== null &&
     isInstructionTerminal(commandStatus.status) &&
@@ -1628,16 +1475,39 @@ function DashboardContent(): JSX.Element {
           </p>
         </div>
       ) : null}
-      {wsFallbackActive ? (
-        <p className="dialog-scrooge dialog-scrooge-warning">
-          Wire is down (WebSocket disconnected). Courier polling every {POLL_MS / 1000}s.
-        </p>
-      ) : null}
-      {loading ? <p className="dialog-scrooge dialog-scrooge-compact">Loading...</p> : null}
+      {receipts.map(receipt => {
+        const issue = receipt.status === "failed" || receipt.status === "unknown";
+        const pending = !issue && receipt.status !== "completed";
+        const close = receipt.action === "close_position";
+        return (
+          <div key={receipt.command_id} className={`dialog-scrooge office-receipt${issue ? " dialog-scrooge-error" : ""}`} role={issue ? "alert" : "status"}>
+            <strong>{close ? "Close request" : receipt.action === "stop" ? "Pause request" : instructionActionLabel(receipt.action)}</strong>
+            <span>
+              {pending ? "I've received your instruction." : issue ? (
+                <>{receipt.status === "failed" ? "Instruction failed. " : ""}{receipt.message} <Link href="/logs">Ledger</Link></>
+              ) : close ? (
+                <>{receipt.message || "Close request processed."} <Link href="/logs">Ledger</Link></>
+              ) : receipt.message || "I've paused new trades."}
+            </span>
+            {!pending ? (
+              <button type="button" className="instruction-toast-dismiss" aria-label="Dismiss instruction notice"
+                onClick={() => setReceipts(prev => prev.filter(r => r.command_id !== receipt.command_id))}>
+                &times;
+              </button>
+            ) : null}
+          </div>
+        );
+      })}
+      {dialog}
+      {controlError ? <p className="dialog-scrooge dialog-scrooge-error">{controlError}</p> : null}
+      {loading && !data ? <p className="dialog-scrooge">Let me check my books.</p> : null}
       {error ? <p className="dialog-scrooge dialog-scrooge-error">{error}</p> : null}
       {data ? (
         <>
-          <p className="dialog-scrooge">My current status:</p>
+          <p className="dialog-scrooge">
+            {error ? "Here's my last report." : officeGreeting(data)}
+            {!error && wsFallbackActive ? ` I check for updates every ${POLL_MS / 1000} seconds.` : null}
+          </p>
           <div className="section-block">
             <div className="status-strip">
               <div className="status-chip">
@@ -1968,7 +1838,11 @@ function DashboardContent(): JSX.Element {
                     className={`position-close-btn dialog-user-btn ${closePositionButtonClass(unrealizedPnl)}`}
                     onClick={() =>
                       void runControlAction("close-position", {
-                        confirmMessage: "Close this trade by hand?"
+                        decision: {
+                          title: "Close This Trade", action: "Request Close", danger: true,
+                          message: "I'll request a close without changing whether new trades are allowed.",
+                          details: positionDetails
+                        }
                       })
                     }
                     disabled={busyAction !== null || !hasOpenPosition}
@@ -2019,7 +1893,10 @@ function DashboardContent(): JSX.Element {
                     className="dialog-user-btn"
                     onClick={() =>
                       void runControlAction("start", {
-                        confirmMessage: "Open the trading floor now?"
+                        decision: {
+                          title: "Open for Business", action: "Resume Trades",
+                          message: `I'll resume Futures trading on ${data.symbol ?? "the configured pair"}.`
+                        }
                       })
                     }
                     disabled={busyAction !== null}
@@ -2112,7 +1989,7 @@ function DashboardContent(): JSX.Element {
               <p className="dialog-scrooge dialog-scrooge-error">{tradeHistoryError}</p>
             ) : tradeHistory.length === 0 ? (
               <div className="trade-history-empty-sheet">
-                No closed trades. I have not sealed any bargains to recount yet.
+                I haven&apos;t closed any trades in this period.
               </div>
             ) : (
               <div className="trade-history-stack">
@@ -2271,8 +2148,6 @@ function DashboardContent(): JSX.Element {
         </>
       ) : null}
 
-      {controlError ? <p className="dialog-scrooge dialog-scrooge-error">{controlError}</p> : null}
-
       {data?.warnings.length ? (
         <>
           <h2>Red Flags</h2>
@@ -2287,121 +2162,33 @@ function DashboardContent(): JSX.Element {
       {data ? (
         <>
           <p className="dialog-scrooge page-bottom-section">My contract:</p>
-          <div className="section-block">
-            {configLoading || !editableConfig ? (
-              <p className="dialog-scrooge">Reviewing the contract...</p>
-            ) : contractEditing ? (
-              <div className="contract-editor">
-                <p className="contract-editor-note">
-                  Revise the technical YAML below. The contract text above will refresh only after the office accepts the new file.
-                </p>
-                <label className="dialog-user-field contract-editor-field">
-                  <span className="kv-label">Technical Config</span>
-                  <textarea
-                    value={rawConfigDraft}
-                    onChange={(event) => setRawConfigDraft(event.target.value)}
-                    disabled={configSaving || busyAction !== null}
-                    spellCheck={false}
-                  />
-                </label>
-              </div>
-            ) : (
-              <div className={`contract-scroll${contractExpanded ? " contract-scroll-open" : ""}`}>
-                <button
-                  type="button"
-                  className="contract-scroll-toggle"
-                  onClick={() => setContractExpanded((current) => !current)}
-                  aria-expanded={contractExpanded}
-                  aria-controls="contract-scroll-body"
-                >
-                  <span className="contract-scroll-toggle-copy">
-                    <span className="contract-scroll-toggle-label">
-                      {contractExpanded ? "Roll the parchment back up" : "Unroll the parchment"}
-                    </span>
-                    <span className="contract-scroll-toggle-teaser">
-                      {contractExpanded
-                        ? `${contractParagraphs.length} clauses are open for inspection.`
-                        : contractTeaser}
-                    </span>
-                  </span>
-                  <span className="contract-scroll-toggle-icon" aria-hidden="true">
-                    ▾
-                  </span>
-                </button>
-                <div className="contract-scroll-body-shell" id="contract-scroll-body">
-                  <div className="contract-scroll-body">
-                    <div className="contract-sheet" aria-label="My contract">
-                      {contractParagraphs.map((paragraph, paragraphIndex) => (
-                        <p key={`contract-paragraph-${paragraphIndex}`}>
-                          {paragraph.map((segment, segmentIndex) =>
-                            segment.kind === "value" ? (
-                              <span
-                                key={`contract-segment-${paragraphIndex}-${segmentIndex}`}
-                                className="contract-value"
-                                title={segment.path}
-                              >
-                                {segment.display}
-                              </span>
-                            ) : segment.kind === "term" ? (
-                              <span key={`contract-segment-${paragraphIndex}-${segmentIndex}`} className="contract-term">
-                                {segment.text}
-                              </span>
-                            ) : (
-                              <span key={`contract-segment-${paragraphIndex}-${segmentIndex}`}>{segment.text}</span>
-                            )
-                          )}
-                        </p>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </div>
+          <Parchment<EditableConfig> scope="office" disabled={busyAction !== null}>
+            {config => (
+              <>
+                {buildContractParagraphs(config).map((paragraph, paragraphIndex) => (
+                  <p key={`contract-paragraph-${paragraphIndex}`}>
+                    {paragraph.map((segment, segmentIndex) =>
+                      segment.kind === "value" ? (
+                        <span
+                          key={`contract-segment-${paragraphIndex}-${segmentIndex}`}
+                          className="contract-value"
+                          title={segment.path}
+                        >
+                          {segment.display}
+                        </span>
+                      ) : segment.kind === "term" ? (
+                        <span key={`contract-segment-${paragraphIndex}-${segmentIndex}`} className="contract-term">
+                          {segment.text}
+                        </span>
+                      ) : (
+                        <span key={`contract-segment-${paragraphIndex}-${segmentIndex}`}>{segment.text}</span>
+                      )
+                    )}
+                  </p>
+                ))}
+              </>
             )}
-            <div className={`toolbar config-toolbar${!contractEditing ? " config-toolbar-centered" : ""}`}>
-              {contractEditing ? (
-                <>
-                  <button
-                    type="button"
-                    className="dialog-user-btn config-action-btn"
-                    onClick={() => void saveEditableConfig()}
-                    disabled={configLoading || configSaving || busyAction !== null || !editableConfig}
-                  >
-                    Update and Reopen Office
-                  </button>
-                  <button
-                    type="button"
-                    className="dialog-user-btn config-action-btn"
-                    onClick={() => {
-                      setRawConfigDraft(rawConfigText);
-                      setContractEditing(false);
-                      setConfigError(null);
-                    }}
-                    disabled={configSaving || busyAction !== null}
-                  >
-                    Cancel Revision
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  className="dialog-user-btn config-action-btn config-action-btn-centered"
-                  onClick={() => {
-                    setRawConfigDraft(rawConfigText);
-                    setContractEditing(true);
-                    setContractExpanded(true);
-                    setConfigError(null);
-                    setConfigInfo(null);
-                  }}
-                  disabled={configLoading || configSaving || busyAction !== null || !editableConfig}
-                >
-                  Update Contract
-                </button>
-              )}
-              {configSaving ? <span className="dialog-scrooge dialog-scrooge-compact">Updating contract...</span> : null}
-            </div>
-            {configError ? <p className="dialog-scrooge dialog-scrooge-error">{configError}</p> : null}
-            {configInfo ? <p className="dialog-scrooge">{configInfo}</p> : null}
-          </div>
+          </Parchment>
         </>
       ) : null}
 

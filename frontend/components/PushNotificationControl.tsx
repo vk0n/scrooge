@@ -58,6 +58,7 @@ export default function PushNotificationControl({
   const [busy, setBusy] = useState<boolean>(false);
   const [info, setInfo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [checkFailed, setCheckFailed] = useState(false);
   const [config, setConfig] = useState<NotificationConfigResponse | null>(null);
 
   useEffect(() => {
@@ -83,13 +84,21 @@ export default function PushNotificationControl({
         ]);
         setConfig(configPayload);
         setSubscribed(existingSubscription !== null);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load notification settings.");
+      } catch {
+        setCheckFailed(true);
+        if (variant !== "nav") setError("I couldn't check this device's alerts.");
       }
     })();
-  }, []);
+  }, [variant]);
+
+  useEffect(() => {
+    if (!info || variant !== "nav") return;
+    const timer = window.setTimeout(() => setInfo(null), 5500);
+    return () => window.clearTimeout(timer);
+  }, [info, variant]);
 
   async function enableNotifications(): Promise<void> {
+    setCheckFailed(false);
     if (!supported) {
       setError("This browser does not support push notifications.");
       return;
@@ -106,13 +115,14 @@ export default function PushNotificationControl({
         throw new Error("Push delivery is not configured on the server.");
       }
 
-      let currentPermission = Notification.permission;
-      if (currentPermission !== "granted") {
-        currentPermission = await Notification.requestPermission();
-      }
+      const currentPermission = Notification.permission === "default"
+        ? await Notification.requestPermission() : Notification.permission;
       setPermission(currentPermission);
       if (currentPermission !== "granted") {
-        throw new Error("Browser notification permission was not granted.");
+        setError(currentPermission === "denied"
+          ? "Allow notifications in your browser's site settings."
+          : "I need your permission to send alerts.");
+        return;
       }
 
       const registration = await ensureServiceWorkerRegistration();
@@ -129,19 +139,17 @@ export default function PushNotificationControl({
         method: "POST",
         body: { subscription: payload }
       });
+      setSubscribed(true);
       const testResponse = await fetchApi<NotificationTestResponse>("/api/notifications/test", {
         method: "POST",
         body: { subscription: payload }
-      });
-
-      setSubscribed(true);
-      setInfo(
-        testResponse.queued
-          ? "The bell is wired. A test notification should arrive shortly."
-          : "The bell is wired, but the server could not send a test notification yet."
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to enable notifications.");
+      }).catch(() => null);
+      if (testResponse?.queued) setInfo("I've enabled alerts and queued a test.");
+      else setError("Alerts are on, but I couldn't confirm the test.");
+    } catch {
+      setError(Notification.permission === "denied"
+        ? "Allow notifications in your browser's site settings."
+        : "I couldn't enable alerts on this device.");
     } finally {
       setBusy(false);
     }
@@ -167,17 +175,18 @@ export default function PushNotificationControl({
         await existingSubscription.unsubscribe();
       }
       setSubscribed(false);
-      setInfo("The bell has been muted on this device.");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to disable notifications.");
+      setInfo("I've muted alerts on this device.");
+    } catch {
+      setError("I couldn't mute alerts on this device.");
     } finally {
       setBusy(false);
-  }
+    }
   }
 
   const status = resolveNotificationStatus(supported, permission, subscribed);
   const navButtonIcon = status === "enabled" ? "🔔" : "🔕";
-  const navButtonLabel = status === "enabled" ? "Mute notifications" : "Enable notifications";
+  const navButtonLabel = checkFailed ? "Couldn't verify alerts. Enable notifications" : status === "enabled" ? "Mute notifications"
+    : status === "blocked" ? "Notifications blocked" : status === "unsupported" ? "Notifications unavailable" : "Enable notifications";
   const statusLabel =
     status === "enabled"
       ? "The bell is wired for important updates."
@@ -199,7 +208,7 @@ export default function PushNotificationControl({
             type="button"
             className={navButtonClass}
             onClick={() => void enableNotifications()}
-            disabled={busy || !supported}
+            disabled={busy}
             aria-label={navButtonLabel}
             title={navButtonLabel}
           >
@@ -221,6 +230,15 @@ export default function PushNotificationControl({
             </span>
           </button>
         )}
+        {error || info ? (
+          <div className={`nav-bell-notice dialog-scrooge dialog-scrooge-compact${error ? " dialog-scrooge-warning" : ""}`} role="status">
+            <span>{error || info}</span>
+            <button type="button" className="instruction-toast-dismiss" aria-label="Dismiss notification message"
+              onClick={() => { setError(null); setInfo(null); }}>
+              &times;
+            </button>
+          </div>
+        ) : null}
       </div>
     );
   }

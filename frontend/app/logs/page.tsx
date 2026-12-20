@@ -170,7 +170,11 @@ function LogsContent(): JSX.Element {
 
   return (
     <section className="panel page-shell logs-page-panel">
-      <p className="dialog-scrooge">Live quill: freshest entries arrive at the top.</p>
+      <p className="dialog-scrooge">
+        {loading ? "I'm opening the Ledger." : hasNewerEntries ? "Let me turn back a few pages."
+          : error ? "I couldn't refresh the Ledger."
+          : wsConnected ? "I keep my newest entries at the top." : "I'm checking for new entries periodically."}
+      </p>
       <div className="ledger-scope-switch" role="group" aria-label="Ledger entries">
         {(["all", "trades", "treasury"] as LedgerScope[]).map((option) => (
           <button
@@ -190,8 +194,6 @@ function LogsContent(): JSX.Element {
           </button>
         ))}
       </div>
-      {loading ? <p className="dialog-scrooge dialog-scrooge-compact">Opening the ledger...</p> : null}
-      {!wsConnected && pageIndex === 0 ? <p className="dialog-scrooge dialog-scrooge-warning">Courier fallback is polling quietly.</p> : null}
       {error ? <p className="dialog-scrooge dialog-scrooge-error">{error}</p> : null}
       {data?.warnings?.length ? (
         <ul className="warning-list">

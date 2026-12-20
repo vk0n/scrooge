@@ -396,7 +396,7 @@ class LedgerProjectionTests(unittest.TestCase):
         self.assertEqual(
             asset_message,
             "I bought back 9 FIL at $1.1007 on Binance Spot. Bargain Goal cleared at +6.27% "
-            "against 6%. I secured 0.52 FIL of Swing profit in Target, now 1,928.52 FIL. "
+            "against 6%. I secured 0.52 FIL of Bargain profit in Target, now 1,928.52 FIL. "
             "Result: +0.52 FIL (+6.27%).",
         )
 

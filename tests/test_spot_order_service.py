@@ -63,6 +63,16 @@ class SpotOrderServiceTests(unittest.TestCase):
             }
         )
 
+    def test_preview_deadline_matches_queue_check(self):
+        with patch.object(portfolio_service, "SPOT_ORDER_PREVIEW_TTL_SECONDS", 12.5):
+            preview = portfolio_service.create_spot_order_preview(
+                {"asset_symbol": "BTC", "side": "buy", "quantity": 0.25}
+            )
+            self.assertEqual(preview["preview_expires_at_ms"], preview["created_at_ms"] + 12500)
+            with patch.object(portfolio_service.time, "time", return_value=preview["preview_expires_at_ms"] / 1000 + 1):
+                with self.assertRaisesRegex(ValueError, "expired"):
+                    spot_order_service.queue_spot_order_intent(preview["intent_id"], requested_by="tester")
+
     def test_repeated_confirmation_queues_one_command(self):
         preview = portfolio_service.create_spot_order_preview(
             {"asset_symbol": "BTC", "side": "buy", "quantity": 0.25}
@@ -102,6 +112,8 @@ class SpotOrderServiceTests(unittest.TestCase):
                 "custody_location": "binance",
             })
             preview = portfolio_service.create_fee_fuel_preview(15)
+        self.assertEqual(preview["preview_expires_at_ms"],
+                         portfolio_service.get_spot_order_intent(preview["intent_id"])["preview_expires_at_ms"])
         with patch.object(spot_order_service, "enqueue_control_command", return_value={}) as enqueue:
             spot_order_service.queue_spot_order_intent(preview["intent_id"], requested_by="tester")
             retry = spot_order_service.queue_spot_order_intent(preview["intent_id"], requested_by="tester")

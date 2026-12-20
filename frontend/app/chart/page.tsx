@@ -872,6 +872,12 @@ function buildPriceLegendItems(
   return items;
 }
 
+function historyDates(range: ChartRange): string {
+  // Plot coordinates already represent display-zone wall time.
+  const [start, end] = range.map(ms => new Date(ms).toISOString().slice(0, 10).split("-").reverse().join("."));
+  return start === end ? start : `${start} - ${end}`;
+}
+
 function ChartContent(): JSX.Element {
   const priceChartRef = useRef<HTMLDivElement | null>(null);
   const touchLayerRef = useRef<HTMLDivElement | null>(null);
@@ -895,7 +901,8 @@ function ChartContent(): JSX.Element {
   const { period, interval } = CHART_WINDOWS[windowIndex];
   const windowMs = parsePeriodMs(period);
   const [includeIndicators, setIncludeIndicators] = useState<boolean>(true);
-  const [following, setFollowing] = useState(true);
+  const [historyWindow, setHistoryWindow] = useState("");
+  const following = !historyWindow;
   const [historyMessage, setHistoryMessage] = useState("");
   const [chartsExpanded, setChartsExpanded] = useState<boolean>(false);
   const [compactChartUi, setCompactChartUi] = useState<boolean>(false);
@@ -917,10 +924,9 @@ function ChartContent(): JSX.Element {
   const liveSymbolMatchesChart =
     wsConnected && liveStatus?.symbol?.trim().toUpperCase() === chartSymbol;
   const chartLiveStatus = following && liveSymbolMatchesChart ? liveStatus : null;
-  const latestPriceValue =
-    liveSymbolMatchesChart && typeof liveStatus?.last_price === "number" && Number.isFinite(liveStatus.last_price)
-      ? liveStatus.last_price
-      : data?.candles?.[data.candles.length - 1]?.close ?? null;
+  const quote = liveSymbolMatchesChart && Number.isFinite(liveStatus?.last_price) ? liveStatus : null;
+  const latestPriceValue = quote?.last_price ?? data?.candles.at(-1)?.close ?? null;
+  const quoteTime = quote?.last_price_updated_at ? formatDateTimeEu(quote.last_price_updated_at).slice(11, 16) : "";
   const latestEquityValue = data?.equity_curve?.[data.equity_curve.length - 1]?.balance ?? null;
   const latestRsiValue = includeIndicators ? findLatestIndicatorValue(data?.indicators?.rsi) : null;
   const hasRsi = latestRsiValue !== null;
@@ -984,7 +990,7 @@ function ChartContent(): JSX.Element {
         visibleXRangeRef.current = null;
         followLiveRef.current = true;
         setHistoryMessage("");
-        setFollowing(true);
+        setHistoryWindow("");
       }
       setResponse((previous) => {
         const old = previous?.query === chartQuery ? previous.payload : null;
@@ -1052,7 +1058,7 @@ function ChartContent(): JSX.Element {
     followLiveRef.current = true;
     goLivePendingRef.current = false;
     historyBoundaryRef.current = false;
-    setFollowing(true);
+    setHistoryWindow("");
     setHistoryMessage("");
     void loadChart();
     return () => {
@@ -1104,7 +1110,7 @@ function ChartContent(): JSX.Element {
           const payload = JSON.parse(event.data) as { type?: string; data?: LiveStatusPayload };
           if (payload.type === "status" && payload.data) {
             const status = normalizeLiveStatusPayload(payload.data);
-            const key = JSON.stringify([status.symbol, status.last_price, status.open_trade_info, status.trailing_state]);
+            const key = JSON.stringify([status.symbol, status.last_price, status.last_price_updated_at?.slice(0, 16), status.open_trade_info, status.trailing_state]);
             if (key !== lastOverlayKey) {
               lastOverlayKey = key;
               setLiveStatus(status);
@@ -1659,7 +1665,7 @@ function ChartContent(): JSX.Element {
       const setFollowingRange = (range: ChartRange, follow: boolean): void => {
         visibleXRangeRef.current = range;
         followLiveRef.current = follow;
-        setFollowing(follow);
+        setHistoryWindow(follow ? "" : historyDates(range));
         if (!follow && chartStartMs !== null && range[0] < chartStartMs + (range[1] - range[0]) * 0.2) {
           void loadEarlier(data);
         }
@@ -1789,19 +1795,22 @@ function ChartContent(): JSX.Element {
 
   return (
     <section className="panel page-shell chart-page-shell">
-      <p className="dialog-scrooge">Read-only map of candles, trades, and vault curve.</p>
+      <p className="dialog-scrooge">
+        {isHistorical ? `I've turned back the map to ${historyWindow}.`
+          : data ? `Here's how ${chartSymbol} moved and where I traded.` : "I'm drawing the market map."}
+      </p>
       <section className={`market-map-workspace${chartsExpanded ? " market-map-workspace-fullscreen" : ""}`} aria-label="Market Map">
         <header className="market-map-header">
           <div className="market-map-quote">
             <div className="market-map-price">
               <h2>{chartSymbol}</h2>
               <strong>{formatChartDecimal(latestPriceValue) ?? "—"}</strong>
-              <span className={`chart-view-status${wsConnected ? " chart-view-status-live" : ""}`}>
-                {wsConnected ? "Live" : loading ? "Connecting" : "Polling"}
+              <span className={`chart-view-status${following && quote ? " chart-view-status-live" : ""}`}>
+                {isHistorical ? "History" : !data ? "Waiting" : "Latest"}
               </span>
             </div>
             <span className="market-map-caption">
-              {liveSymbolMatchesChart && liveStatus?.last_price != null ? "Live quote" : "Last close"}
+              {quote ? `Last quote ${quoteTime}` : "Last close"}
               {data?.interval ? ` · ${data.interval} candles` : ""}
               {intervalAdjusted ? " · Auto" : ""}
             </span>
@@ -1926,7 +1935,7 @@ function ChartContent(): JSX.Element {
             <span className="market-map-mouse-hint">Drag to pan · Scroll to zoom</span>
             <span className="market-map-touch-hint">Swipe to pan · Pinch to zoom</span>
           </span>
-          <span role="status">{historyMessage || (following ? "Following live" : "Browsing history · Live updating")}</span>
+          <span role="status">{historyMessage || (following ? "Following latest" : historyWindow)}</span>
         </footer>
         {error ? <p className="dialog-scrooge dialog-scrooge-error">{error}</p> : null}
       </section>

@@ -15,7 +15,7 @@ export default function LoginPage(): JSX.Element {
 
   async function submitLogin(): Promise<void> {
     if (!username.trim() || !password) {
-      setError("Username and password are required");
+      setError("I need your name and Vault Key.");
       return;
     }
     setBusy(true);
@@ -27,7 +27,7 @@ export default function LoginPage(): JSX.Element {
       router.refresh();
     } catch (err) {
       const message = err instanceof Error ? err.message : "Login failed";
-      setError(message.includes("401") ? "Invalid username or password" : message);
+      setError(message.includes("401") ? "I couldn't verify your name and Vault Key." : "I couldn't open the office. Please try again.");
     } finally {
       setBusy(false);
     }
