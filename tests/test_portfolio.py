@@ -5,6 +5,7 @@ import tempfile
 import time
 import unittest
 from contextlib import closing
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -24,7 +25,8 @@ from core.runtime_db import (
     save_spot_signal_snapshot,
     upsert_portfolio_daily_snapshot,
 )
-from core.spot_progression import initialize_sell_campaign_capacity
+from core.spot_progression import ProgressiveSwingConfig, initialize_sell_campaign_capacity
+from core.spot_signal import SpotSignalConfig
 
 
 class PortfolioPhaseOneTests(unittest.TestCase):
@@ -1807,6 +1809,75 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         self.assertEqual(initial["holdings"][0]["trading_objective"], "accumulate_cash")
         self.assertEqual(updated["holdings"][0]["quantity"], 1.25)
         self.assertEqual(updated["holdings"][0]["target_quantity"], 1)
+
+    def test_strategy_sellable_uses_market_lots_without_changing_raw_inventory(self):
+        self.add("IO", 7676.9, 0.14, "binance")
+        portfolio_service.update_portfolio_asset_policy("IO", {
+            "target_quantity": 9596.12, "minimum_holding_pct": 80, "trading_objective": "accumulate_asset",
+        })
+        save_exchange_account_snapshot({
+            "captured_at_ms": int(time.time() * 1000), "can_trade": True,
+            "balances": [{"asset_symbol": "IO", "free": 7676.9, "locked": 0}],
+        })
+        signal = {
+            "asset_symbol": "IO", "quote_symbol": "USDT", "status": "ok",
+            "evaluated_at_ms": int(time.time() * 1000), "current_price": 0.0675,
+            "minimum_holding_pct": 80, "trading_objective": "accumulate_asset",
+            "market_rules": {"status": "TRADING", "filters": [
+                {"filterType": "LOT_SIZE", "stepSize": "0.01"},
+                {"filterType": "NOTIONAL", "minNotional": "5"},
+            ]},
+        }
+        with patch.object(portfolio_service, "list_spot_signal_snapshots", return_value=[signal]):
+            snapshot, _ = portfolio_service.load_portfolio_snapshot()
+        holding = snapshot["holdings"][0]
+        self.assertAlmostEqual(holding["immediately_sellable_quantity"], 0.004)
+        self.assertEqual(holding["strategy_sellable_quantity"], 0)
+        self.assertEqual(holding["sale_block"], "sale_minimum")
+        config = portfolio_service.load_treasury_strategy_config()
+        holding.update(immediately_sellable_quantity=1, custody_sellable_quantity=1, market_price=0.0675)
+        self.assertEqual(portfolio_service._strategy_sellable(holding, signal, config), (0, "sale_minimum"))
+        holding.update(immediately_sellable_quantity=130, custody_sellable_quantity=123.456)
+        self.assertEqual(portfolio_service._strategy_sellable(holding, signal, config), (123.45, None))
+        self.assertEqual(portfolio_service._strategy_sellable(holding, None, config), (None, "rules_pending"))
+        holding["exchange_can_trade"] = False
+        self.assertEqual(portfolio_service._strategy_sellable(holding, signal, config), (0, "trading_unavailable"))
+        holding["sellable_inventory_is_exchange_verified"] = False
+        self.assertEqual(portfolio_service._strategy_sellable(holding, signal, config), (None, "balance_unverified"))
+
+    def test_sellable_requires_a_viable_campaign_round_trip_not_a_viable_first_level(self):
+        config = replace(
+            portfolio_service.load_treasury_strategy_config(),
+            signal=SpotSignalConfig(base_tranches_pct=(10, 20, 30, 40)),
+            progression=ProgressiveSwingConfig(close_profit_pct=5),
+        )
+        signal = {"market_rules": {"status": "TRADING", "filters": [
+            {"filterType": "LOT_SIZE", "stepSize": "0.01"},
+            {"filterType": "MIN_NOTIONAL", "minNotional": "5"},
+        ]}}
+        holding = {
+            "spot_trading_state": "unlocked", "sellable_inventory_is_exchange_verified": True,
+            "exchange_can_trade": True, "market_price": 1, "trading_objective": "accumulate_cash",
+            "target_quantity": 48, "minimum_holding_pct": 50,
+        }
+        # Reference = 24. Up to 6 is full deploy; above 6 only half is budgeted.
+        for raw, expected in [
+            (5.25, 0),  # SELL clears the minimum, but the goal BUY would not.
+            (5.27, 5.27),  # Only combined levels can open.
+            (6, 6),
+            (6.01, 0),
+            (10.53, 0),  # Half rounds down to 5.26 before the buyback check.
+            (10.54, 10.54),
+        ]:
+            with self.subTest(raw=raw):
+                holding.update(immediately_sellable_quantity=raw, custody_sellable_quantity=raw)
+                self.assertEqual(
+                    portfolio_service._strategy_sellable(holding, signal, config),
+                    (expected, None if expected else "sale_minimum"),
+                )
+        holding.update(trading_objective="accumulate_asset", immediately_sellable_quantity=5.25,
+                       custody_sellable_quantity=5.25)
+        self.assertEqual(portfolio_service._strategy_sellable(holding, signal, config), (5.25, None))
 
     def test_spot_mode_locks_assets_without_mutating_stored_policy(self):
         self.add("BTC", 1, 90, "binance")

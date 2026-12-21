@@ -18,6 +18,15 @@ class FakeTickerClient:
     def __init__(self, tickers):
         self.tickers = tickers
         self.calls = []
+        self.rules_calls = 0
+
+    def get_exchange_info(self):
+        self.rules_calls += 1
+        return {"symbols": [
+            {"symbol": symbol, "quoteAsset": "USDT", "status": "TRADING",
+             "filters": [{"filterType": "LOT_SIZE", "stepSize": "0.01"}]}
+            for symbol in self.tickers
+        ]}
 
     def get_ticker(self, **kwargs):
         self.calls.append(kwargs)
@@ -218,6 +227,22 @@ class RollingSpotSignalMonitorTests(unittest.TestCase):
         self.assertEqual(xrp["trading_objective"], "accumulate_cash")
         self.assertTrue(xrp["strategy_eligible"])
         self.assertEqual(xrp["eligibility_reason"], "eligible")
+
+    def test_display_rules_use_one_cached_request_and_failure_does_not_stop_signals(self):
+        for asset in ("NEAR", "IO"):
+            self.policy(asset, objective="accumulate_cash")
+        client = FakeTickerClient({pair: rolling_ticker(4, 4.4) for pair in ("NEARUSDT", "IOUSDT")})
+        monitor = self.monitor(client)
+        monitor.refresh_once()
+        for signal in monitor.refresh_once():
+            self.assertEqual(signal["market_rules"]["filters"][0]["stepSize"], "0.01")
+        self.assertEqual(client.rules_calls, 1)
+        monitor._rules_refresh_at = 0
+        with patch.object(client, "get_exchange_info", side_effect=RuntimeError("offline")):
+            monitor.refresh_once()
+        signals = monitor.refresh_once()
+        self.assertEqual(len(signals), 2)
+        self.assertTrue(all(s["status"] == "ok" and s["market_rules"] is None for s in signals))
 
     def test_monitor_orders_complete_signal_batch_before_execution(self):
         self.policy("NEAR", objective="accumulate_cash")

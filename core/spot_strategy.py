@@ -290,6 +290,39 @@ def _with_missing_accumulation_allocation(
     return allocated
 
 
+def _accumulation_price_gate(
+    signal: dict[str, Any], campaign: dict[str, Any]
+) -> tuple[float | None, float, float | None]:
+    try:
+        previous = float(campaign["last_accumulation_opening_price"])
+    except (KeyError, TypeError, ValueError):
+        previous = None
+    improvement = max(0.0, float(signal.get("accumulation_min_price_improvement_pct", 3.0)))
+    ceiling = previous * (1.0 - improvement / 100.0) if previous is not None else None
+    return previous, improvement, ceiling
+
+
+def next_accumulation(
+    signal: dict[str, Any], campaign: dict[str, Any], *, available_quote: float,
+    config: ProgressiveSwingConfig,
+) -> dict[str, Any] | None:
+    """Estimate the next dip only, including skipped tranches if already reached."""
+    levels = signal["accumulation_levels_pct"]
+    used = int(campaign.get("accumulation_highest_completed_level") or 0)
+    if used >= len(levels) or not signal.get("strategy_eligible"):
+        return None
+    level = min(len(levels), max(used + 1, int(signal.get("accumulation_level") or 0)))
+    allocation = _with_missing_accumulation_allocation({**signal, "accumulation_level": level}, campaign)
+    plan = plan_treasury_accumulation(
+        allocation, free_reserve_quote=available_quote, current_price=signal["current_price"], config=config,
+    )
+    return {
+        "dip_pct": levels[level - 1],
+        "budget": plan.get("quote_to_spend", 0.0),
+        "buy_below": _accumulation_price_gate(signal, campaign)[2],
+    }
+
+
 def plan_spot_strategy_action(
     signal: dict[str, Any],
     holding: dict[str, Any],
@@ -541,23 +574,8 @@ def plan_spot_strategy_action(
                     "cooldown_until_ms": int(last_executed_at_ms + cooldown_ms),
                 },
             }
-        previous_opening_price = campaign.get("last_accumulation_opening_price")
-        try:
-            previous_opening_price = (
-                float(previous_opening_price)
-                if previous_opening_price is not None
-                else None
-            )
-        except (TypeError, ValueError):
-            previous_opening_price = None
-        minimum_improvement_pct = max(
-            0.0,
-            float(signal.get("accumulation_min_price_improvement_pct", 3.0)),
-        )
-        maximum_opening_price = (
-            previous_opening_price * (1.0 - minimum_improvement_pct / 100.0)
-            if previous_opening_price is not None
-            else None
+        previous_opening_price, minimum_improvement_pct, maximum_opening_price = (
+            _accumulation_price_gate(signal, campaign)
         )
         if (
             not cooldown_active

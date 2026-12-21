@@ -64,6 +64,8 @@ class RollingSpotSignalMonitor:
         self.snapshot_handler = snapshot_handler
         self.snapshot_orderer = snapshot_orderer
         self.pending_recovery_handler = pending_recovery_handler
+        self._market_rules: dict[str, dict[str, Any]] = {}
+        self._rules_refresh_at = 0.0
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._last_states: dict[tuple[str, str], tuple[object, ...]] = {}
@@ -131,6 +133,9 @@ class RollingSpotSignalMonitor:
                         saved.get("market_symbol"),
                         exc,
                     )
+        # Warm the next reading only after execution. Never block today's orders on UI metadata.
+        if results and time.monotonic() >= self._rules_refresh_at:
+            self._refresh_market_rules({signal["market_symbol"] for signal in results})
         elapsed_seconds = time.monotonic() - cycle_started
         if elapsed_seconds >= self.interval_seconds:
             self.logger.warning(
@@ -140,6 +145,24 @@ class RollingSpotSignalMonitor:
                 self.interval_seconds,
             )
         return results
+
+    def _refresh_market_rules(self, pairs: set[str]) -> None:
+        self._rules_refresh_at = time.monotonic() + 300
+        try:
+            symbols = self.client.get_exchange_info()["symbols"]
+            self._market_rules = {
+                item["symbol"]: {
+                    "status": item["status"],
+                    "filters": [
+                        rule for rule in item["filters"]
+                        if rule["filterType"] in {"LOT_SIZE", "MARKET_LOT_SIZE", "NOTIONAL", "MIN_NOTIONAL"}
+                    ],
+                }
+                for item in symbols if item.get("symbol") in pairs
+            }
+        except Exception as exc:
+            self._market_rules.clear()
+            self.logger.warning("spot_display_rules_unavailable error=%s", exc)
 
     def _evaluate_policy(self, policy: dict[str, Any]) -> dict[str, Any] | None:
         asset_symbol = str(policy.get("asset_symbol") or "").strip().upper()
@@ -170,6 +193,7 @@ class RollingSpotSignalMonitor:
                 "asset_symbol": asset_symbol,
                 "quote_symbol": quote_symbol,
                 "market_symbol": market_symbol,
+                "market_rules": self._market_rules.get(market_symbol),
             }
             saved = save_spot_signal_snapshot(snapshot, account_key=self.account_key, path=self.db_path)
         except Exception as exc:  # noqa: BLE001

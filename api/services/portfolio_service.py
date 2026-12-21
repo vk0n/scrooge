@@ -55,9 +55,13 @@ from core.runtime_db import (  # noqa: E402
     update_portfolio_transaction_status,
 )
 from core.spot_accounting import backfill_spot_quote_legs  # noqa: E402
+from core.spot_execution_rules import BelowOrderMinimum, normalize_market_quantity, validate_strategy_order_candidate  # noqa: E402
 from core.spot_policy import calculate_spot_inventory_policy  # noqa: E402
+from core.spot_progression import plan_opening_quantity  # noqa: E402
+from core.spot_strategy import spot_policy_eligibility  # noqa: E402
 from core.spot_swing import calculate_sell_origin_committed_quote, calculate_swing_economics  # noqa: E402
 from core.treasury_effective_cost import replay_treasury_target_costs  # noqa: E402
+from core.treasury_strategy_config import TreasuryStrategyConfig  # noqa: E402
 from core.treasury_ledger import (  # noqa: E402
     append_treasury_event,
     project_portfolio_transaction,
@@ -427,6 +431,10 @@ def _derive_holdings(transactions: list[dict[str, Any]]) -> tuple[list[dict[str,
     return holdings, warnings
 
 
+def _signal_expires_at(signal: dict[str, Any]) -> int:
+    return int(signal["evaluated_at_ms"]) + max(120_000, int(float(signal.get("refresh_seconds", 0)) * 3000))
+
+
 def _asset_intelligence(
     holding: dict[str, Any], signal: dict[str, Any] | None, now_ms: int
 ) -> dict[str, Any]:
@@ -437,7 +445,7 @@ def _asset_intelligence(
     if signal.get("status") != "ok":
         return {"status": "error"}
     evaluated = int(signal["evaluated_at_ms"])
-    expires = evaluated + max(120_000, int(float(signal.get("refresh_seconds", 0)) * 3000))
+    expires = _signal_expires_at(signal)
     if now_ms >= expires:
         return {"status": "stale", "evaluated_at_ms": evaluated}
     if (
@@ -452,12 +460,62 @@ def _asset_intelligence(
     }
 
 
+def _strategy_sellable(
+    holding: dict[str, Any], signal: dict[str, Any] | None, config: TreasuryStrategyConfig | None,
+) -> tuple[float | None, str | None]:
+    """Show usable inventory, not the size of the next tranche or a trading constraint."""
+    if holding["spot_trading_state"] == "locked":
+        return 0.0, holding["spot_trading_state_reason"]
+    if not holding["sellable_inventory_is_exchange_verified"]:
+        return None, "balance_unverified"
+    if not holding["exchange_can_trade"]:
+        return 0.0, "trading_unavailable"
+    raw = min(holding["immediately_sellable_quantity"], holding["custody_sellable_quantity"])
+    if raw <= 0:
+        return 0.0, "not_sellable"
+    if not signal or config is None:
+        return None, "rules_pending"
+    rules = signal.get("market_rules")
+    price = _as_float(holding.get("market_price")) or _as_float(signal.get("current_price"))
+    if not rules or not price or price <= 0:
+        return None, "rules_pending"
+    if rules.get("status") != "TRADING":
+        return 0.0, "trading_unavailable"
+    # Skipped levels stack. Test the largest opening a fresh campaign can make,
+    # so a small L1 or an exhausted current campaign doesn't hide usable coins.
+    opening = plan_opening_quantity(
+        {"opportunity": "sell", "base_tranche_pct": sum(config.signal.base_tranches_pct)},
+        holding, config=config.progression,
+    )
+    if not opening["eligible"]:
+        return 0.0, "not_sellable"
+    try:
+        validate_strategy_order_candidate(
+            rules, requested_quantity=opening["quantity"], market_price=price,
+            side="sell", action_type="open", trading_objective=holding["trading_objective"],
+            close_profit_pct=config.progression.close_profit_pct,
+            estimated_fee_rate=config.progression.estimated_fee_rate,
+        )
+        quantity, _ = normalize_market_quantity(rules, raw)
+    except BelowOrderMinimum:
+        return 0.0, "sale_minimum"
+    except ValueError:
+        return None, "exchange_filters"
+    return float(quantity), None
+
+
 def _attach_spot_signal_changes(holdings: list[dict[str, Any]]) -> None:
     now_ms = int(time.time() * 1000)
     signals = {
         (str(item.get("asset_symbol") or ""), str(item.get("quote_symbol") or "")): item
         for item in list_spot_signal_snapshots(account_key=DEFAULT_ACCOUNT_KEY)
     }
+    config = None
+    if any(signal.get("market_rules") for signal in signals.values()):
+        try:
+            config = load_treasury_strategy_config()
+        except (OSError, ValueError):
+            pass  # Show Pending rather than use guessed campaign limits.
     for holding in holdings:
         signal = signals.get((str(holding["asset_symbol"]), str(holding["quote_symbol"])))
         holding["rolling_24h_change_pct"] = (
@@ -465,6 +523,10 @@ def _attach_spot_signal_changes(holdings: list[dict[str, Any]]) -> None:
         )
         if not holding.get("is_dry_powder"):
             holding["intelligence"] = _asset_intelligence(holding, signal, now_ms)
+            fresh = signal and signal.get("status") == "ok" and now_ms < _signal_expires_at(signal)
+            holding["strategy_sellable_quantity"], holding["sale_block"] = _strategy_sellable(
+                holding, signal if fresh else None, config,
+            )
 
 
 def _derive_owner_positions(
@@ -1138,18 +1200,9 @@ def _attach_exchange_state(holdings: list[dict[str, Any]], exchange: dict[str, A
         repair_surplus = min(max(0.0, variance), holding.get("inventory_repair_unmanaged_quantity", 0.0))
         policy_sellable = _as_float(holding.get("policy_sellable_quantity")) or 0.0
         minimum_holding_pct = _as_float(holding.get("minimum_holding_pct"))
-        if not execution_enabled:
-            spot_trading_state = "locked"
-            spot_trading_state_reason = "execution_disabled"
-        elif bool(holding.get("is_dry_powder")) or minimum_holding_pct is None:
-            spot_trading_state = "locked"
-            spot_trading_state_reason = "not_policy_managed"
-        elif minimum_holding_pct >= 100.0:
-            spot_trading_state = "locked"
-            spot_trading_state_reason = "fully_protected"
-        else:
-            spot_trading_state = "unlocked"
-            spot_trading_state_reason = "policy_allows_trading"
+        eligible, reason = spot_policy_eligibility(holding, execution_enabled=execution_enabled)
+        if execution_enabled and (holding.get("is_dry_powder") or minimum_holding_pct is None):
+            eligible, reason = False, "not_policy_managed"
         holding.update(
             {
                 "exchange_binance_free_quantity": exchange_free,
@@ -1164,8 +1217,9 @@ def _attach_exchange_state(holdings: list[dict[str, Any]], exchange: dict[str, A
                     if execution_enabled and balance_verified and can_trade
                     else 0.0
                 ),
-                "spot_trading_state": spot_trading_state,
-                "spot_trading_state_reason": spot_trading_state_reason,
+                "exchange_can_trade": can_trade,
+                "spot_trading_state": "unlocked" if eligible else "locked",
+                "spot_trading_state_reason": "policy_allows_trading" if eligible else reason,
             }
         )
 
@@ -1518,9 +1572,9 @@ def load_portfolio_snapshot(*, transaction_offset: int = 0) -> tuple[dict[str, A
         transactions, fee_fuel = _portfolio_ledger_and_fuel()
     holdings, warnings = _derive_holdings(transactions)
     _attach_asset_policies(holdings)
-    _attach_spot_signal_changes(holdings)
     exchange = _load_spot_exchange_state()
     _attach_exchange_state(holdings, exchange)
+    _attach_spot_signal_changes(holdings)
     swings = list_spot_swings(
         account_key=DEFAULT_ACCOUNT_KEY,
         materialized_only=True,

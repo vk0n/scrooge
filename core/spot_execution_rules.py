@@ -13,6 +13,10 @@ from decimal import (
 from typing import Any
 
 
+class BelowOrderMinimum(ValueError):
+    """The available inventory cannot form a minimum-sized order."""
+
+
 def as_decimal(value: Any) -> Decimal | None:
     try:
         numeric = Decimal(str(value))
@@ -58,9 +62,9 @@ def normalize_market_quantity(
             step_count = nearest_step_count
         normalized = step_count.to_integral_value(rounding=ROUND_DOWN) * step_size
     if normalized <= 0:
-        raise ValueError("Spot order quantity rounds to zero under the Binance step size.")
+        raise BelowOrderMinimum("Spot order quantity rounds to zero under the Binance step size.")
     if normalized < min_quantity:
-        raise ValueError(f"Quantity is below Binance minimum {format_decimal(min_quantity)}.")
+        raise BelowOrderMinimum(f"Quantity is below Binance minimum {format_decimal(min_quantity)}.")
     if max_quantity > 0 and normalized > max_quantity:
         raise ValueError(f"Quantity exceeds Binance maximum {format_decimal(max_quantity)}.")
     return normalized, step_size
@@ -255,7 +259,7 @@ def validate_market_notional(
     max_notional = as_decimal(notional_filter.get("maxNotional")) or Decimal("0")
     notional = quantity * Decimal(str(price))
     if min_notional > 0 and notional < min_notional:
-        raise ValueError(f"Estimated order value is below Binance minimum ${format_decimal(min_notional)}.")
+        raise BelowOrderMinimum(f"Estimated order value is below Binance minimum ${format_decimal(min_notional)}.")
     if max_notional > 0 and notional > max_notional:
         raise ValueError(f"Estimated order value exceeds Binance maximum ${format_decimal(max_notional)}.")
 
@@ -307,7 +311,7 @@ def validate_sell_opening_round_trip(
         return
 
     if target_close_notional < min_notional:
-        raise ValueError(
+        raise BelowOrderMinimum(
             "Strategy SELL opening is too small to remain closable at its profit target "
             f"under Binance minimum ${format_decimal(min_notional)}."
         )

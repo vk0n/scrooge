@@ -1538,6 +1538,8 @@ class ProgressiveSwingPersistenceTests(unittest.TestCase):
         self.assertEqual(reading["status"], "ready")
         self.assertEqual(reading["completed"], 4)
         self.assertEqual(reading["last_action"], "open")
+        self.assertEqual(reading["next_trigger"], {"kind": "reset"})
+        self.assertNotIn("sellable", reading)
         self.assertNotIn("accumulation", reading)
         self.assertEqual(_asset_intelligence(holding, saved, at + 180_000), {
             "status": "stale", "evaluated_at_ms": at,
@@ -1548,6 +1550,50 @@ class ProgressiveSwingPersistenceTests(unittest.TestCase):
         self._saved_signal(5, at + 60_000)
         attach_spot_intelligence(signal, reading, path=self.db_path)
         self.assertNotIn("intelligence", load_spot_signal_snapshot("NEAR", path=self.db_path))
+
+    def test_intelligence_counts_only_free_slots_and_respects_policy_gate(self):
+        executor = RecordingProgressiveExecutor(object(), logger=logging.getLogger(), db_path=self.db_path)
+        signal = self._saved_signal(5)
+        review = {"campaign": {"active_side": None}, "open": 6, "plan": {}}
+        reading = executor._intelligence(signal, review)
+        self.assertEqual(reading["free_slots"], 5)
+        self.assertEqual(reading["verdict"], "watch_sale")
+        review["open"] = 11
+        self.assertEqual(executor._intelligence(signal, review)["verdict"], "slots_full")
+        review["plan"]["block"] = "not_sellable"
+        signal.update(strategy_eligible=False, eligibility_reason="fully_protected")
+        paused = executor._intelligence(signal, review)
+        self.assertEqual(paused["verdict"], "fully_protected")
+        self.assertIsNone(paused["next_trigger"])
+
+    def test_intelligence_does_not_invent_a_campaign_or_treat_unknown_balances_as_zero(self):
+        executor = RecordingProgressiveExecutor(object(), logger=logging.getLogger(), db_path=self.db_path)
+        signal = self._saved_signal(5)
+        portfolio, warnings = self.portfolio()
+        portfolio["holdings"][0].update(sale_block="balance_unverified", immediately_sellable_quantity=0)
+        with patch("bot.spot_strategy.load_portfolio_snapshot", return_value=(portfolio, warnings)):
+            executor.handle_signal(signal)
+        reading = load_spot_signal_snapshot("NEAR", path=self.db_path)["intelligence"]
+        self.assertIsNone(reading["campaign_side"])
+        self.assertIsNone(reading["next_trigger"])
+        self.assertEqual(reading["verdict"], "balance_unverified")
+
+    def test_buy_campaign_does_not_consume_sell_or_dip_levels(self):
+        executor = RecordingProgressiveExecutor(object(), logger=logging.getLogger(), db_path=self.db_path)
+        signal = self._saved_signal(4.67, objective="accumulate_asset")
+        signal["accumulation_levels_pct"] = [10, 15, 20, 30]
+        signal["accumulation_level"] = 0
+        portfolio, warnings = self.portfolio()
+        portfolio["holdings"][0]["sale_block"] = "sale_minimum"
+        portfolio["summary"] = {"vault_reserve_spendable": 39.25}
+        with patch("bot.spot_strategy.load_portfolio_snapshot", return_value=(portfolio, warnings)):
+            executor.handle_signal(signal)
+        reading = load_spot_signal_snapshot("NEAR", path=self.db_path)["intelligence"]
+        self.assertEqual(reading["completed"], 4)
+        self.assertEqual(reading["next_trigger"], {"kind": "sell", "level": 1, "pct": 2})
+        self.assertEqual(reading["verdict"], "watch_dip")
+        self.assertEqual(reading["accumulation"]["next"]["dip_pct"], 10)
+        self.assertAlmostEqual(reading["accumulation"]["next"]["budget"], 0.3925)
 
     def test_intelligence_keeps_sell_price_gate_on_next_level(self):
         executor = RecordingProgressiveExecutor(object(), logger=logging.getLogger(), db_path=self.db_path)
@@ -1565,6 +1611,8 @@ class ProgressiveSwingPersistenceTests(unittest.TestCase):
             executor.handle_signal(signal)
         reading = load_spot_signal_snapshot("NEAR", path=self.db_path)["intelligence"]
         self.assertEqual(reading["block"], "sell_level_price_not_improved")
+        self.assertEqual(reading["verdict"], "sell_level_price_not_improved")
+        self.assertEqual(reading["next_trigger"], {"kind": "sell", "level": 2, "pct": 3})
         self.assertEqual(reading["completed"], 1)
         self.assertEqual(reading["sell_above"], 6)
         self.assertEqual(list_spot_strategy_actions(path=self.db_path), [])
@@ -1667,7 +1715,8 @@ class ProgressiveSwingPersistenceTests(unittest.TestCase):
         reading = load_spot_signal_snapshot("NEAR", path=self.db_path)["intelligence"]
         self.assertEqual(reading["block"], "order_minimum")
         self.assertEqual(reading["accumulation"]["completed"], 0)
-        self.assertEqual(reading["accumulation"]["spendable"], 100)
+        self.assertEqual(reading["accumulation"]["next"]["budget"], 19)
+        self.assertEqual(reading["verdict"], "order_minimum")
         self.assertIsNone(reading["last_action"])
         self.assertEqual([action["action_type"] for action in actions], ["campaign_only"])
         self.assertEqual(list_spot_swings(path=self.db_path), [])

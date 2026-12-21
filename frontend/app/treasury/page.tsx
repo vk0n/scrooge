@@ -218,11 +218,9 @@ type PortfolioHolding = {
   trading_objective: "accumulate_cash" | "accumulate_asset" | null;
   protected_floor_quantity: number;
   protected_holding_quantity: number;
-  amount_above_protected_floor: number;
   amount_below_protected_floor: number;
-  policy_sellable_quantity: number;
-  custody_sellable_quantity: number;
   immediately_sellable_quantity: number;
+  strategy_sellable_quantity: number | null;
   sellable_inventory_is_exchange_verified: boolean;
   exchange_binance_free_quantity: number;
   exchange_binance_locked_quantity: number;
@@ -258,6 +256,8 @@ type PortfolioHolding = {
   spot_trading_state_reason:
     | "execution_disabled"
     | "not_policy_managed"
+    | "trading_objective_unset"
+    | "invalid_policy"
     | "fully_protected"
     | "policy_allows_trading";
 };
@@ -1813,6 +1813,7 @@ function AssetPolicyPanel({
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<boolean>(false);
   const repairSurplus = holding.binance_repair_surplus_quantity ?? 0;
+  const sellable = holding.strategy_sellable_quantity;
   const unexplainedCustodyVariance = holding.binance_unexplained_custody_variance ?? holding.binance_custody_variance;
 
   useEffect(() => {
@@ -1859,10 +1860,11 @@ function AssetPolicyPanel({
           <span className="treasury-policy-summary">
             <span>{swingObjectiveLabel(holding.trading_objective ?? "accumulate_cash")}</span>
             <span>Min {formatPercent(holding.minimum_holding_pct)}</span>
-            <strong className={holding.immediately_sellable_quantity > 0 ? "value-positive" : "value-neutral"}>
-              Strategy Sellable {holding.sellable_inventory_is_exchange_verified
-                ? formatStackQuantity(holding.immediately_sellable_quantity, holding.asset_symbol) : "Pending"}
-            </strong>
+            {!expanded && (
+              <strong className={sellable != null && sellable > 0 ? "value-positive" : "value-neutral"}>
+                Sellable {sellable != null ? formatNumber(sellable, 8) : "Pending"}
+              </strong>
+            )}
           </span>
           <span className="treasury-asset-panel-chevron" aria-hidden="true" />
         </button>
@@ -1910,10 +1912,9 @@ function AssetPolicyPanel({
             <dd>{formatNumber(holding.protected_floor_quantity, 8)} {holding.asset_symbol}</dd>
           </div>
           <div>
-            <dt>Strategy Sellable</dt>
-            <dd className={signedToneClass(holding.immediately_sellable_quantity, "")}>
-              {holding.sellable_inventory_is_exchange_verified
-                ? `${formatNumber(holding.immediately_sellable_quantity, 8)} ${holding.asset_symbol}` : "Pending"}
+            <dt>Sellable</dt>
+            <dd className={signedToneClass(sellable, "")}>
+              {sellable != null ? `${formatNumber(sellable, 8)} ${holding.asset_symbol}` : "Pending"}
             </dd>
           </div>
           {holding.amount_below_protected_floor > 0 ? (
@@ -1930,12 +1931,9 @@ function AssetPolicyPanel({
           <dl className="treasury-policy-key-metrics">
             {([
               ["Current Stack", holding.quantity],
-              ["Above Floor", holding.amount_above_protected_floor],
               ["Recorded Binance", holding.binance_quantity],
               ["Binance Free", holding.sellable_inventory_is_exchange_verified ? holding.exchange_binance_free_quantity : null],
               ["Binance Locked", holding.sellable_inventory_is_exchange_verified ? holding.exchange_binance_locked_quantity : null],
-              ["Policy Sellable", holding.policy_sellable_quantity],
-              ["Custody Sellable", holding.custody_sellable_quantity],
             ] as const).map(([label, value]) => (
               <div key={label}>
                 <dt>{label}</dt>
@@ -3109,11 +3107,7 @@ function HoldingCard({
 }: HoldingCardProps): JSX.Element {
   const [expanded, setExpanded] = useState<boolean>(false);
   const executionEnabled = exchange?.spot_execution_enabled === true;
-  const tradingState = holding.spot_trading_state ?? (
-    executionEnabled && !holding.is_dry_powder && (holding.minimum_holding_pct ?? 100) < 100
-      ? "unlocked"
-      : "locked"
-  );
+  const tradingState = holding.spot_trading_state;
   const tradingBadge = tradingState === "unlocked" && holding.trading_objective === "accumulate_asset"
     ? {
         icon: "\u{1FA99}",

@@ -36,6 +36,7 @@ from core.spot_progression import (
 )
 from core.spot_strategy import (
     SPOT_ACTION_PHASES,
+    next_accumulation,
     plan_spot_strategy_action,
     spot_action_phase,
 )
@@ -69,6 +70,34 @@ def _is_permanent_close_block(error: object, action: dict[str, Any] | None = Non
 def _stable_key(*parts: object) -> str:
     payload = json.dumps(parts, separators=(",", ":"), default=str)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _intelligence_verdict(data: dict[str, Any], sale_block: str | None) -> str:
+    block = data["block"]
+    if block in {"zero_campaign_capacity", "not_sellable"} and sale_block:
+        return sale_block
+    if block and block != "capacity_cleanup_marked":
+        return block
+    if data["awaiting_close"]:
+        return "awaiting_close"
+    if data["marked_id"]:
+        return "cleanup_marked"
+    if data["last_action"]:
+        return data["last_action"]
+    if data["signal"] == "buy":
+        if "accumulation" not in data:
+            return "buy_reset"
+        upcoming = data["accumulation"]["next"]
+        if not upcoming:
+            return "await_rearm"
+        return "watch_dip" if upcoming["budget"] > 0 else "no_free_vault_reserve"
+    if data["free_slots"] == 0:
+        return "slots_full"
+    if sale_block:
+        return sale_block
+    if data["next_trigger"]["kind"] == "reset":
+        return "await_reset"
+    return "watch_sale"
 
 
 class ProgressiveSpotSwingExecutor:
@@ -153,23 +182,39 @@ class ProgressiveSpotSwingExecutor:
         reason = decision.get("reason") or {}
         plan = review["plan"]
         marked_id = review.get("marked_id") or plan.get("marked_id")
-        block = (
-            review.get("blocked") or reason.get("hold_reason") or plan.get("block")
-            or (signal.get("eligibility_reason") if not signal.get("strategy_eligible") else None)
+        paused = not signal.get("strategy_eligible")
+        block = review.get("blocked") or reason.get("hold_reason") or plan.get("block")
+        if paused:
+            block = signal.get("eligibility_reason") or "invalid_policy"
+        sale_block = review.get("sale_block")
+        if sale_block in {"balance_unverified", "trading_unavailable"} and not paused:
+            block = sale_block
+            paused = True
+        levels = signal["levels_pct"]
+        completed = int(campaign.get("highest_completed_level") or 0)
+        sold = completed if campaign.get("active_side") == "sell" else 0
+        capacity = campaign.get("campaign_capacity_quantity")
+        consumed = campaign.get("campaign_consumed_quantity") or 0
+        reset = campaign.get("active_side") == "sell" and (
+            sold >= len(levels) or (capacity is not None and consumed >= capacity)
         )
+        limit = self.cleanup_config.max_open_bargains_per_asset
         data = {
             "status": "ready",
             "signal": signal["opportunity"],
             "level": signal["level"],
-            "levels": signal["levels_pct"],
+            "levels": levels,
             "campaign_side": campaign.get("active_side"),
-            "completed": campaign.get("highest_completed_level") or 0,
-            "capacity": campaign.get("campaign_capacity_quantity"),
-            "consumed": campaign.get("campaign_consumed_quantity") or 0,
-            "sellable": review["sellable"],
-            "sell_above": campaign.get("last_opening_price"),
+            "completed": completed,
+            "capacity": capacity,
+            "consumed": consumed,
+            "next_trigger": None if paused else (
+                {"kind": "reset"} if reset else {"kind": "sell", "level": sold + 1, "pct": levels[sold]}
+            ),
+            "sell_above": None if reset or paused else campaign.get("last_opening_price"),
             "open": review["open"],
-            "limit": self.cleanup_config.max_open_bargains_per_asset,
+            "limit": limit,
+            "free_slots": max(0, limit - review["open"]) if limit is not None else None,
             "buyback_price": plan.get("buyback_price"),
             "buyback_id": plan.get("buyback_id"),
             "marked_id": marked_id,
@@ -179,19 +224,19 @@ class ProgressiveSpotSwingExecutor:
             "awaiting_close": decision.get("action_type") == "close",
         }
         if signal.get("trading_objective") == "accumulate_asset":
-            last = campaign.get("last_accumulation_opening_price")
-            improvement = float(signal.get("accumulation_min_price_improvement_pct", 3))
             data["accumulation"] = {
                 "levels": signal["accumulation_levels_pct"],
                 "completed": campaign.get("accumulation_highest_completed_level") or 0,
-                "spendable": review["spendable"],
-                "buy_below": last * (1 - improvement / 100) if last else None,
+                "next": None if paused else next_accumulation(
+                    signal, campaign, available_quote=review["spendable"], config=self.config,
+                ),
                 "cooldown_until_ms": reason.get("cooldown_until_ms"),
                 "rearm_started_at_ms": campaign.get("accumulation_rearm_started_at_ms"),
                 "recovery_pct": signal["accumulation_rearm_recovery_pct"],
                 "signal_above_pct": signal["accumulation_rearm_signal_above_pct"],
                 "confirmation_hours": signal["accumulation_rearm_confirmation_hours"],
             }
+        data["verdict"] = _intelligence_verdict(data, sale_block)
         return data
 
     def _handle_signal(self, signal: dict[str, Any], review: dict[str, Any]) -> dict[str, Any] | None:
@@ -316,7 +361,7 @@ class ProgressiveSpotSwingExecutor:
             swing_states = self._swing_states(asset, quote)
             review.update(
                 campaign=campaign, open=len(swing_states), spendable=available_accumulation_quote,
-                sellable=holding.get("immediately_sellable_quantity"), plan={},
+                sale_block=holding.get("sale_block"), plan={},
             )
             decision = plan_spot_strategy_action(
                 signal,
