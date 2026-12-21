@@ -432,7 +432,7 @@ def _derive_holdings(transactions: list[dict[str, Any]]) -> tuple[list[dict[str,
 
 
 def _signal_expires_at(signal: dict[str, Any]) -> int:
-    return int(signal["evaluated_at_ms"]) + max(120_000, int(float(signal.get("refresh_seconds", 0)) * 3000))
+    return int(signal["evaluated_at_ms"]) + max(120_000, int(float(signal.get("refresh_seconds") or 0) * 3000))
 
 
 def _asset_intelligence(
@@ -453,8 +453,16 @@ def _asset_intelligence(
         or signal.get("minimum_holding_pct") != holding.get("minimum_holding_pct")
     ):
         return {"status": "unavailable"}
+    reading = signal.get("intelligence")
+    previous = signal.get("last_ready_intelligence")
+    # The ticker is published before the trading pass finishes. Keep the last
+    # completed verdict during that gap, but never extend its lifetime.
+    if not reading and previous and now_ms < _signal_expires_at(previous):
+        reading = previous["reading"]
+        evaluated = int(previous["evaluated_at_ms"])
+        expires = _signal_expires_at(previous)
     return {
-        **(signal.get("intelligence") or {"status": "evaluating"}),
+        **(reading or {"status": "evaluating"}),
         "evaluated_at_ms": evaluated,
         "expires_at_ms": expires,
     }

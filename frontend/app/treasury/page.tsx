@@ -1813,7 +1813,6 @@ function AssetPolicyPanel({
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<boolean>(false);
   const repairSurplus = holding.binance_repair_surplus_quantity ?? 0;
-  const sellable = holding.strategy_sellable_quantity;
   const unexplainedCustodyVariance = holding.binance_unexplained_custody_variance ?? holding.binance_custody_variance;
 
   useEffect(() => {
@@ -1860,11 +1859,6 @@ function AssetPolicyPanel({
           <span className="treasury-policy-summary">
             <span>{swingObjectiveLabel(holding.trading_objective ?? "accumulate_cash")}</span>
             <span>Min {formatPercent(holding.minimum_holding_pct)}</span>
-            {!expanded && (
-              <strong className={sellable != null && sellable > 0 ? "value-positive" : "value-neutral"}>
-                Sellable {sellable != null ? formatNumber(sellable, 8) : "Pending"}
-              </strong>
-            )}
           </span>
           <span className="treasury-asset-panel-chevron" aria-hidden="true" />
         </button>
@@ -1910,12 +1904,6 @@ function AssetPolicyPanel({
           <div>
             <dt>Protected Floor</dt>
             <dd>{formatNumber(holding.protected_floor_quantity, 8)} {holding.asset_symbol}</dd>
-          </div>
-          <div>
-            <dt>Sellable</dt>
-            <dd className={signedToneClass(sellable, "")}>
-              {sellable != null ? `${formatNumber(sellable, 8)} ${holding.asset_symbol}` : "Pending"}
-            </dd>
           </div>
           {holding.amount_below_protected_floor > 0 ? (
             <div>
@@ -3245,7 +3233,12 @@ function HoldingCard({
         <div className="treasury-asset-controls">
           {!holding.is_dry_powder ? <AssetGainComposition holding={holding} /> : null}
           {!holding.is_dry_powder ? (
-            <AssetIntelligence asset={holding.asset_symbol} reading={holding.intelligence} enabled={executionEnabled} />
+            <AssetIntelligence
+              asset={holding.asset_symbol}
+              reading={holding.intelligence}
+              sellable={holding.strategy_sellable_quantity}
+              enabled={executionEnabled}
+            />
           ) : null}
           <AssetLedger
             holding={holding}

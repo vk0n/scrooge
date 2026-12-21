@@ -14,7 +14,6 @@ type Assessment = Ladder & {
   sell_above: number | null;
   free_slots: number | null;
   limit: number | null;
-  buyback_id: string | null;
   buyback_price: number | null;
   marked_id: string | null;
   reverse_level: number;
@@ -113,8 +112,8 @@ function Levels({ ladder, negative }: { ladder: Ladder; negative: boolean }) {
   );
 }
 
-export function AssetIntelligence({ asset, reading, enabled }: {
-  asset: string; reading?: StrategyReading; enabled: boolean;
+export function AssetIntelligence({ asset, reading, sellable, enabled }: {
+  asset: string; reading?: StrategyReading; sellable: number | null; enabled: boolean;
 }) {
   const expiry = reading?.status === "ready" ? reading.expires_at_ms : null;
   const [expanded, setExpanded] = useState(false);
@@ -146,10 +145,10 @@ export function AssetIntelligence({ asset, reading, enabled }: {
           {r.signal === "hold" ? "Neutral" : `${r.signal.toUpperCase()} L${r.level}`}
         </span>
         <span className="intel-verdict">{verdict(r)}</span>
-        <time title="Last strategy check, local time">{clock(r.evaluated_at_ms)}</time>
+        <time title="Last completed strategy check, local time">{clock(r.evaluated_at_ms)}</time>
         <span className="treasury-asset-panel-chevron" aria-hidden="true" />
       </summary>
-      <div className="intel-grid">
+      {expanded && <div className="intel-grid">
         <section>
           <h4>{r.campaign_side ? `${r.campaign_side.toUpperCase()} campaign` : "No campaign"} <b>{r.completed}/{r.levels.length} used</b></h4>
           {r.campaign_side && <Levels ladder={r} negative={r.campaign_side === "buy"} />}
@@ -164,7 +163,9 @@ export function AssetIntelligence({ asset, reading, enabled }: {
               <span style={{ width: `${r.free_slots * 100 / r.limit}%` }} />
             </div>
           )}
-          {r.buyback_id && r.buyback_price != null && <p>Buyback {shortId(r.buyback_id)} <b>${number.format(r.buyback_price)}</b></p>}
+          <p>Sellable <b className={sellable != null && sellable > 0 ? "value-positive" : undefined}>
+            {sellable != null ? `${number.format(sellable)} ${asset}` : "Pending"}
+          </b></p>
           {r.marked_id && <p>Cleanup {shortId(r.marked_id)} <b>BUY L{r.reverse_level}+</b></p>}
         </section>
         {dip && (
@@ -172,7 +173,6 @@ export function AssetIntelligence({ asset, reading, enabled }: {
             <h4>Accumulation <b>{dip.completed}/{dip.levels.length} used</b></h4>
             <Levels ladder={dip} negative />
             {dip.next && <>
-              <p>Next 24h dip <b>-{dip.next.dip_pct}%</b></p>
               <p>Est. budget <b>${dip.next.budget.toFixed(2)}</b></p>
               {dip.next.buy_below != null && <p>Buy below <b>${number.format(dip.next.buy_below)}</b></p>}
             </>}
@@ -180,7 +180,7 @@ export function AssetIntelligence({ asset, reading, enabled }: {
             {dip.completed > 0 && <p>{dip.rearm_started_at_ms ? "Confirming" : "Rearm"} <b>+{dip.recovery_pct}% from low, 24h ≥ {dip.signal_above_pct}% for {dip.confirmation_hours}h</b></p>}
           </section>
         )}
-      </div>
+      </div>}
     </details>
   );
 }

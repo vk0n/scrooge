@@ -1547,9 +1547,28 @@ class ProgressiveSwingPersistenceTests(unittest.TestCase):
         self.assertEqual(_asset_intelligence(holding, {**saved, "status": "error"}, at), {"status": "error"})
         self.assertEqual(_asset_intelligence({**holding, "minimum_holding_pct": 100}, saved, at),
                          {"status": "unavailable"})
-        self._saved_signal(5, at + 60_000)
-        attach_spot_intelligence(signal, reading, path=self.db_path)
-        self.assertNotIn("intelligence", load_spot_signal_snapshot("NEAR", path=self.db_path))
+
+        for elapsed in (60_000, 120_000):
+            self._saved_signal(5, at + elapsed)
+            attach_spot_intelligence(signal, {**reading, "verdict": "obsolete"}, path=self.db_path)
+            in_progress = load_spot_signal_snapshot("NEAR", path=self.db_path)
+            self.assertNotIn("intelligence", in_progress)
+            self.assertEqual(_asset_intelligence(holding, in_progress, at + elapsed), reading)
+        self.assertEqual(_asset_intelligence(holding, in_progress, at + 180_000)["status"], "evaluating")
+
+        attach_spot_intelligence(in_progress, {"status": "pending"}, path=self.db_path)
+        updated = load_spot_signal_snapshot("NEAR", path=self.db_path)
+        self.assertNotIn("last_ready_intelligence", updated)
+        self.assertEqual(_asset_intelligence(holding, updated, at + 120_000)["status"], "pending")
+
+    def test_intelligence_does_not_carry_a_reading_across_a_policy_change(self):
+        signal = self._saved_signal(5.6)
+        attach_spot_intelligence(signal, {"status": "ready", "verdict": "open"}, path=self.db_path)
+        at = signal["evaluated_at_ms"] + 60_000
+        changed = self._saved_signal(5, at, objective="accumulate_asset")
+        holding = {**changed, "target_quantity": 1000}
+        self.assertNotIn("last_ready_intelligence", changed)
+        self.assertEqual(_asset_intelligence(holding, changed, at)["status"], "evaluating")
 
     def test_intelligence_counts_only_free_slots_and_respects_policy_gate(self):
         executor = RecordingProgressiveExecutor(object(), logger=logging.getLogger(), db_path=self.db_path)

@@ -2607,7 +2607,26 @@ def save_spot_signal_snapshot(
                 base_tranches_json = excluded.base_tranches_json,
                 reason_code = excluded.reason_code,
                 error = NULL,
-                payload_json = excluded.payload_json,
+                payload_json = CASE
+                    WHEN spot_signal_snapshots.status = 'ok'
+                      AND spot_signal_snapshots.trading_objective IS excluded.trading_objective
+                      AND json_extract(spot_signal_snapshots.payload_json, '$.minimum_holding_pct')
+                          IS json_extract(excluded.payload_json, '$.minimum_holding_pct')
+                      AND spot_signal_snapshots.levels_json = excluded.levels_json
+                      AND spot_signal_snapshots.base_tranches_json = excluded.base_tranches_json
+                    THEN json_set(excluded.payload_json, '$.last_ready_intelligence',
+                        CASE
+                            WHEN json_extract(spot_signal_snapshots.payload_json, '$.intelligence.status') = 'ready'
+                            THEN json_object(
+                                'reading', json_extract(spot_signal_snapshots.payload_json, '$.intelligence'),
+                                'evaluated_at_ms', spot_signal_snapshots.evaluated_at_ms,
+                                'refresh_seconds', json_extract(spot_signal_snapshots.payload_json, '$.refresh_seconds')
+                            )
+                            ELSE json_extract(spot_signal_snapshots.payload_json, '$.last_ready_intelligence')
+                        END
+                    )
+                    ELSE excluded.payload_json
+                END,
                 evaluated_at_ms = excluded.evaluated_at_ms,
                 last_attempt_at_ms = excluded.last_attempt_at_ms,
                 updated_at_ms = excluded.updated_at_ms
@@ -2657,7 +2676,9 @@ def attach_spot_intelligence(
         connection.execute(
             """
             UPDATE spot_signal_snapshots
-            SET payload_json = json_set(payload_json, '$.intelligence', json(?))
+            SET payload_json = json_set(
+                json_remove(payload_json, '$.last_ready_intelligence'), '$.intelligence', json(?)
+            )
             WHERE account_key = ? AND asset_symbol = ? AND quote_symbol = ?
               AND status = 'ok' AND evaluated_at_ms = ? AND updated_at_ms = ?
             """,
