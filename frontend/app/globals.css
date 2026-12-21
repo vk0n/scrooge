@@ -3741,6 +3741,100 @@ button.treasury-summary-card-swings:focus-visible,
   padding-top: 0.62rem;
 }
 
+.asset-intel {
+  container-type: inline-size;
+  min-width: 0;
+  border: 1px solid #543045;
+  border-radius: 0.6rem;
+  background: linear-gradient(110deg, #2c1021, #171422 85%);
+  color: #efd4e0;
+  font-size: 0.76rem;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+
+.asset-intel summary,
+.asset-intel.intel-muted {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  padding: 0.65rem 0.8rem;
+}
+
+.asset-intel summary {
+  list-style: none;
+  cursor: pointer;
+  border-radius: inherit;
+}
+
+.asset-intel summary::-webkit-details-marker { display: none; }
+.asset-intel summary:hover { background: #ffffff06; }
+.asset-intel summary:focus-visible { outline: 2px solid #94bcf1; }
+.asset-intel[open] .treasury-asset-panel-chevron { transform: rotate(225deg); }
+.asset-intel strong, .asset-intel time, .intel-signal { white-space: nowrap; }
+.asset-intel time { margin-left: auto; font-size: 0.69rem; color: #b4a5b3; }
+.intel-muted { background: #10141e; border-color: #293241; color: #a8b4c7; }
+
+.intel-signal {
+  padding: 0.08rem 0.42rem;
+  color: #bac5d9;
+  border: 1px solid currentColor;
+  border-radius: 1rem;
+  font-size: 0.68rem;
+}
+
+.intel-signal[data-side="sell"] { color: #ff8193; }
+.intel-signal[data-side="buy"] { color: #56dfa9; }
+
+.intel-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 1px;
+  border-radius: 0 0 0.6rem 0.6rem;
+  overflow: hidden;
+  background: #283143;
+  color: #a4b3c8;
+  font-size: 0.72rem;
+}
+
+.intel-grid section { padding: 0.65rem 0.8rem; background: #0d121b; }
+.intel-grid h4, .intel-grid p, .intel-levels {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.4rem;
+  margin: 0.28rem 0 0;
+}
+
+.intel-grid h4 { margin: 0; color: #d9e2f0; font-size: 0.78rem; }
+.intel-grid b { color: #d9e2f0; text-align: right; font-weight: 500; overflow-wrap: anywhere; }
+.intel-grid h4 b { color: #eec05b; }
+.intel-levels { height: 1.3rem; margin: 0.45rem 0; }
+.intel-capacity { height: 0.3rem; border-radius: 1rem; background: #1b2636; margin: 0.95rem 0; }
+.intel-capacity span { display: block; border-radius: inherit; height: 100%; background: #d5ac50; }
+.intel-levels span {
+  flex: 1;
+  text-align: center;
+  line-height: 1.3rem;
+  border-radius: 0.25rem;
+  background: #1b2636;
+}
+.intel-levels [data-used="true"] { background: #3c301c; color: #ffd06a; }
+
+@media (max-width: 860px) {
+  .asset-intel summary, .asset-intel.intel-muted {
+    flex-wrap: wrap;
+    gap: 0.36rem 0.55rem;
+    padding: 0.6rem;
+  }
+  .intel-verdict, .intel-muted > span { order: 1; flex-basis: 100%; }
+  .intel-grid { grid-template-columns: 1fr; }
+}
+
+@container (max-width: 21rem) {
+  .asset-intel time { display: none; }
+  .asset-intel .treasury-asset-panel-chevron { margin-left: auto; }
+}
+
 .treasury-gain-composition {
   display: grid;
   gap: 0.48rem;

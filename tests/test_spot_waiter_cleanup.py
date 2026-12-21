@@ -243,6 +243,23 @@ class WaiterCleanupPriorityTests(unittest.TestCase):
             excluded_close_swing_ids=excluded_close_swing_ids,
         )
 
+    def test_intelligence_separates_next_buyback_from_capacity_mark_without_changing_plan(self):
+        swings = [
+            swing_state("marked", origin_side="sell", price=100),
+            swing_state("nearest", origin_side="sell", price=105),
+        ]
+        swings[0]["swing"]["reference_state"] = {
+            "capacity_cleanup_mark": {"marked_at_ms": NOW_MS - DAY_MS}
+        }
+        observed = {}
+        args = (signal("hold", 0, 110), holding(110), {}, swings)
+        kwargs = dict(available_quote=1000, config=ProgressiveSwingConfig(close_profit_pct=5))
+        expected = plan_spot_strategy_action(*args, **kwargs)
+        self.assertEqual(plan_spot_strategy_action(*args, **kwargs, observation=observed), expected)
+        self.assertEqual(observed["marked_id"], "marked")
+        self.assertEqual(observed["buyback_id"], "nearest")
+        self.assertAlmostEqual(observed["buyback_price"], 99.75)
+
     def test_profitable_close_beats_cleanup(self):
         decision = self.decide(signal("sell", 1, 106), [swing_state("profitable", age_days=100)])
 

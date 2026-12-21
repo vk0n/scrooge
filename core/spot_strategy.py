@@ -302,6 +302,7 @@ def plan_spot_strategy_action(
     config: ProgressiveSwingConfig | None = None,
     cleanup_config: WaiterCleanupConfig | None = None,
     excluded_close_swing_ids: Set[str] | None = None,
+    observation: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Choose one profit close, waiter cleanup, opening, or capacity hold."""
     current_price = float(signal.get("current_price") or holding.get("market_price") or 0.0)
@@ -357,6 +358,13 @@ def plan_spot_strategy_action(
             available_quote_quantity=close_available_quote,
             config=resolved_config,
         )
+        if observation is not None:
+            if close.get("reason") == "insufficient_closing_inventory_or_cash":
+                observation["block"] = "close_funds"
+            if swing.get("origin_side") == "sell" and close.get("favorable_move_pct") is not None:
+                goal = float(economics["weighted_opening_price"]) * (1 - resolved_config.close_profit_pct / 100)
+                if goal > observation.get("buyback_price", 0):
+                    observation.update(buyback_price=goal, buyback_id=swing["swing_id"])
         if not close.get("eligible"):
             continue
         close_candidates.append(
@@ -452,6 +460,8 @@ def plan_spot_strategy_action(
                     )
                 else:
                     quantity = 0.0
+                if observation is not None and quantity <= 0:
+                    observation["block"] = opening.get("reason") if not opening.get("eligible") else "not_sellable"
                 if math.isfinite(quantity) and quantity > 0:
                     campaign_snapshot = opening.get("campaign") or campaign
                     new_strategy_decision = {
@@ -576,6 +586,8 @@ def plan_spot_strategy_action(
                 current_price=current_price,
                 config=resolved_config,
             )
+            if observation is not None and not accumulation.get("eligible"):
+                observation["block"] = accumulation.get("reason")
             if accumulation.get("eligible"):
                 accumulation_decision = {
                     "action_type": "accumulate_asset",
@@ -631,6 +643,8 @@ def plan_spot_strategy_action(
             )
     marked_swings.sort(key=lambda item: item)
     marked_capacity_swing_id = marked_swings[0][1] if marked_swings else None
+    if observation is not None and resolved_cleanup.enabled and resolved_cleanup.capacity_cleanup_enabled:
+        observation["marked_id"] = marked_capacity_swing_id
     cleanup_candidates: list[tuple[int, int, str, dict[str, Any]]] = []
     capacity_mark_candidates: list[
         tuple[float, int, str, dict[str, Any], dict[str, Any], float, float | None]
@@ -732,6 +746,8 @@ def plan_spot_strategy_action(
                     max(0.0, float(holding.get("immediately_sellable_quantity") or 0.0)),
                 )
             if not math.isfinite(quantity) or quantity <= 0:
+                if observation is not None:
+                    observation["block"] = "close_funds"
                 continue
             reason = {
                 "action_type": "close",

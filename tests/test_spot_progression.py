@@ -6,12 +6,15 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+from api.services.portfolio_service import _asset_intelligence
 from bot.spot_execution import SpotOrderValidationError
+from core.spot_signal import evaluate_rolling_24h_opportunity
 from bot.spot_strategy import ProgressiveSpotSwingExecutor
 from core.runtime_db import (
     append_spot_swing_execution,
     apply_spot_accumulation_target_ratchet,
     apply_spot_swing_target_ratchet,
+    attach_spot_intelligence,
     bootstrap_runtime_db,
     complete_spot_accumulation_ladder_level,
     complete_spot_strategy_campaign_level,
@@ -24,9 +27,11 @@ from core.runtime_db import (
     list_spot_strategy_actions,
     list_spot_swings,
     load_spot_order_intent,
+    load_spot_signal_snapshot,
     load_spot_strategy_campaign,
     reconcile_spot_accumulation_ladder_progress,
     reconcile_spot_strategy_campaign_progress,
+    save_spot_signal_snapshot,
     sync_spot_accumulation_ladder,
     sync_spot_strategy_campaign,
     upsert_portfolio_asset_policy,
@@ -1507,6 +1512,63 @@ class ProgressiveSwingPersistenceTests(unittest.TestCase):
             [],
         )
 
+    def _saved_signal(self, price, at=1_800_000_000_000, objective="accumulate_cash"):
+        ticker = evaluate_rolling_24h_opportunity(
+            current_price=price, reference_price=5, current_at_ms=at, reference_at_ms=at - 86_400_000,
+        )
+        return save_spot_signal_snapshot({
+            **self.signal(0, 0), **ticker, "evaluated_at_ms": at, "minimum_holding_pct": 80,
+            "trading_objective": objective,
+            "refresh_seconds": 60,
+        }, path=self.db_path)
+
+    def test_intelligence_publishes_only_final_campaign_and_expires(self):
+        executor = RecordingProgressiveExecutor(object(), logger=logging.getLogger(), db_path=self.db_path)
+        signal = self._saved_signal(5.6)
+        with patch("bot.spot_strategy.load_portfolio_snapshot", side_effect=self.portfolio):
+            profit, cleanup, allocation = executor.order_signals_for_execution([signal])
+            executor.handle_signal(profit)
+            executor.handle_signal(cleanup)
+            self.assertNotIn("intelligence", load_spot_signal_snapshot("NEAR", path=self.db_path))
+            executor.handle_signal(allocation)
+        saved = load_spot_signal_snapshot("NEAR", path=self.db_path)
+        at = saved["evaluated_at_ms"]
+        holding = {**signal, "target_quantity": 1000}
+        reading = _asset_intelligence(holding, saved, at + 100)
+        self.assertEqual(reading["status"], "ready")
+        self.assertEqual(reading["completed"], 4)
+        self.assertEqual(reading["last_action"], "open")
+        self.assertNotIn("accumulation", reading)
+        self.assertEqual(_asset_intelligence(holding, saved, at + 180_000), {
+            "status": "stale", "evaluated_at_ms": at,
+        })
+        self.assertEqual(_asset_intelligence(holding, {**saved, "status": "error"}, at), {"status": "error"})
+        self.assertEqual(_asset_intelligence({**holding, "minimum_holding_pct": 100}, saved, at),
+                         {"status": "unavailable"})
+        self._saved_signal(5, at + 60_000)
+        attach_spot_intelligence(signal, reading, path=self.db_path)
+        self.assertNotIn("intelligence", load_spot_signal_snapshot("NEAR", path=self.db_path))
+
+    def test_intelligence_keeps_sell_price_gate_on_next_level(self):
+        executor = RecordingProgressiveExecutor(object(), logger=logging.getLogger(), db_path=self.db_path)
+        signal = self._saved_signal(5.6)
+        campaign = sync_spot_strategy_campaign(
+            account_key="manual_spot", asset_symbol="NEAR", quote_symbol="USDT",
+            opportunity="sell", signal_level=1, signal_at_ms=signal["evaluated_at_ms"] - 60_000,
+            path=self.db_path,
+        )
+        complete_spot_strategy_campaign_level(
+            account_key="manual_spot", asset_symbol="NEAR", quote_symbol="USDT",
+            campaign_id=campaign["campaign_id"], signal_level=1, opening_price=6, path=self.db_path,
+        )
+        with patch("bot.spot_strategy.load_portfolio_snapshot", side_effect=self.portfolio):
+            executor.handle_signal(signal)
+        reading = load_spot_signal_snapshot("NEAR", path=self.db_path)["intelligence"]
+        self.assertEqual(reading["block"], "sell_level_price_not_improved")
+        self.assertEqual(reading["completed"], 1)
+        self.assertEqual(reading["sell_above"], 6)
+        self.assertEqual(list_spot_strategy_actions(path=self.db_path), [])
+
     def test_direct_l4_sell_jump_persists_one_cumulative_action(self):
         executor = RecordingProgressiveExecutor(
             object(),
@@ -1593,14 +1655,7 @@ class ProgressiveSwingPersistenceTests(unittest.TestCase):
             "vault_reserve": 1000,
             "vault_reserve_spendable": 100,
         }
-        signal = {
-            **self.signal(4, 40),
-            "opportunity": "buy",
-            "trading_objective": "accumulate_asset",
-            "accumulation_level": 4,
-            "accumulation_tranche_pct": 10,
-            "rolling_change_pct": -10,
-        }
+        signal = self._saved_signal(3, objective="accumulate_asset")
 
         with patch("bot.spot_strategy.load_portfolio_snapshot", return_value=(portfolio, [])):
             result = executor.handle_signal(signal)
@@ -1609,6 +1664,11 @@ class ProgressiveSwingPersistenceTests(unittest.TestCase):
         campaign = load_spot_strategy_campaign("NEAR", path=self.db_path)
         self.assertEqual(result["action_type"], "campaign_only")
         self.assertEqual(order_executor.preflight_calls, 1)
+        reading = load_spot_signal_snapshot("NEAR", path=self.db_path)["intelligence"]
+        self.assertEqual(reading["block"], "order_minimum")
+        self.assertEqual(reading["accumulation"]["completed"], 0)
+        self.assertEqual(reading["accumulation"]["spendable"], 100)
+        self.assertIsNone(reading["last_action"])
         self.assertEqual([action["action_type"] for action in actions], ["campaign_only"])
         self.assertEqual(list_spot_swings(path=self.db_path), [])
         self.assertEqual(campaign["accumulation_highest_completed_level"], 0)

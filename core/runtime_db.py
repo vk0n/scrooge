@@ -2649,6 +2649,26 @@ def save_spot_signal_snapshot(
     return saved
 
 
+def attach_spot_intelligence(
+    signal: dict[str, Any], intelligence: dict[str, Any], *, path: Path | None = None
+) -> None:
+    """Only annotate the exact observation that was evaluated, never a newer ticker."""
+    with _connection(path) as connection:
+        connection.execute(
+            """
+            UPDATE spot_signal_snapshots
+            SET payload_json = json_set(payload_json, '$.intelligence', json(?))
+            WHERE account_key = ? AND asset_symbol = ? AND quote_symbol = ?
+              AND status = 'ok' AND evaluated_at_ms = ? AND updated_at_ms = ?
+            """,
+            (
+                json.dumps(intelligence, allow_nan=False), signal["account_key"],
+                signal["asset_symbol"], signal["quote_symbol"],
+                signal["evaluated_at_ms"], signal["updated_at_ms"],
+            ),
+        )
+
+
 def mark_spot_signal_snapshot_error(
     asset_symbol: str,
     error: str,

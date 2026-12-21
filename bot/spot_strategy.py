@@ -9,6 +9,7 @@ from typing import Any
 from api.services.portfolio_service import create_strategy_spot_order_intent, load_portfolio_snapshot
 from bot.spot_execution import SpotOrderExecutor, SpotOrderValidationError
 from core.runtime_db import (
+    attach_spot_intelligence,
     complete_spot_accumulation_ladder_level,
     complete_spot_strategy_campaign_level,
     create_spot_swing,
@@ -96,6 +97,7 @@ class ProgressiveSpotSwingExecutor:
             tuple[str, str, int], dict[str, Any] | None
         ] = {}
         self._deferred_candidates: dict[str, dict[str, Any]] = {}
+        self._reviews: dict[tuple[str, str, int], dict[str, Any]] = {}
 
     def order_signals_for_execution(self, signals: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Schedule one live snapshot in portfolio-wide action phases."""
@@ -103,6 +105,7 @@ class ProgressiveSpotSwingExecutor:
         self._batch_signal_keys = set()
         self._batch_excluded_closes = {}
         self._batch_reconciliation_results = {}
+        self._reviews.clear()
         portfolio, _ = load_portfolio_snapshot()
         self._batch_portfolio = portfolio
         staged = [
@@ -122,6 +125,76 @@ class ProgressiveSpotSwingExecutor:
         return staged
 
     def handle_signal(self, signal: dict[str, Any]) -> dict[str, Any] | None:
+        phase = signal.get("_execution_phase")
+        key = (signal.get("asset_symbol"), signal.get("quote_symbol"), signal.get("evaluated_at_ms"))
+        review = self._reviews.setdefault(key, {}) if phase else {}
+        try:
+            return self._handle_signal(signal, review)
+        except Exception:
+            review["failed"] = True
+            raise
+        finally:
+            # Earlier passes can close trades. Publish only the final planning context.
+            if phase in (None, SPOT_ACTION_PHASES[-1]) and signal.get("updated_at_ms"):
+                try:
+                    attach_spot_intelligence(
+                        signal, self._intelligence(signal, review), path=self.db_path
+                    )
+                except Exception:
+                    self.logger.exception("spot_intelligence_unavailable asset=%s", key[0])
+
+    def _intelligence(self, signal: dict[str, Any], review: dict[str, Any]) -> dict[str, Any]:
+        if review.get("failed"):
+            return {"status": "error"}
+        if not review.get("campaign"):
+            return {"status": "pending" if review.get("pending") else "unavailable"}
+        campaign = review["campaign"]
+        decision = review.get("decision") or {}
+        reason = decision.get("reason") or {}
+        plan = review["plan"]
+        marked_id = review.get("marked_id") or plan.get("marked_id")
+        block = (
+            review.get("blocked") or reason.get("hold_reason") or plan.get("block")
+            or (signal.get("eligibility_reason") if not signal.get("strategy_eligible") else None)
+        )
+        data = {
+            "status": "ready",
+            "signal": signal["opportunity"],
+            "level": signal["level"],
+            "levels": signal["levels_pct"],
+            "campaign_side": campaign.get("active_side"),
+            "completed": campaign.get("highest_completed_level") or 0,
+            "capacity": campaign.get("campaign_capacity_quantity"),
+            "consumed": campaign.get("campaign_consumed_quantity") or 0,
+            "sellable": review["sellable"],
+            "sell_above": campaign.get("last_opening_price"),
+            "open": review["open"],
+            "limit": self.cleanup_config.max_open_bargains_per_asset,
+            "buyback_price": plan.get("buyback_price"),
+            "buyback_id": plan.get("buyback_id"),
+            "marked_id": marked_id,
+            "reverse_level": self.cleanup_config.capacity_cleanup_required_reverse_level,
+            "block": block,
+            "last_action": review.get("last_action"),
+            "awaiting_close": decision.get("action_type") == "close",
+        }
+        if signal.get("trading_objective") == "accumulate_asset":
+            last = campaign.get("last_accumulation_opening_price")
+            improvement = float(signal.get("accumulation_min_price_improvement_pct", 3))
+            data["accumulation"] = {
+                "levels": signal["accumulation_levels_pct"],
+                "completed": campaign.get("accumulation_highest_completed_level") or 0,
+                "spendable": review["spendable"],
+                "buy_below": last * (1 - improvement / 100) if last else None,
+                "cooldown_until_ms": reason.get("cooldown_until_ms"),
+                "rearm_started_at_ms": campaign.get("accumulation_rearm_started_at_ms"),
+                "recovery_pct": signal["accumulation_rearm_recovery_pct"],
+                "signal_above_pct": signal["accumulation_rearm_signal_above_pct"],
+                "confirmation_hours": signal["accumulation_rearm_confirmation_hours"],
+            }
+        return data
+
+    def _handle_signal(self, signal: dict[str, Any], review: dict[str, Any]) -> dict[str, Any] | None:
         asset = str(signal.get("asset_symbol") or "").strip().upper()
         quote = str(signal.get("quote_symbol") or "USDT").strip().upper() or "USDT"
         opportunity = str(signal.get("opportunity") or "hold").strip().lower()
@@ -180,6 +253,7 @@ class ProgressiveSpotSwingExecutor:
         else:
             pending = self._reconcile_actions(asset, quote)
         if pending is not None:
+            review["pending"] = True
             return pending
         reconciled_campaign = reconcile_spot_strategy_campaign_progress(
             account_key=self.account_key,
@@ -240,6 +314,10 @@ class ProgressiveSpotSwingExecutor:
         completed_actions: list[dict[str, Any]] = []
         while True:
             swing_states = self._swing_states(asset, quote)
+            review.update(
+                campaign=campaign, open=len(swing_states), spendable=available_accumulation_quote,
+                sellable=holding.get("immediately_sellable_quantity"), plan={},
+            )
             decision = plan_spot_strategy_action(
                 signal,
                 holding,
@@ -251,7 +329,9 @@ class ProgressiveSpotSwingExecutor:
                 config=self.config,
                 cleanup_config=self.cleanup_config,
                 excluded_close_swing_ids=excluded_close_swing_ids,
+                observation=review["plan"],
             )
+            review["decision"] = decision
             if decision is None:
                 return self._signal_batch_result(asset, completed_actions)
             if decision["action_type"] == "hold":
@@ -271,6 +351,7 @@ class ProgressiveSpotSwingExecutor:
                         "swing_id": marked["swing_id"],
                     }
                     completed_actions.append(result)
+                    review["marked_id"] = marked["swing_id"]
                     self.logger.info(
                         "spot_capacity_cleanup_marked asset=%s swing_id=%s pnl=%s",
                         asset,
@@ -291,6 +372,11 @@ class ProgressiveSpotSwingExecutor:
                 campaign=campaign,
                 decision=decision,
             ):
+                message = self._deferred_candidates.get(f"{asset}:{quote}:{action_type}", {}).get("reason", "")
+                review["blocked"] = (
+                    "order_minimum" if "minimum" in message.lower() or "rounds to zero" in message
+                    else "exchange_filters"
+                )
                 return self._signal_batch_result(asset, completed_actions)
             if action_type == "close":
                 action = self._persist_close_action(asset, quote, decision)
@@ -312,6 +398,7 @@ class ProgressiveSpotSwingExecutor:
                 and action["status"] == "blocked"
                 and _is_permanent_close_block(action.get("error"), action)
             ):
+                review["blocked"] = "close_minimum"
                 excluded_close_swing_ids.add(str(decision["swing_id"]))
                 continue
             if action["status"] == "completed":
@@ -322,12 +409,16 @@ class ProgressiveSpotSwingExecutor:
                 result = self._execute_action(action)
 
             if result.get("status") == "blocked" and action_type == "close":
+                review["blocked"] = "close_blocked"
                 excluded_close_swing_ids.add(str(decision["swing_id"]))
                 continue
             if result.get("status") != "completed":
+                review["blocked"] = "order_blocked" if result.get("status") == "blocked" else "pending"
                 return result
 
             completed_actions.append(result)
+            if action_type != "campaign_only":
+                review["last_action"] = action_type
             if action_type == "close":
                 excluded_close_swing_ids.add(str(decision["swing_id"]))
 

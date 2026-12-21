@@ -9,6 +9,7 @@ import { fetchApi } from "../../lib/api";
 import { vaultReserve } from "../../lib/vault-reserve";
 import { confirmedFill, transferMatches, type TreasuryReceipt } from "../../lib/treasury-receipts";
 import { formatDateTimeEu } from "../../lib/datetime";
+import { AssetIntelligence, type StrategyReading } from "./AssetIntelligence";
 
 type SpotFeeFuel = {
   started_at_ms: number | null;
@@ -252,6 +253,7 @@ type PortfolioHolding = {
   total_gain: number | null;
   total_gain_pct: number | null;
   rolling_24h_change_pct: number | null;
+  intelligence?: StrategyReading;
   spot_trading_state: "locked" | "unlocked";
   spot_trading_state_reason:
     | "execution_disabled"
@@ -3248,6 +3250,9 @@ function HoldingCard({
       {expanded ? (
         <div className="treasury-asset-controls">
           {!holding.is_dry_powder ? <AssetGainComposition holding={holding} /> : null}
+          {!holding.is_dry_powder ? (
+            <AssetIntelligence asset={holding.asset_symbol} reading={holding.intelligence} enabled={executionEnabled} />
+          ) : null}
           <AssetLedger
             holding={holding}
             summary={summary}

@@ -164,6 +164,8 @@ class RollingSpotSignalMonitor:
             )
             snapshot = {
                 **finalized_signal,
+                "refresh_seconds": self.interval_seconds,
+                "minimum_holding_pct": policy.get("minimum_holding_pct"),
                 "account_key": self.account_key,
                 "asset_symbol": asset_symbol,
                 "quote_symbol": quote_symbol,

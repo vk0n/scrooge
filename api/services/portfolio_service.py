@@ -427,17 +427,44 @@ def _derive_holdings(transactions: list[dict[str, Any]]) -> tuple[list[dict[str,
     return holdings, warnings
 
 
+def _asset_intelligence(
+    holding: dict[str, Any], signal: dict[str, Any] | None, now_ms: int
+) -> dict[str, Any]:
+    if not holding.get("target_quantity"):
+        return {"status": "no_target"}
+    if not signal:
+        return {"status": "unavailable"}
+    if signal.get("status") != "ok":
+        return {"status": "error"}
+    evaluated = int(signal["evaluated_at_ms"])
+    expires = evaluated + max(120_000, int(float(signal.get("refresh_seconds", 0)) * 3000))
+    if now_ms >= expires:
+        return {"status": "stale", "evaluated_at_ms": evaluated}
+    if (
+        signal.get("trading_objective") != holding.get("trading_objective")
+        or signal.get("minimum_holding_pct") != holding.get("minimum_holding_pct")
+    ):
+        return {"status": "unavailable"}
+    return {
+        **(signal.get("intelligence") or {"status": "evaluating"}),
+        "evaluated_at_ms": evaluated,
+        "expires_at_ms": expires,
+    }
+
+
 def _attach_spot_signal_changes(holdings: list[dict[str, Any]]) -> None:
+    now_ms = int(time.time() * 1000)
     signals = {
         (str(item.get("asset_symbol") or ""), str(item.get("quote_symbol") or "")): item
         for item in list_spot_signal_snapshots(account_key=DEFAULT_ACCOUNT_KEY)
-        if item.get("status") == "ok"
     }
     for holding in holdings:
         signal = signals.get((str(holding["asset_symbol"]), str(holding["quote_symbol"])))
         holding["rolling_24h_change_pct"] = (
-            _as_float(signal.get("rolling_change_pct")) if signal is not None else None
+            _as_float(signal.get("rolling_change_pct")) if signal and signal.get("status") == "ok" else None
         )
+        if not holding.get("is_dry_powder"):
+            holding["intelligence"] = _asset_intelligence(holding, signal, now_ms)
 
 
 def _derive_owner_positions(
