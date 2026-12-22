@@ -33,6 +33,7 @@ Daily overview deltas use UTC midnight. `NEXT_PUBLIC_DISPLAY_TIMEZONE` changes o
 
 - `/login` exchanges credentials for a temporary server-side session in an `HttpOnly` cookie.
 - `AuthGate` verifies the active server session before rendering operator pages.
+- If a protected API request gets a `401`, or a live feed closes because the session expired, the operator view is hidden and replaced by `/login`.
 - `Step Out` revokes the session; passwords are never stored in browser storage or WebSocket URLs.
 - Office/Ledger prefer WebSocket updates and fall back to polling.
 - Treasury refreshes its DB-backed projection periodically and after mutations.

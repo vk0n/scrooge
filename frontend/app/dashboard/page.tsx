@@ -6,7 +6,7 @@ import Link from "next/link";
 import { sendInstruction, type CommandStatus, type ControlAction, type ControlEndpoint } from "../../lib/office-instructions";
 import AuthGate from "../../components/AuthGate";
 import { useConfirmation, type Decision } from "../../components/Confirmation";
-import { buildWebSocketUrl, fetchApi } from "../../lib/api";
+import { buildWebSocketUrl, fetchApi, handleWebSocketAuthClose } from "../../lib/api";
 import { Parchment } from "../../components/Parchment";
 import { buildContractParagraphs, type EditableConfig } from "../../lib/contract";
 import { formatDateTimeEu, parseTimestampMs } from "../../lib/datetime";
@@ -1248,12 +1248,11 @@ function DashboardContent(): JSX.Element {
           // Ignore malformed WS payloads and keep fallback polling active.
         }
       };
-      socket.onclose = () => {
+      socket.onclose = ({ code }) => {
+        if (closedByUser || handleWebSocketAuthClose(code)) return;
         setWsConnected(false);
-        if (!closedByUser) {
-          setWsFallbackActive(true);
-          reconnectTimer = window.setTimeout(connect, WS_RECONNECT_MS);
-        }
+        setWsFallbackActive(true);
+        reconnectTimer = window.setTimeout(connect, WS_RECONNECT_MS);
       };
       socket.onerror = () => {
         setWsConnected(false);

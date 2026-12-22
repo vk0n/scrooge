@@ -3594,17 +3594,17 @@ export default function TreasuryPage(): JSX.Element {
             >
               <span className="treasury-summary-label">Vault Reserve</span>
               <strong className="treasury-reserve-total">{formatCurrency(reserveWithFuel)}</strong>
-              <span className="treasury-summary-card-footer treasury-reserve-breakdown">
+              <span className="treasury-summary-card-footer treasury-summary-double-footer treasury-reserve-breakdown">
                 <span className="treasury-reserve-cash-row">
-                  <small>Available</small>
+                  <small><abbr title="Available">Avail.</abbr></small>
                   <strong>{formatCurrency(summary?.vault_reserve_available ?? 0)}</strong>
                 </span>
                 <span className="treasury-reserve-cash-row">
-                  <small>Committed</small>
+                  <small><abbr title="Committed">Comm.</abbr></small>
                   <strong>{formatCurrency(summary?.vault_reserve_committed ?? 0)}</strong>
                 </span>
                 <span className="treasury-reserve-fuel-column">
-                  <small>BNB Fuel</small>
+                  <small>Fee Fuel</small>
                   <strong>{formatCurrency(fuelValue)}</strong>
                 </span>
               </span>
@@ -3618,7 +3618,7 @@ export default function TreasuryPage(): JSX.Element {
             >
               <span className="treasury-summary-label">Bargains</span>
               <span className="treasury-bargain-counts">
-                <span>
+                <span className="treasury-bargain-count-row">
                   <strong className="treasury-bargain-count-open">{formatNumber(summary?.open_swing_count ?? 0, 0)}</strong>
                   <small>open</small>
                   <small
@@ -3631,31 +3631,33 @@ export default function TreasuryPage(): JSX.Element {
                     {formatSignedCount(summary?.open_swing_count_day_change)}
                   </small>
                 </span>
-                <span>
-                  <strong>{formatNumber(summary?.closed_swing_count ?? 0, 0)}</strong>
-                  <small>closed</small>
-                  <small
-                    className={signedToneClass(
-                      summary?.closed_swing_count_day_change,
-                      "treasury-bargain-count-change"
-                    )}
-                    title="Closed Bargains change since midnight"
-                  >
-                    {formatSignedCount(summary?.closed_swing_count_day_change)}
-                  </small>
-                </span>
-                <span>
-                  <strong>{formatNumber(summary?.total_swing_count ?? 0, 0)}</strong>
-                  <small>total</small>
-                  <small
-                    className={signedToneClass(
-                      summary?.total_swing_count_day_change,
-                      "treasury-bargain-count-change"
-                    )}
-                    title="Total Bargains change since midnight"
-                  >
-                    {formatSignedCount(summary?.total_swing_count_day_change)}
-                  </small>
+                <span className="treasury-summary-card-footer treasury-summary-double-footer treasury-bargain-count-footer">
+                  <span className="treasury-bargain-count-row">
+                    <strong>{formatNumber(summary?.closed_swing_count ?? 0, 0)}</strong>
+                    <small>closed</small>
+                    <small
+                      className={signedToneClass(
+                        summary?.closed_swing_count_day_change,
+                        "treasury-bargain-count-change"
+                      )}
+                      title="Closed Bargains change since midnight"
+                    >
+                      {formatSignedCount(summary?.closed_swing_count_day_change)}
+                    </small>
+                  </span>
+                  <span className="treasury-bargain-count-row">
+                    <strong>{formatNumber(summary?.total_swing_count ?? 0, 0)}</strong>
+                    <small>total</small>
+                    <small
+                      className={signedToneClass(
+                        summary?.total_swing_count_day_change,
+                        "treasury-bargain-count-change"
+                      )}
+                      title="Total Bargains change since midnight"
+                    >
+                      {formatSignedCount(summary?.total_swing_count_day_change)}
+                    </small>
+                  </span>
                 </span>
               </span>
               <span className="treasury-summary-card-chevron" aria-hidden="true" />

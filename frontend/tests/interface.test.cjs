@@ -4,13 +4,15 @@ const { join } = require("node:path");
 const { test } = require("node:test");
 const ts = require("typescript");
 
-function load(name, imports = {}) {
+function load(name, imports = {}, globals = {}) {
   const source = readFileSync(join(__dirname, "../lib", name + ".ts"), "utf8");
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   });
   const exports = {};
-  new Function("exports", "require", outputText)(exports, key => imports[key]);
+  new Function("exports", "require", ...Object.keys(globals), outputText)(
+    exports, key => imports[key], ...Object.values(globals),
+  );
   return exports;
 }
 
@@ -18,6 +20,47 @@ const { sendInstruction } = load("office-instructions");
 const { vaultReserve } = load("vault-reserve");
 const { confirmedFill, transferMatches } = load("treasury-receipts");
 const receipt = (step, status) => ({ command_id: step, action: step.replaceAll("-", "_"), status });
+
+function apiAt(pathname, status) {
+  const events = [];
+  const navigations = [];
+  const window = {
+    location: { pathname, replace: path => navigations.push(path) },
+    dispatchEvent: event => events.push(event.type),
+  };
+  const fetch = async () => new Response('{"detail":"Unauthorized"}', { status });
+  return { ...load("api", {}, { window, fetch }), events, navigations };
+}
+
+test("protected 401s clear the view and replace it with login once", async () => {
+  const api = apiAt("/treasury", 401);
+  const results = await Promise.allSettled([api.fetchApi("/api/portfolio"), api.fetchApi("/api/auth/session")]);
+  assert.ok(results.every(result => result.status === "rejected" && /API 401/.test(result.reason.message)));
+  assert.deepEqual(api.events, [api.SESSION_EXPIRED_EVENT]);
+  assert.deepEqual(api.navigations, ["/login"]);
+});
+
+test("login errors and transient API failures do not navigate", async () => {
+  for (const [page, endpoint, status] of [
+    ["/login", "/api/auth/session", 401],
+    ["/dashboard", "/api/auth/login", 401],
+    ["/treasury", "/api/portfolio", 503],
+  ]) {
+    const api = apiAt(page, status);
+    await assert.rejects(api.fetchApi(endpoint), new RegExp(`API ${status}`));
+    assert.deepEqual(api.events, []);
+    assert.deepEqual(api.navigations, []);
+  }
+});
+
+test("only an unauthorized WebSocket close redirects to login", () => {
+  const api = apiAt("/logs", 401);
+  assert.equal(api.handleWebSocketAuthClose(1006), false);
+  assert.deepEqual(api.navigations, []);
+  assert.equal(api.handleWebSocketAuthClose(4401), true);
+  assert.deepEqual(api.events, [api.SESSION_EXPIRED_EVENT]);
+  assert.deepEqual(api.navigations, ["/login"]);
+});
 
 test("clause edits preserve unrelated values and review just the changed levels", () => {
   const { clauseDraft, changes } = load("parchment");

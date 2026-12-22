@@ -110,6 +110,13 @@ def _resolve_ledger_limit(raw_value: str | None) -> int:
     return max(1, min(parsed, 100))
 
 
+async def _authorize_stream(websocket: WebSocket) -> bool:
+    if require_ws_auth(websocket):
+        return True
+    await websocket.close(code=4401, reason="Unauthorized")
+    return False
+
+
 async def _stream_status(websocket: WebSocket) -> None:
     await websocket.send_json(
         {
@@ -121,7 +128,7 @@ async def _stream_status(websocket: WebSocket) -> None:
         }
     )
 
-    while True:
+    while await _authorize_stream(websocket):
         now_iso = datetime.now(UTC).isoformat()
         await websocket.send_json(
             {
@@ -161,7 +168,7 @@ async def _stream_ledger(websocket: WebSocket) -> None:
     clock = asyncio.get_running_loop().time
     next_heartbeat = clock() + 25
     interval = max(0.5, WS_PUSH_INTERVAL_SECONDS)
-    while True:
+    while await _authorize_stream(websocket):
         try:
             last_revision, ledger_data = await asyncio.to_thread(_read_live_ledger, scope, limit, last_revision)
         except Exception as exc:  # noqa: BLE001
@@ -176,6 +183,8 @@ async def _stream_ledger(websocket: WebSocket) -> None:
                 "warnings": [str(exc)],
             }
         if ledger_data is not None and ledger_data != last_payload:
+            if not await _authorize_stream(websocket):
+                return
             await websocket.send_json(
                 {
                     "type": "ledger",
@@ -198,8 +207,7 @@ async def _stream_ledger(websocket: WebSocket) -> None:
 
 @router.websocket("/status")
 async def websocket_status(websocket: WebSocket) -> None:
-    if not require_ws_auth(websocket):
-        await websocket.close(code=4401, reason="Unauthorized")
+    if not await _authorize_stream(websocket):
         return
 
     await websocket.accept()
@@ -214,8 +222,7 @@ async def websocket_status(websocket: WebSocket) -> None:
 
 @router.websocket("/ledger")
 async def websocket_ledger(websocket: WebSocket) -> None:
-    if not require_ws_auth(websocket):
-        await websocket.close(code=4401, reason="Unauthorized")
+    if not await _authorize_stream(websocket):
         return
 
     await websocket.accept()

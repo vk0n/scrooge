@@ -144,7 +144,9 @@ class LedgerProjectionTests(unittest.TestCase):
 
         with patch.object(ws, "load_ledger", wraps=ws.load_ledger) as read_page, patch.object(
             ledger_service, "project_portfolio_transactions", wraps=project_portfolio_transactions,
-        ) as recover, patch.object(ws.asyncio, "to_thread", side_effect=run_read_inline):
+        ) as recover, patch.object(ws.asyncio, "to_thread", side_effect=run_read_inline), patch.object(
+            ws, "require_ws_auth", return_value=True,
+        ):
             asyncio.run(ws._stream_ledger(socket))
 
         frames = [call.args[0] for call in socket.send_json.await_args_list]
@@ -161,12 +163,33 @@ class LedgerProjectionTests(unittest.TestCase):
         )
         with patch.object(ws, "_build_status_snapshot", return_value={"symbol": "BTCUSDT"}), patch.object(
             ws.asyncio, "sleep", new_callable=AsyncMock,
+        ), patch.object(
+            ws, "require_ws_auth", return_value=True,
         ), self.assertRaises(ws.WebSocketDisconnect):
             asyncio.run(ws._stream_status(socket))
 
         frames = [call.args[0] for call in socket.send_json.await_args_list]
         self.assertEqual([frame["type"] for frame in frames], ["hello", "status", "status"])
         self.assertEqual(frames[1]["data"], {"symbol": "BTCUSDT"})
+
+    def test_live_streams_close_when_session_is_lost(self) -> None:
+        for route in (ws.websocket_status, ws.websocket_ledger):
+            with self.subTest(route=route.__name__):
+                socket = Mock(
+                    query_params={}, accept=AsyncMock(), close=AsyncMock(),
+                    send_json=AsyncMock(), receive=AsyncMock(side_effect=TimeoutError),
+                )
+                with patch.object(
+                    ws, "require_ws_auth",
+                    side_effect=[True, True, True, False] if route is ws.websocket_ledger else [True, True, False],
+                ), patch.object(ws, "_build_status_snapshot", return_value={}), patch.object(
+                    ws.asyncio, "to_thread", new_callable=AsyncMock, return_value=(1, {"entries": []}),
+                ), patch.object(ws.asyncio, "sleep", new_callable=AsyncMock):
+                    asyncio.run(route(socket))
+
+                socket.accept.assert_awaited_once()
+                socket.close.assert_awaited_once_with(code=4401, reason="Unauthorized")
+                self.assertEqual(socket.send_json.await_count, 2)
 
     def test_portfolio_backfill_is_idempotent_and_formats_spot_fill(self) -> None:
         transaction = append_portfolio_transaction(

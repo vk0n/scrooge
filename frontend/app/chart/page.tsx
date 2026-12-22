@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import AuthGate from "../../components/AuthGate";
-import { buildWebSocketUrl, fetchApi } from "../../lib/api";
+import { buildWebSocketUrl, fetchApi, handleWebSocketAuthClose } from "../../lib/api";
 import {
   constrainChartRange, liveChartRange, mergeChartSeries, panChartRange, visibleRsiRange, zoomChartRange, type ChartRange,
 } from "../../lib/chart-navigation";
@@ -1120,8 +1120,8 @@ function ChartContent(): JSX.Element {
           // Ignore malformed WS payloads. Polling still refreshes chart data.
         }
       };
-      socket.onclose = () => {
-        if (closedByUser) return;
+      socket.onclose = ({ code }) => {
+        if (closedByUser || handleWebSocketAuthClose(code)) return;
         setWsConnected(false);
         reconnectTimer = window.setTimeout(connect, WS_RECONNECT_MS);
       };

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import AuthGate from "../../components/AuthGate";
-import { buildWebSocketUrl, fetchApi } from "../../lib/api";
+import { buildWebSocketUrl, fetchApi, handleWebSocketAuthClose } from "../../lib/api";
 import { formatDateTimeEu } from "../../lib/datetime";
 
 type LedgerScope = "all" | "trades" | "treasury";
@@ -128,8 +128,8 @@ function LogsContent(): JSX.Element {
           // Keep fallback polling active when a malformed frame arrives.
         }
       };
-      socket.onclose = () => {
-        if (closedByUser) return;
+      socket.onclose = ({ code }) => {
+        if (closedByUser || handleWebSocketAuthClose(code)) return;
         setWsConnected(false);
         reconnectTimer = window.setTimeout(connect, WS_RECONNECT_MS);
       };

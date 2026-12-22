@@ -1,6 +1,8 @@
 "use client";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+export const SESSION_EXPIRED_EVENT = "scrooge:session-expired";
+let redirectingToLogin = false;
 
 type ApiRequestOptions = {
   method?: "GET" | "POST";
@@ -8,6 +10,19 @@ type ApiRequestOptions = {
   body?: unknown;
   signal?: AbortSignal;
 };
+
+function redirectToLogin(): void {
+  if (typeof window === "undefined" || redirectingToLogin || /^\/login\/?$/.test(window.location.pathname)) return;
+  redirectingToLogin = true;
+  window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+  window.location.replace("/login");
+}
+
+export function handleWebSocketAuthClose(code: number): boolean {
+  if (code !== 4401) return false;
+  redirectToLogin();
+  return true;
+}
 
 export async function fetchApi<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
   const hasBody = options.body !== undefined;
@@ -26,6 +41,9 @@ export async function fetchApi<T>(path: string, options: ApiRequestOptions = {})
   });
 
   if (!response.ok) {
+    if (response.status === 401 && path.split("?")[0] !== "/api/auth/login") {
+      redirectToLogin();
+    }
     const detail = await response.text();
     throw new Error(`API ${response.status}: ${detail}`);
   }
