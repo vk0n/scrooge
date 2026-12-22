@@ -86,9 +86,9 @@ The two parchment endpoints return scoped YAML and a shared configuration
 `raw_text` to validate without writing. Submit the reviewed `raw_text` with
 `preview: false` and the same revision to save. A stale revision returns 409.
 Changes create a backup and report `restart_required`. Treasury Rules replace
-only the `treasury` subtree. A separate restart resumes Futures trading and
-reloads both sections. The runtime reports its loaded revision in the command
-result.
+only the `treasury` subtree. A separate restart reloads both sections without
+changing whether Futures trading is paused. The runtime reports its loaded
+revision in the command result.
 
 ### Office / Futures Control
 

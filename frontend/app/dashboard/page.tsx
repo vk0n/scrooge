@@ -1877,7 +1877,7 @@ function DashboardContent(): JSX.Element {
                       void runControlAction("close-position", {
                         decision: {
                           title: "Close This Trade", action: "Request Close", danger: true,
-                          message: "I'll request a close without changing whether new trades are allowed.",
+                          message: "I'll request to close this position.",
                           details: positionDetails
                         }
                       })

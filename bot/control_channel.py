@@ -295,7 +295,7 @@ def process_pending_commands(
                     )
             elif action == "restart":
                 restart_requested = True
-                message = "Trading restart requested. Config reload scheduled."
+                message = "Config reload requested."
                 save_state_fn(state)
                 emit_event(
                     code="bot_restarted",

@@ -3594,21 +3594,19 @@ export default function TreasuryPage(): JSX.Element {
             >
               <span className="treasury-summary-label">Vault Reserve</span>
               <strong className="treasury-reserve-total">{formatCurrency(reserveWithFuel)}</strong>
-              <span className="treasury-reserve-breakdown">
-                <span>
+              <span className="treasury-summary-card-footer treasury-reserve-breakdown">
+                <span className="treasury-reserve-cash-row">
                   <small>Available</small>
                   <strong>{formatCurrency(summary?.vault_reserve_available ?? 0)}</strong>
                 </span>
-                <span>
+                <span className="treasury-reserve-cash-row">
                   <small>Committed</small>
                   <strong>{formatCurrency(summary?.vault_reserve_committed ?? 0)}</strong>
                 </span>
-                {fuelValue > 0 ? (
-                  <span>
-                    <small>BNB Fuel</small>
-                    <strong>{formatCurrency(fuelValue)}</strong>
-                  </span>
-                ) : null}
+                <span className="treasury-reserve-fuel-column">
+                  <small>BNB Fuel</small>
+                  <strong>{formatCurrency(fuelValue)}</strong>
+                </span>
               </span>
             </button>
             <button

@@ -187,7 +187,7 @@ def _render_ui_message(code: str, context: dict[str, Any]) -> str:
         return "I have closed the office and suspended trading for now."
 
     if code == "bot_restarted":
-        return "I have reopened for business and refreshed my standing orders."
+        return "I've been asked to reload my rules."
 
     if code == "manual_trade_suggested":
         action = "buy" if side == "long" else "sell"

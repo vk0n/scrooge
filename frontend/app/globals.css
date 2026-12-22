@@ -2614,19 +2614,32 @@ button.treasury-summary-card-reserve:focus-visible {
 
 .treasury-reserve-breakdown {
   display: grid;
-  gap: 0.12rem;
-  width: 100%;
-  border-top: 1px solid rgba(87, 103, 127, 0.24);
-  margin-top: auto;
-  padding-top: 0.28rem;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: repeat(2, auto);
+  align-items: stretch;
+  gap: 0.1rem 0.6rem;
+  min-height: 0;
+  line-height: 1.22;
 }
 
-.treasury-reserve-breakdown > span {
+.treasury-reserve-cash-row {
   display: flex;
+  grid-column: 1;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 0.4rem;
-  min-width: 0;
+  gap: 0 0.3rem;
+}
+
+.treasury-reserve-fuel-column {
+  display: flex;
+  grid-area: 1 / 2 / -1;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-end;
+  border-left: 1px solid rgba(87, 103, 127, 0.24);
+  padding-left: 0.6rem;
+  white-space: nowrap;
 }
 
 .treasury-reserve-breakdown small {
@@ -7289,13 +7302,23 @@ body.logs-page-active .logs-page-panel .log-box {
 
   .treasury-gain-rate small,
   .treasury-total-invested small,
-  .treasury-summary-breakdown small {
+  .treasury-summary-breakdown small,
+  .treasury-reserve-breakdown small {
     font-size: 0.58rem;
   }
 
   .treasury-summary-card .treasury-total-invested strong,
-  .treasury-summary-card .treasury-summary-breakdown strong {
+  .treasury-summary-card .treasury-summary-breakdown strong,
+  .treasury-summary-card .treasury-reserve-breakdown strong {
     font-size: 0.66rem;
+  }
+
+  .treasury-reserve-breakdown {
+    column-gap: 0.28rem;
+  }
+
+  .treasury-reserve-fuel-column {
+    padding-left: 0.28rem;
   }
 
   .treasury-summary-card .treasury-composition-values strong {

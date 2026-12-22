@@ -103,3 +103,26 @@ class ReloadTests(unittest.TestCase):
             final = status.call_args.args[2]
             self.assertEqual(final["status"], "completed" if revision else "failed")
             self.assertEqual(final["result"]["revision"], revision)
+
+    @patch.object(control_channel, "emit_event")
+    @patch.object(control_channel, "_update_status")
+    def test_reload_preserves_futures_trading_state(self, status, _event):
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                client = Mock()
+                client.lpop.side_effect = [json.dumps({"id": "reload", "action": "restart"}), None]
+                pending = []
+                initial_state = {"trading_enabled": enabled}
+                save = Mock()
+                state, restart = control_channel.process_pending_commands(
+                    client, dict(initial_state), save, pending_restarts=pending,
+                )
+                self.assertTrue(restart)
+                self.assertEqual(state, initial_state)
+                self.assertTrue(save.called)
+                for call in save.call_args_list:
+                    self.assertIs(call.args[0]["trading_enabled"], enabled)
+                self.assertIs(status.call_args.args[2]["trading_status"]["trading_enabled"], enabled)
+                control_channel.report_config_reload(client, pending, "loaded")
+                self.assertEqual(status.call_args.args[2]["status"], "completed")
+                self.assertEqual(state, initial_state)

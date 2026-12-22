@@ -79,7 +79,7 @@ export function Parchment<T extends object>({ scope, children, disabled = false 
         message: (details.length ? (treasury
           ? "I'll change only Treasury rules. Open Bargains will be reassessed."
           : "I'll change only the Futures contract.") : "I'll reload the saved file.") +
-          " Restart reloads both sections and resumes Futures trading, even if paused.",
+          " Reloading won't pause or resume Futures trading.",
         details, danger: true
       });
       if (!accepted) return;
