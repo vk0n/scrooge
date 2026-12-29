@@ -9,7 +9,7 @@ import yaml
 
 from core.spot_progression import ProgressiveSwingConfig
 from core.spot_signal import SpotSignalConfig
-from core.spot_waiter_cleanup import WaiterCleanupConfig, waiter_cleanup_config_from_mapping
+from core.spot_waiter_cleanup import WaiterCleanupConfig, disabled_cleanup, waiter_cleanup_config_from_mapping
 
 
 VALID_OBJECTIVES = {None, "accumulate_cash", "accumulate_asset"}
@@ -111,7 +111,7 @@ class SpotBacktestScenario:
     progression: ProgressiveSwingConfig
     data_cache_dir: Path
     output_dir: Path
-    waiter_cleanup: WaiterCleanupConfig = field(default_factory=WaiterCleanupConfig)
+    waiter_cleanup: WaiterCleanupConfig = field(default_factory=disabled_cleanup)
     near_floor_pct: float = 1.0
     strong_cash_utilization_pct: float = 80.0
     free_cash_retention_pct: float = 0.0
@@ -313,16 +313,18 @@ def load_spot_backtest_scenario(
             force_close_at_end=bool(execution_payload.get("force_close_at_end", False)),
         ),
         signal=SpotSignalConfig(
-            levels_pct=levels_pct_override or tuple(signal_payload.get("levels_pct", (5, 8, 12, 18))),
+            levels_pct=levels_pct_override or tuple(signal_payload.get("levels_pct", (2, 3, 4, 5))),
             base_tranches_pct=tuple(signal_payload.get("base_tranches_pct", (10, 20, 30, 40))),
             accumulation_levels_pct=(
                 tuple(signal_payload["accumulation_levels_pct"])
                 if signal_payload.get("accumulation_levels_pct") is not None
+                else (10, 15, 20, 30) if not signal_payload and not levels_pct_override
                 else None
             ),
             accumulation_tranches_pct=(
                 tuple(signal_payload["accumulation_tranches_pct"])
                 if signal_payload.get("accumulation_tranches_pct") is not None
+                else (1, 3, 5, 10) if not signal_payload and not levels_pct_override
                 else None
             ),
             accumulation_cooldown_hours=float(
@@ -343,7 +345,7 @@ def load_spot_backtest_scenario(
         ),
         progression=ProgressiveSwingConfig(
             close_profit_pct=(
-                float(progression_payload.get("close_profit_pct", 3))
+                float(progression_payload.get("close_profit_pct", 10))
                 if close_profit_pct_override is None
                 else float(close_profit_pct_override)
             ),
@@ -355,7 +357,8 @@ def load_spot_backtest_scenario(
         ),
         data_cache_dir=cache_path,
         output_dir=output_path,
-        waiter_cleanup=waiter_cleanup_config_from_mapping(waiter_cleanup_payload),
+        waiter_cleanup=(waiter_cleanup_config_from_mapping(waiter_cleanup_payload)
+                        if waiter_cleanup_payload else disabled_cleanup()),
         near_floor_pct=_number(payload.get("near_floor_pct", 1), field_name="near_floor_pct", minimum=0),
         strong_cash_utilization_pct=_number(
             payload.get("strong_cash_utilization_pct", 80),
@@ -372,6 +375,8 @@ def load_spot_backtest_scenario(
 
 def scenario_as_dict(scenario: SpotBacktestScenario) -> dict[str, Any]:
     payload = asdict(scenario)
+    # Prevent sweeps from resuming a fixed-tranche run under the new strategy.
+    payload["sell_strategy_revision"] = 3
     payload["start"] = scenario.start.isoformat()
     payload["end"] = scenario.end.isoformat()
     payload["data_cache_dir"] = str(scenario.data_cache_dir)
@@ -476,7 +481,7 @@ def export_current_treasury_scenario(
             "execution": {"fee_rate": 0.001, "slippage_bps": 5, "force_close_at_end": False},
             "strategy": {
                 "signal": {
-                    "levels_pct": [5, 8, 12, 18],
+                    "levels_pct": [2, 3, 4, 5],
                     "base_tranches_pct": [10, 20, 30, 40],
                     "accumulation_levels_pct": [10, 15, 20, 30],
                     "accumulation_tranches_pct": [1, 3, 5, 10],
@@ -487,29 +492,10 @@ def export_current_treasury_scenario(
                     "accumulation_rearm_confirmation_hours": 12,
                 },
                 "progression": {
-                    "close_profit_pct": 3,
+                    "close_profit_pct": 10,
                     "estimated_fee_rate": 0.001,
                     "campaign_capacity_pct": 50,
                     "full_deploy_threshold_pct": 25,
-                },
-                "waiter_cleanup": {
-                    "enabled": True,
-                    "max_open_bargains_per_asset": 7,
-                    "deep_loss": {
-                        "min_age_days": 7,
-                        "unrealized_pnl_pct": -45,
-                        "required_reverse_level": 3,
-                    },
-                    "aging": [
-                        {"min_age_days": 30, "required_reverse_level": 3},
-                        {"min_age_days": 60, "required_reverse_level": 2},
-                        {"min_age_days": 90, "required_reverse_level": 1},
-                    ],
-                    "capacity_cleanup": {
-                        "enabled": True,
-                        "min_age_days": 30,
-                        "required_reverse_level": 1,
-                    },
                 },
             },
             "data_cache_dir": "../data/spot_backtest",

@@ -95,6 +95,28 @@ def _ratio_to_percent(numerator: Any, denominator: Any) -> float | None:
     return (left / right) * 100.0
 
 
+def resolve_daily_market(config, state, price, balance):
+    from core.futures_regime import daily_outlook, margin_limited_quantity
+    if config.get("strategy_mode") != "realtime" or str(config.get("symbol")).upper() != "BTCUSDT":
+        return None
+    day = int(datetime.now(UTC).timestamp()) // 86400
+    record = state.get("daily_market") or {}
+    votes = record.get("directions") if record.get("day") == day else None
+    market = dict(daily_outlook(votes), day=day)
+    leverage = _maybe_float(config.get("leverage"))
+    if price and price > 0 and leverage and leverage > 0:
+        base = _maybe_float(config.get("qty"))
+        if base is None and config.get("use_full_balance") and balance:
+            base = balance * leverage / price
+        if base and base > 0 and balance is not None:
+            # Office has the wallet snapshot; live execution rechecks exchange availableBalance.
+            base = margin_limited_quantity(base, balance, leverage, price)
+            for side in ("long", "short"):
+                estimate = base * market[side]["manual_pct"] / 100
+                market[side].update(estimated_size=estimate, estimated_margin=estimate * price / leverage)
+    return market
+
+
 def load_state() -> tuple[dict[str, Any], list[str]]:
     warnings: list[str] = []
     try:
@@ -380,6 +402,8 @@ def resolve_open_trade_info(
         "trail_max": _maybe_float(position.get("trail_max")),
         "trail_min": _maybe_float(position.get("trail_min")),
         "entry_time": entry_time,
+        **({"entry_market":position["entry_market"], "trigger":position.get("trigger")}
+           if position.get("entry_market") else {}),
         "unrealized_pnl": unrealized_pnl,
         "unrealized_pnl_pct": unrealized_pnl_pct,
         "position_notional": position_notional,

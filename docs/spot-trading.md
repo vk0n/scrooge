@@ -19,18 +19,15 @@ Portfolio entries and exchange balances answer different questions. Settled Trea
 | --- | --- |
 | Market bell | inspect each managed Spot market every `60s` |
 | Bargain signal ladder | L1-L4 at absolute rolling moves of `2% / 3% / 4% / 5%` |
-| Accumulation BUY ladder | L1-L4 at rolling drops of `4% / 6% / 8% / 12%` |
-| Cash campaign stakes | `10% / 20% / 30% / 40%` of frozen campaign capacity |
+| Accumulation BUY ladder | L1-L4 at rolling drops of `10% / 15% / 20% / 30%` |
+| SELL base stakes | `10% / 20% / 30% / 40%` of frozen campaign capacity before daily sizing |
 | Asset campaign stakes | `1% / 3% / 5% / 10%` of Spendable Vault Reserve |
-| Bargain Goal | close at a `5%` gross favorable move from the Bargain basis |
+| Initial Goal | `5%` gross favorable move for fourteen full days from the sale |
 | Campaign capacity | freeze `50%` of current custody-sellable Binance inventory |
 | Full deployment | freeze all remaining custody-sellable inventory when at most `25%` of policy allowance remains |
-| Waiter limit | at most `10` open Bargains per asset |
-| Deep-loss relief | age `15d`, unrealized PnL at or below `-25%`, L1 reverse signal |
-| Aging relief | age `30d` needs L3, `60d` needs L2, `90d` needs L1 |
-| Capacity relief | enabled for Bargains aged at least `30d` |
+| Bargain capacity | pause new sales at five open Bargains when BTC trend and asset direction are both Up; otherwise use sellable inventory |
 
-The baseline belongs in the required `treasury` YAML subtree. `GET/POST /api/config/treasury-rules` reads and replaces only that subtree after strict validation. A config write reports that restart is required; it does not silently hot-swap a running strategy.
+The baseline belongs in the required `treasury` YAML subtree. `GET/POST /api/config/treasury-rules` reads and replaces only that subtree after strict validation. A config write requires a bot configuration reload. The live loader validates legacy `waiter_cleanup` settings and discards them. Deep Loss, Aging and Capacity Cleanup do not trigger live exits. The five-Bargain limit uses BTC EMA50 and asset directional ADX14; it never closes an existing Bargain.
 
 ## Signal, Bargain Campaigns, And Accumulation Rearm
 
@@ -40,7 +37,23 @@ The signal is the percentage move from an approximately 24-hour-old reference pr
 - A positive qualifying move uses the Bargain ladder and is a `SELL` opportunity.
 - A negative qualifying move uses the Bargain ladder and is a `BUY` campaign signal for every policy.
 - Reserve accumulation independently uses `accumulation_levels_pct` on negative rolling moves and does not replace or consume Bargain campaign levels.
-- Treasury does not use the Futures Bollinger Bands, RSI, EMA, or ATR indicators.
+- Treasury calculates its own daily sizing from Binance Spot prices.
+
+### Daily SELL sizing
+
+BTC EMA50 supplies the global trend. ER20, directional ADX14 and RV20 are
+local to the asset. Spot has no combined Confidence score. Every matching
+rule multiplies the opening tranche, including skipped levels. No extra
+multiplier cap or YAML selection applies.
+
+| Multiplier | Each condition applies independently |
+| --- | --- |
+| ×2 | Asset RV20 > 4%; asset ADX14 in [25, 30]; signed asset ER20 < −0.5; BTC Down / Efficiency Up / ADX Mixed |
+| ×0.5 | Asset RV20 < 4%; BTC close ≥15% above EMA50; asset ADX14 < 15; signed asset ER20 ≥0.5; BTC Up / Efficiency Down / ADX Mixed |
+
+Only the last completed UTC day is eligible. RV20 uses the population standard deviation of 20 daily log returns in percent. Signed ER20 divides net price movement by absolute travel. BTC direction requires agreement between close vs EMA50 and the five-day EMA slope. Asset Efficiency needs |ER20| ≥0.3; ADX direction needs ADX14 ≥25 and follows DI. Other valid directions are Mixed. Missing inputs skip the affected rules, including during background refresh at startup. No stale values carry forward.
+
+After a SELL passes preflight, include any remaining immediately sellable inventory too small for its own valid opening and Goal buyback, subject to campaign capacity, quantity steps and exchange checks. A subminimum initial order stays deferred. This sizing only affects sales.
 
 Each asset has a durable directional Bargain campaign. Repeated polls at an already-consumed Bargain level do not act again. Reaching a new level applies the cumulative allocation for every newly crossed level without creating synthetic intermediate actions. `HOLD` preserves campaign state, while an actionable opposite direction starts a new campaign.
 
@@ -56,15 +69,15 @@ Every non-USDT policy has one of two objectives:
 
 ### Accumulate Cash
 
-A SELL opportunity opens a Bargain by selling inventory. Its close buys back as much exchange-valid inventory as the Bargain's committed proceeds and any explicitly permitted reserve can fund. Net positive quote gain remains in Treasury cash; the configured share of eligible gain is credited to Protected Cash.
+A SELL opportunity opens a Bargain by selling inventory. Its automatic buyback uses its own committed proceeds to restore the sold quantity and repair any existing deficit for this asset. Net positive quote gain remains in Treasury cash; the configured share of eligible gain is credited to Protected Cash.
 
 An otherwise unused BUY signal advances the campaign but does not open a BUY-origin Bargain.
 
 ### Accumulate Asset
 
-A SELL opportunity also opens a SELL-origin Bargain. Its close reinvests proceeds into the asset. Positive finalized asset gain is measured in asset units and increases Target Holding exactly once.
+A sale opens a Bargain. Its close reinvests proceeds into the asset. Net asset gains first repair inventory deficits. Only the surplus increases Target Holding.
 
-An otherwise unused BUY signal may perform standalone accumulation using only Spendable Vault Reserve. The confirmed net asset acquired increases Target Holding exactly once.
+An otherwise unused BUY signal may perform standalone accumulation using only Spendable Vault Reserve. Each confirmed fill repairs any deficit before raising Target.
 
 Changing a policy objective updates every open Bargain for that asset. Closed Bargains retain their historical objective and economics.
 
@@ -74,17 +87,29 @@ Every Bargain is valued from its own weighted opening execution price. The Barga
 
 For `accumulate_cash`, ignoring fees, the favorable percentage move and quote PnL percentage are equivalent relative to opening notional. For `accumulate_asset`, dollar mark-to-market may be shown while open, but finalized economic gain is denominated in the asset and its percentage is relative to the Bargain's opening quantity/basis.
 
-Profitable closes run before cleanup and new exposure. A terminal close does not leave an untradeable dust tail: restored inventory and any remaining deficit are finalized in the same lifecycle.
+Buybacks run before new exposure. A terminal close finalizes restored inventory and any remaining deficit together.
 
-## Waiter Cleanup
+## Adaptive Goal and peak buyback
 
-Cleanup gives old, deeply losing, or capacity-blocking Bargains a controlled reverse-signal exit. It does not bypass the normal executor or accounting path.
+After fourteen full days, deduct one percentage point immediately and again every week. Increase the weekly deduction by one point after each eight deductions. Add the latest closed daily market adjustment once: each of BTC trend, asset efficiency and asset direction contributes −1 point for Up, 0 for Mixed or +1 for Down. Cap the result at the initial Goal. Missing direction data pauses adaptive evaluation.
 
-The action order for one asset is deterministic:
+`Goal = min(Initial Goal, Initial Goal − cumulative deductions + current adjustment)`.
+There is no lower bound. The first eight deductions (days 14–63) are one
+point each; days 70–119 deduct two points each week. The daily adjustment
+replaces the previous one. New Bargains retain the Initial Goal captured at
+opening. Legacy Bargains without it use the active setting on first observation.
 
-1. Close Bargains that reached Bargain Goal.
-2. Close every eligible waiter or capacity-relief Bargain, oldest first.
-3. Execute the current campaign level opening or standalone accumulation.
+Reaching a nonnegative Goal allows a direct buyback. Reaching a negative Goal arms the Bargain unless the initial profitable price has already been reached. Once armed, both Goals cease to apply. Persist the highest observed minute close and buy at or below that peak times `(1 − RV20/100)`. Missing volatility pauses Armed execution. The peak has no expiry.
+
+After an interruption, replay closed minutes from the saved observation, starting
+no earlier than the first adaptive minute. Use the readings effective on each
+UTC day. Process up to 1,000 minutes per asset per cycle and persist progress.
+An incomplete page is retried. A recovering Bargain cannot buy back until its
+observation reaches the latest closed minute and the current price also qualifies.
+Legacy Bargains without an observation retain their actual age and start tracking
+from the first available live close.
+
+Automatic buybacks use only the Bargain’s remaining net sale proceeds, including estimated fees. Fill-or-kill limits enforce the budget. Manual closes retain separate funding authorization. Cash assets use surplus proceeds to repair their own missing coins before keeping cash.
 
 The runtime refreshes balances, reserve, Swing state, and campaign state after every terminal fill. A retryable, non-terminal, or uncertain order stops the batch rather than risking duplicate spend.
 
@@ -98,8 +123,7 @@ Minimum Holding protects a percentage of Target from automatic SELL campaigns. T
 
 Target changes are intentional and durable:
 
-- a standalone strategy accumulation increases Target by net acquired asset;
-- a profitable `accumulate_asset` Bargain increases Target by finalized net asset gain;
+- standalone accumulation and profitable asset Bargains increase Target only by net asset gains remaining after recovery;
 - a manual Binance BUY increases Target by net received asset;
 - a manual Binance SELL decreases Target by the total asset debit;
 - deposits, withdrawals, and custody transfers do not rewrite Target;
@@ -135,7 +159,17 @@ An asset's Total Gain is the mark of its current Stack plus settled net sale pro
 
 Effective Cost measures recovery of the Target's basis per coin and is not a cost basis for the Gain Composition. It replays settled Bargains and Target changes in order. Closed cash gains reduce basis, asset gains can grow Target, and losses increase basis by the net cash spent or any inventory shortfall valued at settlement. A manual sell preserves the per-coin cost, while a manual buy averages against the previous Target. Open Bargain executions do not change Effective Cost.
 
-The overview defines `Bargains Total` strictly as Open PnL plus `Bargains 🪙`, `Bargains 💵`, and standalone reserve-accumulation PnL. Manual is realized standalone manual-sale PnL. The displayed HODL component is the remaining baseline result after subtracting Bargains Total and Manual from balance-based Total Gain. This guarantees `HODL + Bargains Total + Manual = Total Gain`; the displayed HODL value is an additive attribution component rather than the independent HODL benchmark. `Bargains 🪙` and `Bargains 💵` are indented details already included in Bargains Total and must not be added a second time. The independent HODL benchmark remains available in the API and marks the current owner-funded baseline quantity at current prices against its owner-funded basis. Standalone owner trades intentionally redefine that benchmark. `Scrooge vs HODL` subtracts both this independent HODL benchmark and realized standalone manual PnL from Total Gain. The timeline plots daily snapshots recorded with that definition. For older snapshots it reconstructs the comparison from the ledger as of each snapshot and its saved market values, leaving a gap when those records do not reconcile. This comparison never changes accounting balances.
+**Gain Composition** shows Holdings+Fees, Manual and Bargains. Holdings+Fees
+deducts tracked fuel cost from `holdings_pnl`. The four Bargain components
+above are included in the Bargains total; adding them again would double-count
+the result.
+
+The independent HODL benchmark marks the owner-funded baseline at current
+prices against its basis. Standalone owner trades redefine that benchmark.
+`Scrooge vs HODL = Total Gain − HODL gain − realized manual gain + tracked manual fuel fees`.
+The timeline uses daily snapshots and reconstructs older comparisons from the
+ledger and saved market values where they reconcile. Missing comparisons leave
+gaps. This calculation never changes accounting balances.
 
 ## Custody
 
@@ -147,7 +181,12 @@ The overview defines `Bargains Total` strictly as Open PnL plus `Bargains 🪙`,
 
 ## Execution Safety
 
-Real Spot execution is disabled unless `SCROOGE_SPOT_EXECUTION_ENABLED=1` is set for both API and bot. Manual execution follows preview, explicit `CONFIRM_SPOT_ORDER`, runtime delivery, fresh-state revalidation, Binance quantization, idempotent submission, confirmed fill settlement, and Ledger recording.
+Set `SCROOGE_SPOT_EXECUTION_ENABLED=0` on the **bot** to disable automatic
+Spot orders and on the API to disable manual execution requests. An Office
+pause leaves Spot running. Manual execution requires both services enabled
+and follows preview, explicit `CONFIRM_SPOT_ORDER`, runtime delivery, fresh-state
+revalidation, Binance quantization, idempotent submission, confirmed fill
+settlement, and Ledger recording.
 
 The executor owns `stepSize`, `tickSize`, `minQty`, `maxQty`, and notional validation. It rounds quantities down immediately before submission and rechecks available balances and policy protection. Strategy openings also require the projected target close to remain exchange-valid.
 

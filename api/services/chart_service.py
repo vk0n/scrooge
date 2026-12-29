@@ -837,6 +837,7 @@ def _build_markers(state: dict[str, Any], range_start_ms: int | None, range_end_
                 {
                     "time": _iso_from_ts_ms(entry_time_ms),
                     "price": entry_price,
+                    **({"entry_market":item["entry_market"]} if item.get("entry_market") else {}),
                     "side": side,
                 }
             )

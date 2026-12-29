@@ -41,12 +41,14 @@ from core.spot_fills import execution_summary as _execution_summary
 from core.spot_fills import finite_float as _as_float
 from core.spot_execution_rules import (
     as_decimal,
+    cleanup_buy_limit,
     format_decimal as _format_decimal,
     validate_strategy_order_candidate as _validate_strategy_candidate,
 )
 from core.spot_progression import ProgressiveSwingConfig
 from core.spot_swing import calculate_sell_origin_committed_quote, calculate_swing_economics
-from core.treasury_ledger import project_portfolio_transaction
+from core.spot_waiter_cleanup import is_cleanup_reason
+from core.spot_ledger import project_portfolio_transaction
 
 
 class SpotOrderUncertainError(RuntimeError):
@@ -127,8 +129,8 @@ class SpotOrderExecutor:
         trading_objective: str,
         minimum_opening_price_exclusive: float | None = None,
         maximum_opening_price_exclusive: float | None = None,
-    ) -> None:
-        """Reject deterministic exchange-filter failures before intent persistence."""
+    ) -> dict[str, Any]:
+        """Return the verified filters after the original candidate passes preflight."""
         asset = str(asset_symbol or "").strip().upper()
         quote = str(quote_symbol or "").strip().upper()
         symbol = f"{asset}{quote}"
@@ -158,6 +160,7 @@ class SpotOrderExecutor:
             )
         except ValueError as exc:
             raise SpotOrderValidationError(str(exc)) from exc
+        return symbol_info
 
     def _refresh_account(self) -> dict[str, Any]:
         account = self.client.get_account(recvWindow=5000)
@@ -391,13 +394,26 @@ class SpotOrderExecutor:
                     list_spot_swing_executions(swing["swing_id"], path=self.db_path),
                 )
                 reason = request.get("reason") if isinstance(request.get("reason"), dict) else {}
-                if (
-                    intent["source"] == "strategy"
-                    and swing.get("trading_objective") == "accumulate_asset"
-                    and reason.get("close_reason") == "profit_target"
-                ):
+                committed = calculate_sell_origin_committed_quote(swing, economics)
+                if intent["source"] == "strategy" and (reason.get("buyback") or is_cleanup_reason(reason.get("close_reason"))):
+                    snapshot = reason.get("buyback")
+                    if snapshot:
+                        from core.spot_buyback import execution_trigger
+                        trigger = execution_trigger(snapshot, economics["weighted_opening_price"])
+                        if trigger is None or snapshot != swing["reference_state"].get("buyback") or market_price > trigger:
+                            raise ValueError("Buyback conditions changed before execution.")
+                    quantity, limit_price = cleanup_buy_limit(
+                        symbol_info, quantity, committed, estimated_fee_rate, market_price
+                    )
+                    if snapshot and float(limit_price) > trigger:
+                        limit_price = Decimal(str(market_price))
+                    required_quote = float(quantity * limit_price) * (1 + estimated_fee_rate)
+                    if required_quote > quote_free + 1e-8:
+                        raise ValueError("Buyback exceeds Binance free USDT.")
                     nonprotected_budget = 0.0
-                nonprotected_budget += calculate_sell_origin_committed_quote(swing, economics)
+                elif intent["source"] == "strategy":
+                    nonprotected_budget = 0.0
+                nonprotected_budget += committed
                 close_budget = nonprotected_budget + (
                     retained_reserve if intent["source"] == "manual" and use_protected_cash else 0.0
                 )

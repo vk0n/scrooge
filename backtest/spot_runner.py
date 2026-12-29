@@ -9,7 +9,7 @@ from threading import RLock
 
 from tqdm import tqdm
 
-from backtest.spot_engine import SpotPortfolioBacktester
+from backtest.spot_engine import SpotPortfolioBacktester, equal_weight_start
 from backtest.spot_market_data import BinanceSpotHistoricalAdapter
 from backtest.spot_reporting import write_spot_backtest_artifacts
 from backtest.spot_scenario import export_current_treasury_scenario, load_spot_backtest_scenario
@@ -157,10 +157,12 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--end", help="Override scenario end in ISO-8601 UTC.")
     parser.add_argument("--preset", choices=("6m", "1y"), help="Derive start relative to the chosen end.")
     parser.add_argument("--output", help="Override artifact output directory.")
+    parser.add_argument("--per-asset-usdt", type=float,
+                        help="Set each opening holding and Target by USDT value; start with zero cash.")
     parser.add_argument(
         "--close-profit-pct",
         type=float,
-        help="Override Bargain Goal: the gross favorable price move required to close.",
+        help="Override the initial Bargain Goal, in percentage points.",
     )
     parser.add_argument(
         "--levels-pct",
@@ -175,7 +177,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--disable-cleanup",
         action="store_true",
-        help="Disable waiter cleanup for a diagnostic control replay.",
+        help="Use the current buyback strategy even if the scenario explicitly enables historical Cleanup.",
     )
     parser.add_argument("--export-current", metavar="PATH", help="Export current Treasury into a reviewable scenario.")
     parser.add_argument("--name", default="current-treasury-counterfactual", help="Exported scenario name.")
@@ -232,6 +234,8 @@ def main(argv: list[str] | None = None) -> int:
             scenario,
             waiter_cleanup=replace(scenario.waiter_cleanup, enabled=False),
         )
+    if args.per_asset_usdt is None and not (scenario.starting_usdt or any(a.quantity for a in scenario.assets)):
+        raise SystemExit("Set Spot holdings or use --per-asset-usdt.")
     output_dir = _resolve_output(scenario.output_dir)
     adapter = BinanceSpotHistoricalAdapter(scenario.data_cache_dir)
     print("Loading Spot market data...", file=sys.stderr, flush=True)
@@ -244,6 +248,8 @@ def main(argv: list[str] | None = None) -> int:
         )
     finally:
         market_progress.close()
+    if args.per_asset_usdt is not None:
+        scenario = equal_weight_start(scenario, dataset, args.per_asset_usdt)
     print("Replaying Spot strategy...", file=sys.stderr, flush=True)
     progress = SpotReplayProgress(asset_count=len(scenario.asset_order))
     result = SpotPortfolioBacktester(scenario, dataset).run(progress=progress)

@@ -1,19 +1,24 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 import hashlib
+import math
 from typing import Any, Callable
 
 from backtest.spot_market_data import SpotCandle, SpotHistoricalDataset
 from backtest.spot_scenario import SpotBacktestAsset, SpotBacktestScenario
+from core.spot_buyback import DAY, advance, execution_trigger, inventory_settlement, market_reading
 from core.spot_execution_rules import (
+    absorb_sell_dust,
+    cleanup_buy_limit,
     normalize_market_quantity,
     validate_market_notional,
     validate_sell_opening_round_trip,
     validate_strategy_order_candidate,
 )
 from core.spot_policy import calculate_spot_inventory_policy
+from core.spot_regime import size_sell_signal
 from core.spot_progression import initialize_sell_campaign_capacity
 from core.spot_signal import ROLLING_WINDOW_MS, evaluate_rolling_24h_opportunity
 from core.spot_strategy import (
@@ -32,6 +37,8 @@ from core.spot_swing import (
     mark_swing_economics,
 )
 
+from core.spot_waiter_cleanup import is_cleanup_reason
+
 HOUR_MS = 60 * 60 * 1000
 
 
@@ -45,6 +52,17 @@ class SimulatedAssetState:
     known_cost_quantity: float
     known_cost_basis: float
     realized_portfolio_pnl: float = 0.0
+    recovery_gap: float = 0.0
+    recovered_from_trades: float = 0.0
+    recovered_from_accumulation: float = 0.0
+
+    def settle_inventory(self, delta: float, *, accumulation: bool = False) -> float:
+        self.recovery_gap, restored, growth = inventory_settlement(self.recovery_gap, delta)
+        if accumulation:
+            self.recovered_from_accumulation += restored
+        else:
+            self.recovered_from_trades += restored
+        return growth
 
     @classmethod
     def from_scenario(cls, asset: SpotBacktestAsset) -> SimulatedAssetState:
@@ -223,8 +241,29 @@ class _StreamingRiskMetrics:
         }
 
 
+def equal_weight_start(scenario: SpotBacktestScenario, dataset: SpotHistoricalDataset,
+                       per_asset_usdt: float) -> SpotBacktestScenario:
+    """Value starting inventory at the first tradable open; no subsequent rebalance."""
+    if not math.isfinite(per_asset_usdt) or per_asset_usdt <= 0:
+        raise ValueError("Expected a positive allocation per asset.")
+    assets = []
+    at = int(scenario.start.timestamp() * 1000)
+    for asset in scenario.assets:
+        candles = dataset.candles[asset.symbol]
+        index = (at - candles[0].open_time_ms) // dataset.interval_ms if candles else -1
+        if (not 0 <= index < len(candles) or candles[index].open_time_ms != at
+                or at in dataset.unavailable_open_times.get(asset.symbol, ())):
+            raise ValueError(f"Missing opening price for {asset.symbol} at {scenario.start}")
+        price = candles[index].open
+        quantity = per_asset_usdt / price
+        assets.append(replace(asset, quantity=quantity, target_holding=quantity,
+                              binance_quantity=quantity, cold_storage_quantity=0,
+                              unassigned_quantity=0, entry_cost=price))
+    return replace(scenario, starting_usdt=0, assets=tuple(assets))
+
+
 class SpotPortfolioBacktester:
-    """Replay the live Spot strategy over isolated historical Treasury state."""
+    """Replay an isolated historical Treasury scenario."""
 
     def __init__(self, scenario: SpotBacktestScenario, dataset: SpotHistoricalDataset) -> None:
         self.scenario = scenario
@@ -234,6 +273,7 @@ class SpotPortfolioBacktester:
             for asset in scenario.assets
         }
         self.usdt = float(scenario.starting_usdt)
+        self._missing_market = {}
         self.minimum_usdt = self.usdt
         self.maximum_usdt = self.usdt
         self.campaigns: dict[str, dict[str, Any]] = {}
@@ -857,7 +897,7 @@ class SpotPortfolioBacktester:
                 signal,
                 self.assets[symbol].holding(observed_price),
                 campaign,
-                self._active_swing_states(symbol, current_price=observed_price),
+                self._buyback_states(symbol, signal, observed_price),
                 available_quote=available_quote,
                 free_quote_reserve=free_quote_reserve,
                 available_accumulation_quote=available_accumulation_quote,
@@ -896,6 +936,26 @@ class SpotPortfolioBacktester:
                 permanent=permanent,
                 timestamp_ms=timestamp_ms,
             )
+
+    def _buyback_states(self, symbol, signal, price):
+        items = self._active_swing_states(symbol, current_price=price)
+        if "daily_market" not in signal:
+            return items
+        now = signal["current_at_ms"] + 1
+        for item in items:
+            swing = item["swing"]
+            if swing["origin_side"] != "sell":
+                continue
+            ref = swing.setdefault("reference_state", {})
+            opened = swing["executions"][0]["executed_at_ms"]
+            previous = ref.get("buyback")
+            if previous is None or now >= opened + 14 * DAY:
+                ref["buyback"] = advance(
+                    previous, opened, item["economics"]["weighted_opening_price"],
+                    self.scenario.progression.close_profit_pct, signal["daily_market"], now, price,
+                )
+            item.update(buyback=ref["buyback"], gap=self.assets[symbol].recovery_gap)
+        return items
 
     def _remember_close_preflight_rejection(
         self,
@@ -936,6 +996,11 @@ class SpotPortfolioBacktester:
         side = str(decision["side"])
         slippage = self.scenario.execution.slippage_bps / 10_000.0
         price = observed_price * (1.0 + slippage if side == "buy" else 1.0 - slippage)
+        reason = decision.get("reason") or {}
+        if reason.get("buyback"):
+            trigger = execution_trigger(reason["buyback"], reason["weighted_opening_price"])
+            if trigger is None or price > trigger:
+                return "Buyback exceeds its trigger at execution.", False
         self._fit_profit_close_to_execution_price(decision, execution_price=price)
         requested = float(decision["requested_quantity"])
         try:
@@ -943,6 +1008,12 @@ class SpotPortfolioBacktester:
                 self.dataset.symbol_info[symbol],
                 requested,
             )
+            if reason.get("buyback"):
+                requested_quantity, _ = cleanup_buy_limit(
+                    self.dataset.symbol_info[symbol], requested_quantity, available_quote,
+                    self.scenario.execution.fee_rate, price,
+                )
+                decision["requested_quantity"] = float(requested_quantity)
             validate_market_notional(
                 self.dataset.symbol_info[symbol],
                 quantity=requested_quantity,
@@ -981,14 +1052,14 @@ class SpotPortfolioBacktester:
         if (
             decision.get("action_type") != "close"
             or decision.get("side") != "buy"
-            or reason.get("close_reason") != "profit_target"
+            or reason.get("close_reason") not in ("profit_target", "peak_buyback")
         ):
             return
         swing = self.swings.get(str(decision.get("swing_id") or ""))
         if (
             swing is None
             or swing.get("origin_side") != "sell"
-            or swing.get("trading_objective") != "accumulate_asset"
+            or (not reason.get("buyback") and swing.get("trading_objective") != "accumulate_asset")
         ):
             return
         committed_quote = self._swing_committed_quote(swing)
@@ -997,7 +1068,10 @@ class SpotPortfolioBacktester:
             return
         affordable_quantity = committed_quote / quote_per_unit
         planned_quantity = float(decision["requested_quantity"])
-        decision["requested_quantity"] = affordable_quantity
+        decision["requested_quantity"] = (
+            min(affordable_quantity, planned_quantity)
+            if swing["trading_objective"] == "accumulate_cash" else affordable_quantity
+        )
         reason["signal_requested_quantity"] = planned_quantity
         reason["execution_price_quantity"] = float(decision["requested_quantity"])
         reason["execution_quote_budget"] = committed_quote
@@ -1036,11 +1110,20 @@ class SpotPortfolioBacktester:
             "trading_objective": asset.trading_objective,
             "minimum_holding_pct": asset.minimum_holding_pct,
         }
-        return finalize_spot_strategy_signal(
+        signal = finalize_spot_strategy_signal(
             signal,
             policy,
             execution_enabled=True,
         )
+        day = (candle.close_time_ms + 1) // DAY
+        market = self.dataset.daily_market.get(symbol, {}).get(day)
+        if market is None:
+            if day not in self._missing_market:
+                self._missing_market[day] = market_reading({}, {}, day)
+            market = self._missing_market[day]
+        if not self.scenario.waiter_cleanup.enabled:
+            signal["daily_market"] = market
+        return size_sell_signal(signal, math.prod(effect["factor"] for effect in market["effects"]))
 
     def _execute_action(
         self,
@@ -1054,6 +1137,19 @@ class SpotPortfolioBacktester:
         slippage = self.scenario.execution.slippage_bps / 10_000.0
         price = observed_price * (1.0 + slippage if side == "buy" else 1.0 - slippage)
         requested = float(action["requested_quantity"])
+        reason = action.get("reason") or {}
+        if action["action_type"] == "open" and side == "sell" and reason.get("campaign_remaining_quantity") is not None:
+            requested, extra = absorb_sell_dust(
+                self.dataset.symbol_info[symbol], requested,
+                state.immediately_sellable, reason["campaign_remaining_quantity"],
+                market_price=price, trading_objective=state.scenario.trading_objective,
+                close_profit_pct=self.scenario.progression.close_profit_pct,
+                estimated_fee_rate=self.scenario.execution.fee_rate,
+                minimum_opening_price_exclusive=reason.get("minimum_opening_price_exclusive"),
+            )
+            if extra:
+                action["requested_quantity"] = requested
+                reason["absorbed_quote"] = extra * price
         try:
             quantity_decimal, _ = normalize_market_quantity(
                 self.dataset.symbol_info[symbol],
@@ -1151,7 +1247,8 @@ class SpotPortfolioBacktester:
             self.minimum_usdt = min(self.minimum_usdt, self.usdt)
             self.maximum_usdt = max(self.maximum_usdt, self.usdt)
             previous_target = state.target_quantity
-            state.target_quantity += quantity
+            growth = state.settle_inventory(quantity, accumulation=True)
+            state.target_quantity += growth
             self.execution_counter += 1
             execution_id = f"sim-{self.execution_counter:08d}"
             accumulation = {
@@ -1175,7 +1272,7 @@ class SpotPortfolioBacktester:
                 "fee_asset": "USDT",
                 "previous_target_quantity": previous_target,
                 "next_target_quantity": state.target_quantity,
-                "target_growth_quantity": quantity,
+                "target_growth_quantity": growth,
             }
             self.accumulations.append(accumulation)
             self.executions.append(
@@ -1206,7 +1303,7 @@ class SpotPortfolioBacktester:
                     "action_key": action["action_key"],
                     "ratchet_source": "treasury_accumulation",
                     "previous_target_quantity": previous_target,
-                    "applied_gain_quantity": quantity,
+                    "applied_gain_quantity": growth,
                     "next_target_quantity": state.target_quantity,
                 }
             )
@@ -1366,6 +1463,10 @@ class SpotPortfolioBacktester:
         swing_id = str(swing["swing_id"])
         if swing_id in self.ratcheted_swings:
             return
+        if swing["origin_side"] == "sell" and swing["source"] == "strategy":
+            growth = state.settle_inventory(economics["realized_net_asset_change"])
+            economics = dict(economics, realized_asset_gain=growth)
+        self.ratcheted_swings.add(swing_id)
         proposal = calculate_target_ratchet(
             swing,
             economics,
@@ -1376,7 +1477,6 @@ class SpotPortfolioBacktester:
         if applied <= 0:
             return
         state.target_quantity = float(proposal["next_target_quantity"])
-        self.ratcheted_swings.add(swing_id)
         self.target_history.append(
             {
                 "timestamp_ms": timestamp_ms,
@@ -1618,6 +1718,8 @@ class SpotPortfolioBacktester:
             return self.usdt
         committed_quote = self._swing_committed_quote(swing)
         reason = decision.get("reason") if isinstance(decision.get("reason"), dict) else {}
+        if reason.get("buyback") or is_cleanup_reason(reason.get("close_reason")):
+            return min(self.usdt, committed_quote)
         if (
             swing.get("trading_objective") == "accumulate_asset"
             and reason.get("close_reason") == "profit_target"

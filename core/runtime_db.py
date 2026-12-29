@@ -30,8 +30,8 @@ DEFAULT_DB_FILENAME = "scrooge.sqlite3"
 RuntimeDb = Path | sqlite3.Connection
 TIMESTAMP_FORMAT = "%Y-%m-%d %H:%M:%S"
 STATE_SNAPSHOT_KEY = "current"
-RUNTIME_DB_SCHEMA_VERSION = 25
-RUNTIME_DB_SCHEMA_DESCRIPTION = "Add Spot fee fuel accounting"
+RUNTIME_DB_SCHEMA_VERSION = 27
+RUNTIME_DB_SCHEMA_DESCRIPTION = "Reconstruct missing settled Spot inventory deficits"
 
 
 class RuntimeDbError(OSError):
@@ -838,6 +838,13 @@ def _ensure_schema(connection: sqlite3.Connection) -> None:
             FOREIGN KEY(action_key) REFERENCES spot_strategy_actions(action_key)
         );
 
+        CREATE TABLE IF NOT EXISTS spot_inventory_recovery (
+            account_key TEXT NOT NULL, asset_symbol TEXT NOT NULL, quote_symbol TEXT NOT NULL,
+            source TEXT NOT NULL, event_key TEXT NOT NULL,
+            deficit REAL NOT NULL, restored REAL NOT NULL,
+            PRIMARY KEY(account_key,asset_symbol,quote_symbol,source,event_key)
+        );
+
         CREATE TABLE IF NOT EXISTS spot_swing_target_ratchets (
             swing_id TEXT PRIMARY KEY,
             account_key TEXT NOT NULL,
@@ -1196,6 +1203,8 @@ def _ensure_schema(connection: sqlite3.Connection) -> None:
         """,
         ("manual_spot", "Manual Spot", "spot", "USDT", 0, applied_at_ms, applied_at_ms),
     )
+    if not connection.execute("SELECT 1 FROM schema_migrations WHERE version >= 27").fetchone():
+        _backfill_inventory_recovery(connection)
     connection.execute(
         """
         INSERT OR IGNORE INTO schema_migrations (version, description, applied_at_ms)
@@ -1237,11 +1246,14 @@ def _connection(path: RuntimeDb | None = None) -> Iterator[sqlite3.Connection]:
         return
     resolved_path = (path or runtime_db_path()).expanduser()
     resolved_path.parent.mkdir(parents=True, exist_ok=True)
+    connection = None
     try:
         connection = sqlite3.connect(resolved_path, timeout=30)
         _configure_connection(connection)
         _ensure_schema(connection)
-    except sqlite3.Error as exc:
+    except (sqlite3.Error, ValueError, RuntimeDbError) as exc:
+        if connection is not None:
+            connection.close()
         raise RuntimeDbError(f"Failed to open runtime database at {resolved_path}: {exc}") from exc
 
     try:
@@ -4305,7 +4317,7 @@ def list_spot_swing_executions(
 def list_spot_swing_executions_bulk(
     swing_ids: list[str],
     *,
-    path: Path | None = None,
+    path: RuntimeDb | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     normalized_ids = list(dict.fromkeys(str(swing_id or "").strip() for swing_id in swing_ids))
     normalized_ids = [swing_id for swing_id in normalized_ids if swing_id]
@@ -4610,6 +4622,96 @@ def apply_spot_swing_cash_retention(
     }
 
 
+def save_spot_buyback(swing_id, state, *, path=None):
+    with _connection(path) as connection:
+        result = connection.execute("""
+            UPDATE spot_swings SET reference_state_json =
+                json_set(reference_state_json,'$.buyback',json(?))
+            WHERE swing_id=? AND status IN ('open','partially_closed')
+              AND COALESCE(json_extract(reference_state_json,'$.buyback.as_of'),-1) < ?
+        """, (json.dumps(state, allow_nan=False), swing_id, state["as_of"]))
+        return result.rowcount == 1
+
+
+def _backfill_inventory_recovery(connection):
+    """One transaction with the schema marker. Never rewrite historical Targets or orders."""
+    from core.spot_buyback import inventory_settlement
+
+    # Existing v26 settlements already account for their own repairs. Reconstruct only
+    # missing trades, in settlement order. Earlier Accumulation purchases increased
+    # Target in full; manual trades and policy edits are independent of strategy PnL.
+    rows = connection.execute("""
+        SELECT s.*, COALESCE(r.applied_gain_quantity, 0) AS credited
+        FROM spot_swings s
+        LEFT JOIN spot_swing_target_ratchets r ON r.swing_id=s.swing_id
+        WHERE s.source='strategy' AND s.origin_side='sell' AND s.status='closed'
+          AND NOT EXISTS (
+              SELECT 1 FROM spot_inventory_recovery i
+              WHERE i.account_key=s.account_key AND i.asset_symbol=s.asset_symbol
+                AND i.quote_symbol=s.quote_symbol AND i.source='trade' AND i.event_key=s.swing_id
+          )
+        ORDER BY s.closed_at_ms, s.rowid
+    """).fetchall()
+    executions = list_spot_swing_executions_bulk([r["swing_id"] for r in rows], path=connection)
+    gaps = {}
+    for row in rows:
+        sid = row["swing_id"]
+        fills = executions[sid]
+        if not fills:
+            continue  # No materialized trade.
+        economics = calculate_swing_economics(_spot_swing_from_row(row), fills)
+        if economics["status"] != "closed":
+            raise RuntimeDbError(f"Cannot reconstruct closed Spot Bargain {sid}: incomplete executions.")
+        delta = economics["realized_net_asset_change"]
+        # Units already added to Target cannot simultaneously repair a deficit.
+        if delta > 0:
+            delta = max(0., delta - row["credited"])
+        identity = row["account_key"], row["asset_symbol"], row["quote_symbol"]
+        gaps[identity], restored, _ = inventory_settlement(gaps.get(identity, 0.), delta)
+        connection.execute(
+            "INSERT INTO spot_inventory_recovery VALUES (?,?,?,?,?,?,?)",
+            (*identity, "trade", sid, max(0., -delta), restored),
+        )
+
+
+def spot_inventory_recovery(account_key, *, path=None):
+    with _connection(path) as connection:
+        rows = connection.execute("""
+            SELECT asset_symbol,quote_symbol,SUM(deficit-restored) AS gap,
+                   SUM(CASE WHEN source='trade' THEN restored ELSE 0 END) AS trades,
+                   SUM(CASE WHEN source='accumulation' THEN restored ELSE 0 END) AS accumulation
+            FROM spot_inventory_recovery WHERE account_key=? GROUP BY asset_symbol,quote_symbol
+        """, (account_key,))
+        return {(r["asset_symbol"], r["quote_symbol"]):
+                dict(gap=max(0.,r["gap"]), trades=r["trades"], accumulation=r["accumulation"])
+                for r in rows}
+
+
+def _repair_inventory(connection, record, source, key, delta):
+    if not connection.in_transaction:
+        connection.execute("BEGIN IMMEDIATE")
+    identity = (record["account_key"], record["asset_symbol"], record["quote_symbol"])
+    row = connection.execute("""
+        SELECT COALESCE(SUM(deficit-restored),0) FROM spot_inventory_recovery
+        WHERE account_key=? AND asset_symbol=? AND quote_symbol=?
+    """, identity).fetchone()
+    from core.spot_buyback import inventory_settlement
+    _, restored, growth = inventory_settlement(row[0], delta)
+    result = connection.execute("""
+        INSERT OR IGNORE INTO spot_inventory_recovery VALUES (?,?,?,?,?,?,?)
+    """, (*identity,source,key,max(-delta,0.),restored))
+    if result.rowcount and (restored or delta < 0):
+        from core.spot_ledger import append_treasury_event
+        asset = record["asset_symbol"]
+        message = (f"Recovered {restored:.8g} {asset} toward Target."
+                   if restored else f"{-delta:.8g} {asset} remains to recover. Target is unchanged.")
+        if restored and row[0] <= restored + 1e-12:
+            message += " Inventory recovery complete."
+        append_treasury_event(code="spot_inventory_recovery", message=message,
+            source_ref=f"spot_inventory:{source}:{key}",path=connection)
+    return growth if result.rowcount else 0.
+
+
 def apply_spot_swing_target_ratchet(
     swing_id: str,
     *,
@@ -4654,7 +4756,13 @@ def apply_spot_swing_target_ratchet(
             swing,
             [_spot_swing_execution_from_row(row) for row in execution_rows],
         )
-        if swing.get("trading_objective") != "accumulate_asset" or economics.get("status") != "closed":
+        if economics.get("status") != "closed":
+            return None
+        if swing["source"] == "strategy" and swing["origin_side"] == "sell":
+            growth = _repair_inventory(connection, swing, "trade", normalized_id,
+                                       economics["realized_net_asset_change"])
+            economics = dict(economics, realized_asset_gain=growth)
+        if swing.get("trading_objective") != "accumulate_asset":
             return None
         policy_row = connection.execute(
             """
@@ -4952,7 +5060,8 @@ def apply_spot_accumulation_target_ratchet(
         if policy is None:
             raise ValueError("Treasury accumulation Target policy was not found.")
         previous_target = float(policy["target_quantity"])
-        next_target = previous_target + acquired
+        growth = _repair_inventory(connection, action, "accumulation", normalized_key, acquired)
+        next_target = previous_target + growth
         now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
         connection.execute(
             """
@@ -4986,7 +5095,7 @@ def apply_spot_accumulation_target_ratchet(
                 action["campaign_id"],
                 action["signal_level"],
                 previous_target,
-                acquired,
+                growth,
                 next_target,
                 float(deployed_quote_quantity),
                 float(average_price),

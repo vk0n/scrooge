@@ -34,6 +34,8 @@ class ParchmentTests(unittest.TestCase):
         return config.DraftPayload(revision=self.revision, **kwargs)
 
     def test_roundtrip_is_a_noop(self):
+        self.assertNotIn("_qty_threshold",config.get_raw_config()["raw_text"])
+        self.assertNotIn("waiter_cleanup",config.get_treasury_rules()["raw_text"])
         for get, update in [(config.get_raw_config, config.update_raw_config),
                             (config.get_treasury_rules, config.update_treasury_rules)]:
             result = update(self.draft(raw_text=get()["raw_text"], preview=False))

@@ -43,18 +43,3 @@ treasury:
     close_profit_pct: 5
     campaign_capacity_pct: 50
     full_deploy_threshold_pct: 25
-  waiter_cleanup:
-    enabled: true
-    max_open_bargains_per_asset: 11
-    deep_loss:
-      min_age_days: 6
-      unrealized_pnl_pct: -45
-      required_reverse_level: 4
-    aging:
-      - {min_age_days: 45, required_reverse_level: 3}
-      - {min_age_days: 60, required_reverse_level: 2}
-      - {min_age_days: 120, required_reverse_level: 1}
-    capacity_cleanup:
-      enabled: true
-      min_age_days: 30
-      required_reverse_level: 1

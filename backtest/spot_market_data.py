@@ -14,6 +14,8 @@ import urllib.request
 from typing import Any, Protocol
 
 from backtest.spot_scenario import SpotBacktestAsset, SpotBacktestScenario
+from core.spot_indicators import DAY, SEED, daily_readings
+from core.spot_buyback import market_reading
 
 
 BINANCE_SPOT_API = "https://api.binance.com"
@@ -78,6 +80,7 @@ class SpotHistoricalDataset:
     interval_ms: int
     source: str
     unavailable_open_times: dict[str, frozenset[int]] = field(default_factory=dict)
+    daily_market: dict[str, dict[int, dict[str, Any]]] = field(default_factory=dict)
 
 
 def interval_milliseconds(interval: str) -> int:
@@ -167,6 +170,7 @@ class BinanceSpotHistoricalAdapter:
             )
 
         return SpotHistoricalDataset(
+            daily_market=self._daily_market(scenario),
             candles={item["symbol"]: item["candles"] for item in loaded_assets},
             symbol_info={item["symbol"]: item["symbol_info"] for item in loaded_assets},
             interval=scenario.interval,
@@ -182,6 +186,43 @@ class BinanceSpotHistoricalAdapter:
                 if item["unavailable"]
             },
         )
+
+    def daily_candles(self, pair: str, last: int):
+        """Daily history through the last completed UTC day, exclusive of `last`."""
+        path = self.cache_dir / "spot-daily" / f"{pair}-{last}.csv"
+        if path.exists():
+            rows = self._read_candles(path)
+        else:
+            rows = self._download_candles(pair, interval="1d", start_ms=SEED, end_ms=last*DAY)
+        if not rows or rows[-1].close_time_ms != last*DAY-1:
+            raise ValueError(f"Incomplete daily Spot data for {pair}")
+        if not path.exists():
+            path.parent.mkdir(exist_ok=True, parents=True)
+            tmp = path.with_suffix(".tmp")
+            self._write_candles(tmp, rows)
+            tmp.replace(path)
+        return rows
+
+    def _daily_market(self, scenario):
+        first = int(scenario.start.timestamp()*1000)//DAY
+        last = int(scenario.end.timestamp()*1000)//DAY
+        if last * DAY <= SEED:
+            return {}
+
+        def readings(pair):
+            # Before listing, an empty prefix is legitimate. Cache the returned
+            # rows as-is and let the shared indicator calculation reset on gaps.
+            rows = self.daily_candles(pair, last)
+            return daily_readings((row.as_binance_kline() for row in rows), btc=pair=="BTCUSDT")
+
+        btc = readings("BTCUSDT")
+        result = {}
+        for asset in scenario.assets:
+            local = btc if asset.market_symbol == "BTCUSDT" else readings(asset.market_symbol)
+            result[asset.symbol] = {
+                d: market_reading(local.get(d, {}), btc.get(d, {}), d) for d in range(first, last+1)
+            }
+        return result
 
     def _load_asset(
         self,

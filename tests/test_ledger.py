@@ -22,7 +22,7 @@ from core.runtime_db import (
     get_ledger_revision,
     list_ledger_entries,
 )
-from core.treasury_ledger import (
+from core.spot_ledger import (
     project_portfolio_transaction,
     project_portfolio_transactions,
     spot_order_settlement_message,

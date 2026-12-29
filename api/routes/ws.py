@@ -14,6 +14,7 @@ from services.ledger_service import load_ledger, recover_live_ledger
 from services.state_service import (
     load_state,
     resolve_balance,
+    resolve_daily_market,
     resolve_bot_status,
     resolve_last_price,
     resolve_last_price_updated_at,
@@ -85,6 +86,7 @@ def _build_status_snapshot() -> dict[str, Any]:
 
     return {
         "bot_running_status": "running" if trading_enabled else "paused",
+        "daily_market": resolve_daily_market(config,state,last_price,balance_value) if _is_live_mode(config) else None,
         "trading_enabled": trading_enabled,
         "futures_guard": resolve_futures_guard(state),
         "balance": balance_value,

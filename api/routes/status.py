@@ -7,6 +7,7 @@ from services.chart_service import estimate_extreme_rsi_price
 from services.state_service import (
     load_state,
     resolve_balance,
+    resolve_daily_market,
     resolve_bot_status,
     resolve_last_price,
     resolve_last_price_updated_at,
@@ -82,6 +83,7 @@ def get_status() -> dict[str, object]:
         warnings.append("Live balance unavailable: exchange balance has not been written to state yet.")
 
     return {
+        "daily_market": resolve_daily_market(config,state,last_price,balance_value) if _is_live_mode(config) else None,
         "bot_running_status": bot_running_status,
         "trading_enabled": trading_enabled,
         "futures_guard": resolve_futures_guard(state),

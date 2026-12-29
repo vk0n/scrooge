@@ -20,6 +20,7 @@ from core.config_revision import config_revision
 from backtest.dataset import fetch_historical
 from bot.event_log import get_technical_logger
 from bot.market_stream import LiveMarketStream
+from bot.futures_regime import DailyRegime
 from bot.spot_account import SpotBalanceMonitor
 from bot.spot_execution import SpotOrderExecutor
 from bot.spot_signal import RollingSpotSignalMonitor
@@ -27,7 +28,7 @@ from bot.spot_strategy import ProgressiveSpotSwingExecutor
 from bot import futures
 from bot.state import load_state, save_state, update_balance
 from bot.strategy_chart import StrategyChartRecorder
-from bot.treasury_transfer import TreasuryTransferExecutor
+from bot.spot_transfer import TreasuryTransferExecutor
 from bot.trade import (
     get_balance,
     get_cached_balance_age_seconds,
@@ -41,7 +42,7 @@ from core.binance_retry import create_binance_client
 from core.runtime_db import bootstrap_runtime_db, runtime_artifact_dir, runtime_db_path, runtime_state_snapshot_exists
 from core.runtime_lock import acquire_runtime_lock
 from core.fee_fuel import start_tracking as start_spot_fee_fuel_tracking
-from core.treasury_strategy_config import treasury_strategy_config_from_mapping
+from core.spot_strategy_config import treasury_strategy_config_from_mapping
 from core.time_utils import utc_now_text
 
 RLockType = type(threading.RLock())
@@ -609,11 +610,16 @@ if __name__ == "__main__":
 
             return get_balance()
 
+        regime = DailyRegime(technical_logger)
+
         def initialize_live_realtime_processor(current_state: dict[str, Any]) -> Any:
             if live_market_stream is None:
                 raise RuntimeError("Live market stream must be running before realtime strategy initialization.")
             current_balance = resolve_live_balance()
+            if symbol.upper() == "BTCUSDT" and regime.worker.ident is None:
+                regime.worker.start()
             processor = initialize_realtime_strategy_processor(
+                regime_votes=regime.votes,
                 live=True,
                 initial_balance=current_balance,
                 qty=qty,
@@ -681,6 +687,7 @@ if __name__ == "__main__":
                     snapshot_orderer=spot_swing_strategy.order_signals_for_execution,
                     pending_recovery_handler=spot_order_executor.recover_pending,
                 )
+                spot_swing_strategy.daily_reading = spot_signal_monitor.daily.reading
                 spot_signal_monitor.start()
             else:
                 technical_logger.info("spot_signal_monitor_disabled reason=execution_disabled")
@@ -773,8 +780,7 @@ if __name__ == "__main__":
                                 snapshot_orderer=spot_swing_strategy.order_signals_for_execution,
                                 pending_recovery_handler=spot_order_executor.recover_pending,
                             )
-                            # Apply changed goals to every open Bargain before
-                            # returning to the ordinary timed monitoring cycle.
+                            spot_swing_strategy.daily_reading = spot_signal_monitor.daily.reading
                             spot_signal_monitor.refresh_once()
                             spot_signal_monitor.start(refresh_immediately=False)
                         report_config_reload(control_client, pending_restarts, next_revision)
@@ -929,6 +935,7 @@ if __name__ == "__main__":
                     technical_logger.exception("live_loop_error error=%s", e)
                     time.sleep(max(1, control_poll_slice_seconds))
         finally:
+            regime.stop.set()
             if spot_signal_monitor is not None:
                 spot_signal_monitor.stop()
                 spot_signal_monitor = None

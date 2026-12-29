@@ -1,7 +1,18 @@
 import { useEffect, useState } from "react";
 
 type Ladder = { levels: number[]; completed: number };
+export type DailyMarket = {
+  directions: (number | null)[]; adjustment:number|null; rv:number|null;
+  ema:number|null; btc_close:number|null; distance:number|null; day:number;
+  effects:{label:string;factor:number}[];
+};
+export const trend = (v:number|null) => v == null ? "Pending" : v > 0 ? "↑ Up" : v < 0 ? "↓ Down" : "Mixed";
 type Assessment = Ladder & {
+  daily_market?:DailyMarket;
+  open:number;
+  multiplier?:number;
+  adjusted?:number;
+  trigger_kind?:string;
   status: "ready";
   evaluated_at_ms: number;
   expires_at_ms: number;
@@ -15,8 +26,6 @@ type Assessment = Ladder & {
   free_slots: number | null;
   limit: number | null;
   buyback_price: number | null;
-  marked_id: string | null;
-  reverse_level: number;
   verdict: string;
   accumulation?: Ladder & {
     next: { dip_pct: number; budget: number; buy_below: number | null } | null;
@@ -74,7 +83,6 @@ const messages: Record<string, string> = {
 };
 const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 8 });
 const clock = (ms: number) => new Date(ms).toLocaleTimeString("en-GB", { hour12: false });
-const shortId = (id: string) => "#" + id.slice(-6).toUpperCase();
 
 function triggerLabel(trigger: Assessment["next_trigger"]): string {
   if (!trigger) return "Paused";
@@ -89,12 +97,10 @@ function verdict(r: Assessment): string {
       return r.sell_above == null ? unavailable.evaluating : `I need a better sale price than $${number.format(r.sell_above)}.`;
     case "accumulation_price_improvement_not_reached":
       return next?.buy_below == null ? unavailable.evaluating : `I’ll consider adding coins below $${number.format(next.buy_below)}.`;
-    case "cleanup_marked":
-      return !r.marked_id ? unavailable.evaluating : `I’ve marked ${shortId(r.marked_id)} for cleanup on BUY L${r.reverse_level} or higher.`;
     case "watch_dip":
       return !next ? unavailable.evaluating : `I’m watching for a ${next.dip_pct}% dip to add more coins.`;
     case "watch_sale":
-      return `I’m watching for ${triggerLabel(r.next_trigger)}${r.buyback_price ? " or a buyback" : ""}.`;
+      return `I’m watching for ${triggerLabel(r.next_trigger)}${r.buyback_price ? " or a price trigger" : ""}.`;
     default:
       return messages[r.verdict] ?? unavailable.evaluating;
   }
@@ -144,29 +150,38 @@ export function AssetIntelligence({ asset, reading, sellable, enabled }: {
         <span className="intel-signal" data-side={r.signal}>
           {r.signal === "hold" ? "Neutral" : `${r.signal.toUpperCase()} L${r.level}`}
         </span>
-        <span className="intel-verdict">{verdict(r)}</span>
+        <span className="intel-verdict dialog-scrooge">{verdict(r)}</span>
         <time title="Last completed strategy check, local time">{clock(r.evaluated_at_ms)}</time>
         <span className="treasury-asset-panel-chevron" aria-hidden="true" />
       </summary>
       {expanded && <div className="intel-grid">
+        {r.daily_market && <section>
+          <h4>Market Conditions</h4>
+          {r.daily_market.directions.map((v,i) => <p key={i}>{["BTC trend · EMA50","Efficiency · ER20","Direction · ADX14"][i]} <b>{trend(v)}</b></p>)}
+          <p>Volatility · RV20 <b>{r.daily_market.rv == null ? "Pending" : `${r.daily_market.rv.toFixed(2)}%`}</b></p>
+          <p>Goal adjustment <b>{r.daily_market.adjustment == null ? "Pending" : `${r.daily_market.adjustment} pp`}</b></p>
+        </section>}
         <section>
           <h4>{r.campaign_side ? `${r.campaign_side.toUpperCase()} campaign` : "No campaign"} <b>{r.completed}/{r.levels.length} used</b></h4>
           {r.campaign_side && <Levels ladder={r} negative={r.campaign_side === "buy"} />}
           <p>Sale trigger · 24h <b>{triggerLabel(r.next_trigger)}</b></p>
+          {!!r.multiplier && r.adjusted != null && <p>SELL stake <b>{r.adjusted/r.multiplier}% × {r.multiplier} → {r.adjusted}%</b></p>}
+          {r.multiplier && r.daily_market?.effects.map(e=><p key={e.label}>{e.label}<b>×{e.factor}</b></p>)}
           {r.sell_above != null && <p>Sell above <b>${number.format(r.sell_above)}</b></p>}
           {r.capacity != null && <p>Remaining <b>{number.format(Math.max(0, r.capacity - r.consumed))} / {number.format(r.capacity)} {asset}</b></p>}
         </section>
         <section>
-          <h4>Bargain slots <b>{r.free_slots == null ? "Unlimited" : `${r.free_slots} free`}</b></h4>
+          <h4>Bargain Capacity <b>{r.open} {r.limit == null ? "open · Sellable Only" : `/ ${r.limit} open`}</b></h4>
+          {r.free_slots === 0 && <p>New SELLs paused. Existing Bargains remain active.</p>}
+          {r.buyback_price != null && <p>{r.trigger_kind ?? "Buyback"} at <b>≤ ${number.format(r.buyback_price)}</b></p>}
           {r.limit != null && r.free_slots != null && (
             <div className="intel-capacity" aria-hidden="true">
-              <span style={{ width: `${r.free_slots * 100 / r.limit}%` }} />
+              <span style={{ width: `${100-r.free_slots * 100 / r.limit}%` }} />
             </div>
           )}
           <p>Sellable <b className={sellable != null && sellable > 0 ? "value-positive" : undefined}>
             {sellable != null ? `${number.format(sellable)} ${asset}` : "Pending"}
           </b></p>
-          {r.marked_id && <p>Cleanup {shortId(r.marked_id)} <b>BUY L{r.reverse_level}+</b></p>}
         </section>
         {dip && (
           <section>

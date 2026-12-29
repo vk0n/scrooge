@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from bot.treasury_transfer import TreasuryTransferExecutor
+from bot.spot_transfer import TreasuryTransferExecutor
 
 
 class TreasuryTransferExecutorTests(unittest.TestCase):
@@ -9,12 +9,12 @@ class TreasuryTransferExecutorTests(unittest.TestCase):
         self.client = Mock()
         self.logger = Mock()
         self.executor = TreasuryTransferExecutor(self.client, logger=self.logger)
-        self.enabled = patch("bot.treasury_transfer.treasury_transfer_enabled", return_value=True)
+        self.enabled = patch("bot.spot_transfer.treasury_transfer_enabled", return_value=True)
         self.enabled.start()
         self.addCleanup(self.enabled.stop)
 
-    @patch("bot.treasury_transfer.record_confirmed_office_transfer")
-    @patch("bot.treasury_transfer.load_portfolio_snapshot")
+    @patch("bot.spot_transfer.record_confirmed_office_transfer")
+    @patch("bot.spot_transfer.load_portfolio_snapshot")
     def test_transfer_to_office_revalidates_free_treasury_cash(self, load_snapshot, record_transfer):
         load_snapshot.return_value = (
             {
@@ -45,9 +45,9 @@ class TreasuryTransferExecutorTests(unittest.TestCase):
         )
         self.assertEqual(result["ledger_transaction_id"], "office-transfer:ref-1")
 
-    @patch("bot.treasury_transfer.consume_portfolio_retained_cash")
-    @patch("bot.treasury_transfer.record_confirmed_office_transfer")
-    @patch("bot.treasury_transfer.load_portfolio_snapshot")
+    @patch("bot.spot_transfer.consume_portfolio_retained_cash")
+    @patch("bot.spot_transfer.record_confirmed_office_transfer")
+    @patch("bot.spot_transfer.load_portfolio_snapshot")
     def test_transfer_to_office_requires_opt_in_and_consumes_only_protected_remainder(
         self,
         load_snapshot,
@@ -90,9 +90,9 @@ class TreasuryTransferExecutorTests(unittest.TestCase):
         self.assertEqual(consume_retained.call_args.args[0], 10)
         self.assertEqual(result["protected_cash_used"], 10)
 
-    @patch("bot.treasury_transfer.consume_portfolio_retained_cash")
-    @patch("bot.treasury_transfer.record_confirmed_office_transfer")
-    @patch("bot.treasury_transfer.load_portfolio_snapshot")
+    @patch("bot.spot_transfer.consume_portfolio_retained_cash")
+    @patch("bot.spot_transfer.record_confirmed_office_transfer")
+    @patch("bot.spot_transfer.load_portfolio_snapshot")
     def test_transfer_to_office_can_draw_only_from_retained_cash(
         self,
         load_snapshot,
@@ -136,9 +136,9 @@ class TreasuryTransferExecutorTests(unittest.TestCase):
         self.assertEqual(result["cash_bucket"], "retained")
         self.assertEqual(result["protected_cash_used"], 15)
 
-    @patch("bot.treasury_transfer.consume_portfolio_retained_cash")
-    @patch("bot.treasury_transfer.record_confirmed_office_transfer")
-    @patch("bot.treasury_transfer.load_portfolio_snapshot")
+    @patch("bot.spot_transfer.consume_portfolio_retained_cash")
+    @patch("bot.spot_transfer.record_confirmed_office_transfer")
+    @patch("bot.spot_transfer.load_portfolio_snapshot")
     def test_mixed_transfer_to_office_uses_all_free_cash_spendable_first(
         self,
         load_snapshot,
@@ -200,9 +200,9 @@ class TreasuryTransferExecutorTests(unittest.TestCase):
                 }
             )
 
-    @patch("bot.treasury_transfer.credit_portfolio_retained_cash")
-    @patch("bot.treasury_transfer.record_confirmed_office_transfer")
-    @patch("bot.treasury_transfer.load_portfolio_snapshot")
+    @patch("bot.spot_transfer.credit_portfolio_retained_cash")
+    @patch("bot.spot_transfer.record_confirmed_office_transfer")
+    @patch("bot.spot_transfer.load_portfolio_snapshot")
     def test_transfer_from_office_can_credit_retained_cash(
         self,
         load_snapshot,
@@ -232,8 +232,8 @@ class TreasuryTransferExecutorTests(unittest.TestCase):
         credit_retained.assert_called_once()
         self.assertEqual(result["protected_cash_credited"], 12)
 
-    @patch("bot.treasury_transfer.record_confirmed_office_transfer")
-    @patch("bot.treasury_transfer.load_portfolio_snapshot")
+    @patch("bot.spot_transfer.record_confirmed_office_transfer")
+    @patch("bot.spot_transfer.load_portfolio_snapshot")
     def test_transfer_from_office_checks_futures_available_balance(self, load_snapshot, record_transfer):
         load_snapshot.return_value = ({"summary": {}, "exchange": {}}, [])
         self.client.futures_account_balance.return_value = [

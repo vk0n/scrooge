@@ -3,7 +3,7 @@ from __future__ import annotations
 from contextlib import closing
 import csv
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 import os
 from pathlib import Path
 from typing import Any, Callable
@@ -32,6 +32,8 @@ from backtest.discrete_tape import (
     write_discrete_market_tape,
 )
 from backtest.dataset import build_dataset
+from backtest.futures_market import DailyVotes
+from backtest.time_windows import resolve_backtest_time_range
 from backtest.market_event_replay import (
     MarketExecutionSummary,
     write_market_event_execution_artifacts,
@@ -538,6 +540,27 @@ def run_backtest(
         "indicator_inputs": config.indicator_inputs,
         **config.params,
     }
+    if (config.strategy_mode == "realtime" and config.execution_mode == "simulated"
+            and config.symbol.upper() == "BTCUSDT"):
+        if agg_trade_stream_session is not None:
+            period = resolve_backtest_time_range(
+                backtest_period_days=config.backtest_period_days,
+                backtest_period_start_time=config.backtest_period_start_time,
+                backtest_period_end_time=config.backtest_period_end_time,
+            )
+            first = period.start_time.date()
+            end = pd.Timestamp(period.end_time).ceil("D").date()
+            # Freeze the same UTC bounds for streaming even if warm-up crosses midnight.
+            agg_trade_stream_session.backtest_period_start_time = period.start_time.isoformat()
+            agg_trade_stream_session.backtest_period_end_time = period.end_time.isoformat()
+        elif market_events:
+            first = pd.Timestamp(market_events[0].ts).date()
+            end = pd.Timestamp(market_events[-1].ts).date() + timedelta(days=1)
+        else:
+            # Raw ticks can extend beyond the last projected closed candle.
+            first = pd.Timestamp(market_event_projection.first_event_ts or tape[0].open_time).date()
+            end = pd.Timestamp(market_event_projection.last_event_ts or tape[-1].open_time).date() + timedelta(days=1)
+        strategy_kwargs["regime_votes"] = DailyVotes.load(first, end)
     market_event_total: int | None = None
     if agg_trade_stream_summary is not None:
         market_event_total = agg_trade_stream_summary.total_events

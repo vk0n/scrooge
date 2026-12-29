@@ -1807,7 +1807,7 @@ class SpotBacktestFrameworkTests(unittest.TestCase):
         self.assertLess(decision["requested_quantity"], 100 / 90)
         self.assertAlmostEqual(replay._close_quote_budget(decision), 100)
         cleanup = {**decision, "reason": {"close_reason": "deep_loss_cleanup"}}
-        self.assertAlmostEqual(replay._close_quote_budget(cleanup), 150)
+        self.assertAlmostEqual(replay._close_quote_budget(cleanup), 100)
         completed = replay._execute_action(
             "AAA",
             decision,
@@ -2297,8 +2297,8 @@ class SpotBacktestFrameworkTests(unittest.TestCase):
         template = load_spot_backtest_scenario("config/spot_backtest.template.yaml")
         self.assertEqual(len(template.assets), 10)
         self.assertTrue(all(item.quantity == 0 for item in template.assets))
-        self.assertTrue(template.waiter_cleanup.enabled)
-        self.assertEqual(template.progression.close_profit_pct, 3)
+        self.assertFalse(template.waiter_cleanup.enabled)
+        self.assertEqual(template.progression.close_profit_pct, 10)
         self.assertEqual(template.signal.accumulation_levels_pct, (10.0, 15.0, 20.0, 30.0))
         self.assertEqual(template.signal.accumulation_cooldown_hours, 24.0)
         self.assertEqual(template.signal.accumulation_min_price_improvement_pct, 3.0)
@@ -2352,7 +2352,8 @@ class SpotBacktestFrameworkTests(unittest.TestCase):
         self.assertEqual(exported.assets[0].symbol, "NEAR")
         self.assertEqual(exported.assets[0].binance_quantity, 750)
         self.assertEqual(exported.assets[0].cold_storage_quantity, 250)
-        self.assertEqual(exported.progression.close_profit_pct, 3)
+        self.assertFalse(exported.waiter_cleanup.enabled)
+        self.assertEqual(exported.progression.close_profit_pct, 10)
         self.assertEqual(exported.signal.accumulation_levels_pct, (10.0, 15.0, 20.0, 30.0))
         self.assertEqual(exported.signal.accumulation_cooldown_hours, 24.0)
         self.assertEqual(exported.interval, "1m")

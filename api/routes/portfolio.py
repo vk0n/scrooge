@@ -18,6 +18,7 @@ from services.portfolio_service import (
     load_portfolio_asset_ledger,
     load_portfolio_bargain_ledger,
     load_portfolio_snapshot,
+    spot_bargain_map,
     release_portfolio_retained_cash,
     transfer_portfolio_retained_cash,
     treasury_transfer_enabled,
@@ -229,13 +230,15 @@ def get_asset_ledger(
 
 @router.get("/bargains")
 def get_bargain_ledger(
+    phase: Literal["All","Static","Adaptive","Armed"] = "All",
     entry_filter: Literal["all", "open", "closed"] = Query(default="all", alias="filter"),
     entry_offset: int = Query(default=0, ge=0),
-    sort_by: Literal["date", "pnl"] = Query(default="date", alias="sort"),
+    sort_by: Literal["date", "pnl","goal","age","distance","armed","committed"] = Query(default="date", alias="sort"),
     sort_direction: Literal["asc", "desc"] = Query(default="desc", alias="direction"),
 ) -> dict[str, object]:
     try:
         return load_portfolio_bargain_ledger(
+            phase=phase,
             entry_filter=entry_filter,
             entry_offset=entry_offset,
             sort_by=sort_by,
@@ -245,6 +248,14 @@ def get_bargain_ledger(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except OSError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.get("/bargains/{swing_id}/map")
+def get_bargain_map(swing_id: str):
+    result = spot_bargain_map(swing_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Bargain unavailable.")
+    return result
 
 
 @router.post("/bargains/{swing_id}/close-preview")

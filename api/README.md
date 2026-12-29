@@ -4,10 +4,16 @@ FastAPI backend for Scrooge's two live systems: Office / Futures and Treasury / 
 
 ## Run Locally
 
+Run from the repository root with Python 3.13. Export `SCROOGE_GUI_USERNAME`
+and `SCROOGE_GUI_PASSWORD` in the API shell. For local HTTP only:
+
 ```bash
-cd api
-../scrooge-env/bin/uvicorn main:app --reload --port 8000
+./scrooge-env/bin/python -m pip install -r api/requirements.txt
+SCROOGE_REDIS_HOST=127.0.0.1 SCROOGE_SESSION_COOKIE_SECURE=0 \
+  ./scrooge-env/bin/python -m uvicorn main:app --app-dir api --reload --port 8000
 ```
+
+Use a dedicated development database. Writable access can apply migrations.
 
 Default CORS origins are `http://localhost:3000` and `http://127.0.0.1:3000`. Override them with comma-separated `SCROOGE_GUI_CORS_ORIGINS`.
 
@@ -15,7 +21,7 @@ Default CORS origins are `http://localhost:3000` and `http://127.0.0.1:3000`. Ov
 
 - Browser login exchanges the GUI credentials for a temporary `HttpOnly`, `Secure`, `SameSite=Strict` session cookie.
 - Every protected `/api/*` endpoint accepts the browser session; HTTP Basic remains available for machine clients.
-- WebSocket endpoints use the browser session cookie and never accept credentials in the URL.
+- WebSocket endpoints accept the browser session cookie or an HTTP Basic header during the handshake. Credentials in the URL are ignored.
 - `/api/control/*` also accepts `X-Scrooge-Control-Token` for machine clients.
 
 Configure `SCROOGE_GUI_USERNAME`, `SCROOGE_GUI_PASSWORD`, and optionally `SCROOGE_CONTROL_TOKEN`.
@@ -23,7 +29,7 @@ Sessions expire after `SCROOGE_SESSION_TTL_SECONDS` (12 hours by default) and ar
 
 ## Treasury / Spot Safety
 
-Real Spot execution requires `SCROOGE_SPOT_EXECUTION_ENABLED=1` in both API and bot. The flow is preview, explicit confirmation, Redis delivery, bot-side state/policy/filter revalidation, idempotent Binance submission, confirmed fill, and atomic Treasury settlement.
+Manual Spot execution requires `SCROOGE_SPOT_EXECUTION_ENABLED=1` in both API and bot. The flow is preview, explicit confirmation, Redis delivery, bot-side state/policy/filter revalidation, idempotent Binance submission, confirmed fill, and atomic Treasury settlement. Automatic execution runs in the bot independently of the API flag and the Office pause.
 
 Relevant settings:
 
@@ -46,8 +52,8 @@ An `uncertain` or `accounting_error` intent must be reconciled by Binance client
 
 ### Shared Runtime And History
 
-- `GET /health`
-- `GET /api/status`
+- `GET /` and `GET /health`
+- `GET /api/status` - includes directional estimates for realtime BTCUSDT; live margin and lot checks determine the final quantity.
 - `GET /api/history/trades`
 - `GET /api/history/summary`
 - `GET /api/ledger`
@@ -57,11 +63,13 @@ An `uncertain` or `accounting_error` intent must be reconciled by Binance client
 
 - `GET /api/portfolio` - overview, holdings, reserve, exchange state, and recent entries.
 - `POST /api/portfolio/transactions` - accounting deposit, withdrawal, adjustment, or manual entry.
+- `POST /api/portfolio/transactions/{transaction_id}/status` - update an accounting entry's status.
 - `POST /api/portfolio/custody-transfers` - move managed quantity between custody locations.
-- `POST /api/portfolio/assets/{asset}/policy` - Target, Minimum Holding, and objective.
-- `GET /api/portfolio/assets/{asset}/transactions` - accounting entries for one asset.
-- `GET /api/portfolio/assets/{asset}/ledger` - unified transactions and Bargains for one asset.
+- `POST /api/portfolio/assets/{asset_symbol}/policy` - Target, Minimum Holding, and objective.
+- `GET /api/portfolio/assets/{asset_symbol}/transactions` - accounting entries for one asset.
+- `GET /api/portfolio/assets/{asset_symbol}/ledger` - unified transactions and Bargains for one asset.
 - `GET /api/portfolio/bargains` - the same Bargain objects across the full Treasury.
+- `GET /api/portfolio/bargains/{swing_id}/map` - Spot Market Map for one Bargain; returns 404 when unavailable.
 - `POST /api/portfolio/bargains/{swing_id}/close-preview` - preview a manual Bargain close.
 - `POST /api/portfolio/cash-policy` - set future profitable-cash retention percentage.
 - `POST /api/portfolio/cash-policy/release` - release Protected Cash.
@@ -102,10 +110,18 @@ revision in the command result.
 - `GET /api/control/commands/{command_id}`
 
 Commands are asynchronous and require the live bot to be running.
+Check the command result before retrying. `close-position`, `update-sl` and
+`update-tp` require `?position_id=...` for the active position. Level edits
+accept a JSON `value`; suggestions accept `side` (`buy` or `sell`).
+`stop` pauses Futures entries only. `restart` reloads configuration without
+resuming trading. A manual suggestion can resume paused Futures entries.
 
 ### Notifications And WebSocket
 
-- `GET/POST /api/notifications/*`
+- `GET /api/notifications`
+- `POST /api/notifications/subscribe`
+- `POST /api/notifications/unsubscribe`
+- `POST /api/notifications/test`
 - `WS /ws/status`
 - `WS /ws/ledger`
 
@@ -113,6 +129,6 @@ WebSocket payloads provide bot status and Ledger updates on separate channels; t
 
 ## Runtime Dependencies
 
-The API needs the same mounted SQLite database and YAML config as the bot, plus the same Redis command namespace. Chart candles come from the bot's local dataset, configured with `SCROOGE_CHART_DATASET_PATH` and `SCROOGE_CHART_DATASET_MAX_CANDLES`. Push behavior uses the `SCROOGE_PUSH_*` settings documented in `.env.example`.
+The API needs the same mounted SQLite database and YAML config as the bot, plus the same Redis command namespace. The Futures chart uses the bot's local dataset (`SCROOGE_CHART_DATASET_PATH`, `SCROOGE_CHART_DATASET_MAX_CANDLES`) and recorded engine samples. See [Web Push configuration](../DEPLOY_DOCKER.md#prepare-env) for VAPID settings.
 
-See [Runtime Storage](../docs/runtime-storage.md) and [Spot Treasury](../docs/spot-treasury.md) for state ownership and business semantics.
+See [Runtime Storage](../docs/runtime-storage.md) and [Spot Treasury](../docs/spot-trading.md) for state ownership and business semantics.

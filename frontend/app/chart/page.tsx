@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import BargainMap from "./BargainMap";
 
 import AuthGate from "../../components/AuthGate";
 import { buildWebSocketUrl, fetchApi, handleWebSocketAuthClose } from "../../lib/api";
@@ -18,6 +20,7 @@ type Candle = {
 };
 
 type Marker = {
+  entry_market?:{label:string; allocation_pct:number; directions:number[]|null};
   time: string;
   price: number;
   side?: string;
@@ -351,6 +354,11 @@ function buildTradeHover(marker: Marker, kind: "Entry" | "Open Trade" | "Exit"):
     `<b>${direction}${kind}</b>`,
     `${formatDateTimeEu(marker.time)} · $${formatHoverPrice(marker.price)}`,
   ];
+  if (marker.entry_market) {
+    const m = marker.entry_market;
+    lines.push(`${m.label} · ${m.allocation_pct}% allocation`);
+    m.directions?.forEach((v,i)=>lines.push(`${["Trend","Efficiency","Direction"][i]}: ${v>0?"Up":v<0?"Down":"Mixed"}`));
+  }
   if (kind === "Exit") {
     const reason = (marker.reason ?? "").match(/[a-z0-9]+/gi)?.map((word) =>
       word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()
@@ -1954,10 +1962,15 @@ function ChartContent(): JSX.Element {
   );
 }
 
+function SelectedMap() {
+  const id = useSearchParams().get("bargain");
+  return id ? <BargainMap key={id} id={id}/> : <ChartContent/>;
+}
+
 export default function ChartPage(): JSX.Element {
   return (
     <AuthGate>
-      <ChartContent />
+      <Suspense fallback={<p>Opening Market Map…</p>}><SelectedMap /></Suspense>
     </AuthGate>
   );
 }

@@ -25,7 +25,7 @@ from core.runtime_db import (
     update_spot_order_intent,
 )
 from core.spot_accounting import ensure_spot_quote_leg
-from core.treasury_ledger import append_treasury_event, project_portfolio_transaction
+from core.spot_ledger import append_treasury_event, project_portfolio_transaction
 from ops.repair import guarded_repair
 
 

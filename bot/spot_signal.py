@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 from core.binance_retry import run_binance_with_retries
+from bot.spot_regime import SpotDailyCache
+from core.spot_regime import size_sell_signal
 from core.runtime_db import (
     list_portfolio_asset_policies,
     mark_spot_signal_snapshot_error,
@@ -67,6 +69,7 @@ class RollingSpotSignalMonitor:
         self._market_rules: dict[str, dict[str, Any]] = {}
         self._rules_refresh_at = 0.0
         self._stop_event = threading.Event()
+        self.daily = SpotDailyCache(logger, self._stop_event)
         self._thread: threading.Thread | None = None
         self._last_states: dict[tuple[str, str], tuple[object, ...]] = {}
         self._last_errors: dict[tuple[str, str], str] = {}
@@ -106,6 +109,11 @@ class RollingSpotSignalMonitor:
             except Exception as exc:  # noqa: BLE001
                 self.logger.exception("spot_order_cycle_recovery_failed error=%s", exc)
         policies = list_portfolio_asset_policies(account_key=self.account_key, path=self.db_path)
+        if self.snapshot_handler is not None:
+            self.daily.refresh({
+                f"{p['asset_symbol']}{p.get('quote_symbol') or 'USDT'}".upper()
+                for p in policies if p.get("asset_symbol") and p.get("target_quantity")
+            })
         results: list[dict[str, Any]] = []
         for policy in policies:
             try:
@@ -180,6 +188,9 @@ class RollingSpotSignalMonitor:
             )
             ticker = normalize_rolling_ticker(payload)
             signal = evaluate_rolling_24h_opportunity(**ticker, config=self.config)
+            signal["daily_market"] = self.daily.reading(market_symbol, signal["current_at_ms"])
+            if signal["opportunity"] == "sell":
+                signal = size_sell_signal(signal, self.daily.multiplier(market_symbol, signal["current_at_ms"]))
             finalized_signal = finalize_spot_strategy_signal(
                 signal,
                 policy,
@@ -224,6 +235,7 @@ class RollingSpotSignalMonitor:
             saved["eligibility_reason"],
             saved.get("accumulation_level"),
             saved.get("accumulation_tranche_pct"),
+            saved.get("effect_multiplier"),
         )
         if self._last_errors.pop(key, None) is not None:
             self.logger.info("spot_signal_evaluation_restored symbol=%s", market_symbol)
@@ -231,7 +243,7 @@ class RollingSpotSignalMonitor:
             self.logger.info(
                 "spot_signal_changed symbol=%s opportunity=%s level=%s change_pct=%.4f "
                 "base_tranche_pct=%.2f accumulation_level=%s accumulation_tranche_pct=%.2f "
-                "final_tranche_pct=%.2f "
+                "final_tranche_pct=%.2f sell_multiplier=%s "
                 "strategy_eligible=%s eligibility_reason=%s",
                 market_symbol,
                 saved["opportunity"],
@@ -241,6 +253,7 @@ class RollingSpotSignalMonitor:
                 saved.get("accumulation_level") or 0,
                 saved.get("accumulation_tranche_pct") or 0.0,
                 saved["final_tranche_pct"],
+                saved.get("effect_multiplier"),
                 saved["strategy_eligible"],
                 saved["eligibility_reason"],
             )

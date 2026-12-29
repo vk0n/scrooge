@@ -22,6 +22,7 @@ NOW_MS = 200 * DAY_MS
 def priority_test_cleanup_config(**overrides) -> WaiterCleanupConfig:
     values = {
         "max_open_bargains_per_asset": 10,
+        "capacity_cleanup_enabled": True,  # Legacy priority and mark tests.
         "deep_loss_min_age_days": 15,
         "deep_loss_unrealized_pnl_pct": -25,
         "deep_loss_required_reverse_level": 1,
@@ -125,15 +126,16 @@ class WaiterCleanupDomainTests(unittest.TestCase):
         self.assertEqual(self.requirement(120)["required_reverse_level"], 1)
 
     def test_deep_loss_boundary_and_minimum_age(self):
-        eligible = self.requirement(6, -45)
+        eligible = self.requirement(14, -45)
         self.assertEqual(eligible["cleanup_reason"], "deep_loss_cleanup")
         self.assertEqual(eligible["required_reverse_level"], 4)
-        self.assertIsNone(self.requirement(6 - 1 / 24, -45))
-        self.assertIsNone(self.requirement(6, -44.99))
+        self.assertIsNone(self.requirement(14 - 1 / DAY_MS, -45))
+        self.assertIsNone(self.requirement(14, -44.99))
 
     def test_default_cleanup_policy_matches_current_baseline(self):
         self.assertEqual(self.config.max_open_bargains_per_asset, 11)
-        self.assertEqual(self.config.deep_loss_min_age_days, 6)
+        self.assertEqual(self.config.deep_loss_min_age_days, 14)
+        self.assertFalse(self.config.capacity_cleanup_enabled)
         self.assertEqual(self.config.deep_loss_unrealized_pnl_pct, -45)
         self.assertEqual(self.config.deep_loss_required_reverse_level, 4)
         self.assertEqual(self.config.capacity_cleanup_min_age_days, 30)
@@ -254,6 +256,9 @@ class WaiterCleanupPriorityTests(unittest.TestCase):
         observed = {}
         args = (signal("hold", 0, 110), holding(110), {}, swings)
         kwargs = dict(available_quote=1000, config=ProgressiveSwingConfig(close_profit_pct=5))
+        plan_spot_strategy_action(*args, **kwargs, observation=observed)
+        self.assertNotIn("marked_id", observed)
+        kwargs["cleanup_config"] = WaiterCleanupConfig(capacity_cleanup_enabled=True)
         expected = plan_spot_strategy_action(*args, **kwargs)
         self.assertEqual(plan_spot_strategy_action(*args, **kwargs, observation=observed), expected)
         self.assertEqual(observed["marked_id"], "marked")
@@ -339,7 +344,7 @@ class WaiterCleanupPriorityTests(unittest.TestCase):
         self.assertEqual(decision["action_type"], "close")
         self.assertEqual(decision["reason"]["close_reason"], "deep_loss_cleanup")
         self.assertEqual(decision["reason"]["quantity_basis"], "available_quote")
-        self.assertAlmostEqual(decision["requested_quantity"], 1005 / 125)
+        self.assertAlmostEqual(decision["requested_quantity"], 1000 / 125)
 
     def test_maximum_open_bargains_prevents_eleventh_open(self):
         swings = [

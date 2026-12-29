@@ -20,6 +20,7 @@ The stack consists of:
 - `bot` — live trading runtime (`profile: live`)
 - `backtest` — auxiliary one-shot research runner (`profile: backtest`)
 - `watchtower` — optional auto-update service (`profile: watchtower`)
+- `ops` / `ops-binance` — offline diagnostics and separately authorized exchange checks
 
 Persistent runtime state lives in the `scrooge_runtime` Docker volume.
 
@@ -68,13 +69,17 @@ Optional control token:
 SCROOGE_CONTROL_TOKEN=...
 ```
 
-Real Spot execution remains off unless both API and bot receive:
+For manual Spot execution, both API and bot must receive:
 
 ```env
 SCROOGE_SPOT_EXECUTION_ENABLED=1
 ```
 
-Use a Binance key with Spot trading permission and without withdrawal permission. `SCROOGE_TREASURY_TRANSFER_ENABLED=1` separately enables confirmed internal USDT transfers between Treasury Spot and the USD-M Futures Office.
+The bot can run automatic Spot trades independently of the API. Keep
+`SCROOGE_SPOT_EXECUTION_ENABLED=0` in both services during a staged upgrade.
+This does **not** pause Futures. Use a Binance key with Spot trading permission
+and without withdrawal permission. `SCROOGE_TREASURY_TRANSFER_ENABLED=1`
+separately enables confirmed transfers between Spot and USD-M Futures.
 
 Optional image refs for registry deploys:
 
@@ -156,11 +161,9 @@ One-shot backtest:
 docker compose --profile backtest run --rm backtest
 ```
 
-Open UI:
-
-```text
-http://<host>:3000
-```
+The proxy publishes HTTP on port 3000. Use an HTTPS reverse proxy in production
+and restrict direct access to the HTTP port. For local HTTP development only,
+use `http://localhost:3000` with `SCROOGE_SESSION_COOKIE_SECURE=0`.
 
 ## One-shot maintenance
 
@@ -194,7 +197,7 @@ An old bot does not honor this lock; never mix old bots with this ops version.
 Stop the bot, avoid manual changes, and preview the desired operation, for example:
 
 ```bash
-docker compose stop bot
+docker stop --signal SIGINT --timeout 60 scrooge-bot
 docker compose run --rm ops-binance register-corrective-sell --intent-id ID --order-id SELL_ID
 ```
 
@@ -217,6 +220,98 @@ pruned; archive or remove old copies after verification. This is not a replaceme
 for off-host backups. Successful changes are logged as `ops_repair_applied`
 in `event_history`. A failed audit write rolls back the repair.
 
+## Backup and migration
+
+Use the same project name, Compose files and runtime volume throughout.
+Review the effective mounts: the API uses `/runtime/scrooge.sqlite3` and
+`/runtime/config.yaml`. Changing the bot's paths alone can split the services.
+Keep the old image digests and configuration for recovery. A push to `main`
+can publish changed images as `latest`; suspend Watchtower before publishing
+or pulling a coordinated upgrade.
+
+1. Rehearse the migration on a private copy first. For the final cutover,
+   pause Futures entries, confirm the command result and verify the exchange.
+   Prefer a flat account with no pending orders. Never change symbol or
+   leverage while a trade or reconciliation is active. Existing Spot Bargains
+   can carry over; check for unresolved intents. Freeze operator writes.
+2. Stop Watchtower if enabled. Stop the bot and API before the final backup.
+   Docker normally sends SIGTERM; the current bot registers its save handler
+   for SIGINT. Allow time for shutdown and check logs and exchange state.
+
+```bash
+docker compose --profile watchtower stop watchtower  # if enabled
+docker stop --signal SIGINT --timeout 60 scrooge-bot
+docker compose stop api
+```
+
+3. From the Compose directory, use the offline ops image and SQLite Backup
+   API. This example uses the default mounts, needs space for a full copy
+   and writes sensitive files outside the checkout. It can also produce an
+   earlier rehearsal snapshot while the bot runs; avoid concurrent YAML edits.
+
+```bash
+(
+set -eu
+umask 077
+backup=$(mktemp -d "$HOME/scrooge-backup.XXXXXXXX")
+cp config/live.yaml "$backup/live.yaml"
+docker compose run --rm --no-deps -T -v "$backup:/backup" --entrypoint python ops - <<'PY'
+import os, sqlite3
+from contextlib import closing
+from pathlib import Path
+
+uri = Path(os.environ["SCROOGE_DB_PATH"]).resolve().as_uri() + "?mode=ro"
+with closing(sqlite3.connect(uri, uri=True)) as src, \
+     closing(sqlite3.connect("/backup/scrooge.sqlite3")) as dst:
+    src.backup(dst)
+    if dst.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+        raise SystemExit("Backup failed integrity check")
+    if dst.execute("PRAGMA foreign_key_check").fetchone():
+        raise SystemExit("Backup has foreign key violations")
+    print("Schema:", dst.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0])
+PY
+echo "Verified backup: $backup"
+)
+```
+
+4. Keep an off-host copy. On an isolated checkout of the candidate release
+   with Python dependencies installed, export `BACKUP_DIR` pointing to the copied directory.
+   Test bootstrap twice on a disposable file. Never point this rehearsal at
+   live storage.
+
+```bash
+./scrooge-env/bin/python -B - <<'PY'
+import os, shutil, sqlite3, tempfile
+from contextlib import closing
+from pathlib import Path
+from core.runtime_db import RUNTIME_DB_SCHEMA_VERSION, bootstrap_runtime_db
+
+with tempfile.TemporaryDirectory() as tmp:
+    db = Path(tmp) / "test.sqlite3"
+    shutil.copyfile(Path(os.environ["BACKUP_DIR"]) / "scrooge.sqlite3", db)
+    for _ in range(2):
+        bootstrap_runtime_db(db)
+        with closing(sqlite3.connect(db)) as conn:
+            assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+            assert not conn.execute("PRAGMA foreign_key_check").fetchone()
+            assert conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == RUNTIME_DB_SCHEMA_VERSION
+            print(conn.execute("SELECT asset_symbol, SUM(deficit-restored) FROM spot_inventory_recovery GROUP BY asset_symbol").fetchall())
+PY
+```
+
+5. Compare positions, confirmed fills, materialized open Bargains, Committed
+   cash, Targets and recovery entries with the original snapshot. See the
+   [storage contract](docs/runtime-storage.md#bootstrap-and-migration).
+   Upgrade the bot, API and frontend together. Confirm the saved Futures pause
+   and disable Spot execution before starting. Verify the loaded configuration,
+   schema, exchange reconciliation and daily readings before enabling execution.
+   Legacy Bargains retain their sale age and may qualify on the first cycle.
+
+If checks fail, keep writers stopped. Restore the matching database, YAML and
+images together in a clean runtime location, without stale SQLite WAL or SHM
+files. Reconcile any exchange activity since the backup before resuming.
+Never roll back only the image against a newer schema.
+
 ## Updating
 
 ### Build on host
@@ -232,11 +327,11 @@ docker compose --profile live pull
 docker compose --profile live up -d --force-recreate
 ```
 
-If you also run Watchtower:
+If you also run Watchtower, restart it only after validating the upgraded
+services and confirming the selected image tags are safe to track:
 
 ```bash
-docker compose --profile live --profile watchtower pull
-docker compose --profile live --profile watchtower up -d --force-recreate
+docker compose --profile watchtower up -d --no-deps watchtower
 ```
 
 Notes:
@@ -258,10 +353,13 @@ Current live runtime is:
 
 Important:
 - `config/live.yaml` is currently the main source of truth for live `strategy_mode`
+- BTCUSDT realtime Futures entries, manual and automatic, use daily Confidence by default. No additional YAML key is required. Check `futures_daily_regime` in the bot logs.
+- See [Futures sizing and reconciliation](docs/futures-lifecycle.md#realtime-btcusdt-sizing) for vote thresholds, manual conflict handling, margin limits and the optional exchange stop.
+- The background worker needs public Binance Spot `/api/v3/time` and `/api/v3/klines`. If the snapshot is unavailable or stale, automatic entries pause and manual suggestions use 50%. Retries occur after 60 seconds. Exchange filters and risk checks remain in force.
 - the Compose env var `SCROOGE_STRATEGY_MODE` is still available as an override, but if `strategy_mode` is set in the YAML config, the YAML value wins
-- the `treasury` subtree is strict and complete; missing or unknown fields fail validation instead of silently using a partial contract
+- the `treasury` subtree rejects missing required fields and unknown keys; optional legacy `waiter_cleanup` is validated and ignored
 - changing Treasury Rules requires a bot restart; the API response and UI state report this explicitly
-- the documented Spot baseline is in [docs/spot-treasury.md](docs/spot-treasury.md); always inspect the mounted production YAML before restart
+- the documented Spot baseline is in [docs/spot-trading.md](docs/spot-trading.md); always inspect the mounted production YAML before restart
 
 Useful live env knobs:
 
@@ -367,27 +465,22 @@ Backtest input modes:
 
 Important:
 - commands are processed only when the `bot` service is running with `--profile live`
-- `start` = resume trading
-- `stop` = pause trading
-- `restart` = resume trading + reload config
-- `close-position` = close active position
-- `suggest-trade` = queue a manual buy/sell suggestion
-- `update-sl` / `update-tp` = update active levels
+- `start` = resume Futures entries subject to reconciliation checks
+- `stop` = pause Futures entries and clear a pending suggestion; existing position management and Spot continue
+- `restart` = reload both contracts and preserve the Futures pause state
+- `close-position` = request closure of the identified position; **Close the Floor** also requests a pause
+- `suggest-trade` = queue a manual buy/sell suggestion; acceptance can resume Futures entries
+- `update-sl` / `update-tp` = update active levels; these and `close-position` require `position_id`
 
 ## Stop / Cleanup
 
-Stop the stack:
+Stop the live stack after reviewing exposure and stopping the bot with
+SIGINT as described above. Include any other active profiles:
 
 ```bash
-docker compose down
+docker compose --profile live --profile watchtower down
 ```
 
-Stop and remove the runtime volume:
-
-```bash
-docker compose down -v
-```
-
-Use `down -v` only if you intentionally want to wipe `/runtime`.
-
-Removing the volume deletes the canonical Treasury ledger as well as Futures history. It is not a routine redeploy step.
+**Never use `down -v` during an upgrade.** Removing the named volume deletes
+the canonical Treasury ledger and Futures history. The stand override uses
+a host directory with a separate lifecycle.

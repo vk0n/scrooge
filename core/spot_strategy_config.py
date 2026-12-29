@@ -8,7 +8,7 @@ from typing import Any
 
 from core.spot_progression import ProgressiveSwingConfig
 from core.spot_signal import SpotSignalConfig
-from core.spot_waiter_cleanup import AgingCleanupRule, WaiterCleanupConfig
+from core.spot_waiter_cleanup import AgingCleanupRule, WaiterCleanupConfig, disabled_cleanup
 
 
 _TREASURY_KEYS = {"signal_refresh_seconds", "signal", "progression", "waiter_cleanup"}
@@ -43,7 +43,6 @@ _CLEANUP_REQUIRED_KEYS = {
     "max_open_bargains_per_asset",
     "deep_loss",
     "aging",
-    "capacity_cleanup",
 }
 _DEEP_LOSS_KEYS = {"min_age_days", "unrealized_pnl_pct", "required_reverse_level"}
 _AGING_KEYS = {"min_age_days", "required_reverse_level"}
@@ -138,62 +137,39 @@ class TreasuryStrategyConfig:
                 "campaign_capacity_pct": self.progression.campaign_capacity_pct,
                 "full_deploy_threshold_pct": self.progression.full_deploy_threshold_pct,
             },
-            "waiter_cleanup": {
-                "enabled": self.waiter_cleanup.enabled,
-                "max_open_bargains_per_asset": self.waiter_cleanup.max_open_bargains_per_asset,
-                "deep_loss_enabled": self.waiter_cleanup.deep_loss_enabled,
-                "deep_loss": {
-                    "min_age_days": self.waiter_cleanup.deep_loss_min_age_days,
-                    "unrealized_pnl_pct": self.waiter_cleanup.deep_loss_unrealized_pnl_pct,
-                    "required_reverse_level": self.waiter_cleanup.deep_loss_required_reverse_level,
-                },
-                "aging": [
-                    {
-                        "min_age_days": rule.min_age_days,
-                        "required_reverse_level": rule.required_reverse_level,
-                    }
-                    for rule in self.waiter_cleanup.aging_rules
-                ],
-                "aging_cleanup_enabled": self.waiter_cleanup.aging_cleanup_enabled,
-                "capacity_cleanup": {
-                    "enabled": self.waiter_cleanup.capacity_cleanup_enabled,
-                    "min_age_days": self.waiter_cleanup.capacity_cleanup_min_age_days,
-                    "required_reverse_level": (
-                        self.waiter_cleanup.capacity_cleanup_required_reverse_level
-                    ),
-                },
-            },
         }
 
 
 def treasury_strategy_config_from_mapping(payload: Any) -> TreasuryStrategyConfig:
     treasury = _mapping(payload, field="treasury")
     _reject_unknown(treasury, _TREASURY_KEYS, field="treasury")
-    _require(treasury, _TREASURY_KEYS, field="treasury")
+    _require(treasury, _TREASURY_KEYS - {"waiter_cleanup"}, field="treasury")
 
     signal = _mapping(treasury["signal"], field="treasury.signal")
     progression = _mapping(treasury["progression"], field="treasury.progression")
-    cleanup = _mapping(treasury["waiter_cleanup"], field="treasury.waiter_cleanup")
     _reject_unknown(signal, _SIGNAL_KEYS, field="treasury.signal")
     _reject_unknown(progression, _PROGRESSION_KEYS, field="treasury.progression")
-    _reject_unknown(cleanup, _CLEANUP_KEYS, field="treasury.waiter_cleanup")
     _require(signal, _SIGNAL_REQUIRED_KEYS, field="treasury.signal")
     _require(progression, _PROGRESSION_KEYS, field="treasury.progression")
+    if "waiter_cleanup" in treasury:
+        _validate_legacy_cleanup(treasury)
+    return _parse_strategy(treasury, signal, progression, disabled_cleanup())
+
+
+def _validate_legacy_cleanup(treasury):
+    """Accept old files without carrying their exit rules or capacity into live trading."""
+    cleanup = _mapping(treasury["waiter_cleanup"], field="treasury.waiter_cleanup")
+    _reject_unknown(cleanup, _CLEANUP_KEYS, field="treasury.waiter_cleanup")
     _require(cleanup, _CLEANUP_REQUIRED_KEYS, field="treasury.waiter_cleanup")
 
     deep_loss = _mapping(cleanup.get("deep_loss"), field="treasury.waiter_cleanup.deep_loss")
-    capacity = _mapping(
-        cleanup.get("capacity_cleanup"),
-        field="treasury.waiter_cleanup.capacity_cleanup",
-    )
+    # Accept legacy configuration files, but never reactivate capacity exits in live trading.
+    if "capacity_cleanup" in cleanup:
+        capacity = _mapping(cleanup["capacity_cleanup"], field="treasury.waiter_cleanup.capacity_cleanup")
+        _reject_unknown(capacity, _CAPACITY_CLEANUP_KEYS, field="treasury.waiter_cleanup.capacity_cleanup")
+        _require(capacity, _CAPACITY_CLEANUP_REQUIRED_KEYS, field="treasury.waiter_cleanup.capacity_cleanup")
     _reject_unknown(deep_loss, _DEEP_LOSS_KEYS, field="treasury.waiter_cleanup.deep_loss")
-    _reject_unknown(capacity, _CAPACITY_CLEANUP_KEYS, field="treasury.waiter_cleanup.capacity_cleanup")
     _require(deep_loss, _DEEP_LOSS_KEYS, field="treasury.waiter_cleanup.deep_loss")
-    _require(
-        capacity,
-        _CAPACITY_CLEANUP_REQUIRED_KEYS,
-        field="treasury.waiter_cleanup.capacity_cleanup",
-    )
     raw_aging = cleanup.get("aging")
     if not isinstance(raw_aging, list):
         raise ValueError("treasury.waiter_cleanup.aging must be a list.")
@@ -210,6 +186,10 @@ def treasury_strategy_config_from_mapping(payload: Any) -> TreasuryStrategyConfi
             field=f"treasury.waiter_cleanup.aging[{index}]",
         )
 
+    _parse_cleanup(cleanup, deep_loss, raw_aging)
+
+
+def _parse_strategy(treasury, signal, progression, cleanup):
     return TreasuryStrategyConfig(
         signal_refresh_seconds=_number(
             treasury["signal_refresh_seconds"],
@@ -268,7 +248,12 @@ def treasury_strategy_config_from_mapping(payload: Any) -> TreasuryStrategyConfi
                 field="treasury.progression.full_deploy_threshold_pct",
             ),
         ),
-        waiter_cleanup=WaiterCleanupConfig(
+        waiter_cleanup=cleanup,
+    )
+
+
+def _parse_cleanup(cleanup, deep_loss, raw_aging):
+    return WaiterCleanupConfig(
             enabled=_boolean(cleanup["enabled"], field="treasury.waiter_cleanup.enabled"),
             max_open_bargains_per_asset=_integer(
                 cleanup["max_open_bargains_per_asset"],
@@ -307,17 +292,5 @@ def treasury_strategy_config_from_mapping(payload: Any) -> TreasuryStrategyConfi
                 cleanup.get("aging_cleanup_enabled", True),
                 field="treasury.waiter_cleanup.aging_cleanup_enabled",
             ),
-            capacity_cleanup_enabled=_boolean(
-                capacity["enabled"],
-                field="treasury.waiter_cleanup.capacity_cleanup.enabled",
-            ),
-            capacity_cleanup_min_age_days=_number(
-                capacity["min_age_days"],
-                field="treasury.waiter_cleanup.capacity_cleanup.min_age_days",
-            ),
-            capacity_cleanup_required_reverse_level=_integer(
-                capacity.get("required_reverse_level", 1),
-                field="treasury.waiter_cleanup.capacity_cleanup.required_reverse_level",
-            ),
-        ),
+            capacity_cleanup_enabled=False,
     )

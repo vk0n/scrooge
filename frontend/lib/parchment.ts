@@ -55,19 +55,15 @@ export function valueAt(values: object, path: string): unknown {
 }
 
 export function clauses(scope: Scope, values: object): Clause[] {
-  if (scope === "office") return office;
+  if (scope === "office") {
+    const daily = valueAt(values,"live") !== false && valueAt(values,"strategy_mode") === "realtime"
+      && String(valueAt(values,"symbol")).toUpperCase() === "BTCUSDT";
+    return daily ? office.map(c => ({...c,fields:c.fields.filter(f => !f.path.endsWith("_qty_threshold"))})) : office;
+  }
   function series(key: string, label: string, max?: number) {
     const path = "signal." + key;
     return (valueAt(values, path) as number[]).map((_, i) => field(path + "." + i, label + " L" + (i + 1), "%", 0, max));
   }
-  function relief(key: string, label: string) {
-    const path = "waiter_cleanup." + key;
-    return [
-      field(path + ".min_age_days", label + " age", "days", 0),
-      { path: path + ".required_reverse_level", label: label + " reverse", options: ["1", "2", "3", "4"], unit: "L" }
-    ];
-  }
-  const aging = valueAt(values, "waiter_cleanup.aging") as object[];
   return [
     { title: "Market bell", fields: [field("signal_refresh_seconds", "Refresh", "s", 30)] },
     { title: "Signal ladders", fields: [
@@ -81,22 +77,10 @@ export function clauses(scope: Scope, values: object): Clause[] {
     { title: "Campaign stakes", fields: [
       ...series("base_tranches_pct", "Campaign", 100), ...series("accumulation_tranches_pct", "Reserve", 100)
     ] },
-    { title: "Bargain goal", fields: [field("progression.close_profit_pct", "Bargain Goal", "%", 0)] },
+    { title: "Initial goal", fields: [field("progression.close_profit_pct", "Initial Goal", "%", 0)] },
     { title: "Inventory discipline", fields: [
       field("progression.campaign_capacity_pct", "Campaign capacity", "%", 0, 100),
       field("progression.full_deploy_threshold_pct", "Full deploy threshold", "%", 0, 100)
-    ] },
-    { title: "Patient waiters", fields: [
-      toggle("waiter_cleanup.enabled", "Cleanup"),
-      { ...field("waiter_cleanup.max_open_bargains_per_asset", "Open per asset", "", 1), integer: true },
-      toggle("waiter_cleanup.aging_cleanup_enabled", "Aging"),
-      ...aging.flatMap((_, i) => relief("aging." + i, "Aging " + (i + 1)))
-    ] },
-    { title: "Loss and capacity relief", fields: [
-      toggle("waiter_cleanup.deep_loss_enabled", "Deep loss"),
-      field("waiter_cleanup.deep_loss.unrealized_pnl_pct", "Deep loss PnL", "%", undefined, 0),
-      ...relief("deep_loss", "Deep loss"), toggle("waiter_cleanup.capacity_cleanup.enabled", "Capacity cleanup"),
-      ...relief("capacity_cleanup", "Capacity")
     ] }
   ];
 }

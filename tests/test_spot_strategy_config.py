@@ -6,8 +6,8 @@ from unittest.mock import patch
 import yaml
 
 from api.services import config_service
-from core.spot_waiter_cleanup import waiter_cleanup_config_from_mapping
-from core.treasury_strategy_config import treasury_strategy_config_from_mapping
+from core.spot_waiter_cleanup import disabled_cleanup
+from core.spot_strategy_config import treasury_strategy_config_from_mapping
 
 
 def treasury_rules() -> dict:
@@ -54,21 +54,14 @@ class TreasuryStrategyConfigTests(unittest.TestCase):
 
         config = treasury_strategy_config_from_mapping(live_rules)
 
-        self.assertEqual(config.waiter_cleanup.max_open_bargains_per_asset, 11)
-        self.assertEqual(config.waiter_cleanup.capacity_cleanup_min_age_days, 30)
-        self.assertEqual(config.waiter_cleanup.capacity_cleanup_required_reverse_level, 1)
-        self.assertEqual(config.waiter_cleanup.deep_loss_min_age_days, 6)
-        self.assertEqual(config.waiter_cleanup.deep_loss_unrealized_pnl_pct, -45)
-        self.assertEqual(config.waiter_cleanup.deep_loss_required_reverse_level, 4)
-        self.assertEqual(
-            tuple(
-                (rule.min_age_days, rule.required_reverse_level)
-                for rule in config.waiter_cleanup.aging_rules
-            ),
-            ((45, 3), (60, 2), (120, 1)),
-        )
+        self.assertNotIn("waiter_cleanup",live_rules)
+        self.assertEqual(config.progression.close_profit_pct,5)
+        self.assertFalse(config.waiter_cleanup.enabled)
+        self.assertFalse(config.waiter_cleanup.deep_loss_enabled)
+        self.assertFalse(config.waiter_cleanup.aging_cleanup_enabled)
+        self.assertFalse(config.waiter_cleanup.capacity_cleanup_enabled)
 
-    def test_backtest_template_cleanup_matches_live_baseline(self):
+    def test_default_template_and_live_rules_disable_cleanup(self):
         root = Path(__file__).resolve().parents[1]
         live = yaml.safe_load((root / "config" / "live.yaml").read_text(encoding="utf-8"))
         template = yaml.safe_load(
@@ -76,13 +69,13 @@ class TreasuryStrategyConfigTests(unittest.TestCase):
         )
         backtest_rules = template["spot_backtest"]["strategy"]
 
-        self.assertEqual(
-            waiter_cleanup_config_from_mapping(backtest_rules["waiter_cleanup"]),
-            treasury_strategy_config_from_mapping(live["treasury"]).waiter_cleanup,
-        )
+        self.assertNotIn("waiter_cleanup", backtest_rules)
+        self.assertEqual(treasury_strategy_config_from_mapping(live["treasury"]).waiter_cleanup, disabled_cleanup())
 
     def test_parses_all_live_rules(self):
         config = treasury_strategy_config_from_mapping(treasury_rules())
+        self.assertFalse(config.waiter_cleanup.capacity_cleanup_enabled)
+        self.assertNotIn("waiter_cleanup", config.as_mapping())
 
         self.assertEqual(config.signal.levels_pct, (2.0, 3.0, 4.0, 6.0))
         self.assertEqual(config.signal.accumulation_levels_pct, (4.0, 6.0, 8.0, 12.0))
@@ -94,9 +87,16 @@ class TreasuryStrategyConfigTests(unittest.TestCase):
         self.assertEqual(config.signal.accumulation_rearm_confirmation_hours, 6.0)
         self.assertEqual(config.progression.close_profit_pct, 4.0)
         self.assertEqual(config.progression.estimated_fee_rate, 0.001)
-        self.assertEqual(config.waiter_cleanup.deep_loss_unrealized_pnl_pct, -25.0)
-        self.assertTrue(config.waiter_cleanup.deep_loss_enabled)
-        self.assertTrue(config.waiter_cleanup.aging_cleanup_enabled)
+        self.assertEqual(config.waiter_cleanup, disabled_cleanup())
+
+    def test_production_cleanup_is_validated_but_never_reactivated(self):
+        rules = treasury_rules()
+        rules["waiter_cleanup"]["deep_loss"]["min_age_days"] = 6
+        rules["waiter_cleanup"]["capacity_cleanup"] = dict(enabled=True, min_age_days=30, required_reverse_level=1)
+        parsed = treasury_strategy_config_from_mapping(rules)
+        del rules["waiter_cleanup"]
+        self.assertEqual(parsed, treasury_strategy_config_from_mapping(rules))
+        self.assertNotIn("waiter_cleanup", parsed.as_mapping())
 
     def test_parses_independent_cleanup_switches(self):
         rules = treasury_rules()

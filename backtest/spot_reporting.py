@@ -16,6 +16,7 @@ from backtest.spot_report_html import (
     write_spot_backtest_html,
 )
 from backtest.spot_scenario import scenario_as_dict, write_scenario_snapshot
+from core.spot_buyback import portfolio_recovery_pct
 from core.spot_progression import policy_sellable_reference
 from core.spot_swing import calculate_swing_economics
 from core.spot_waiter_cleanup import CLEANUP_REASONS, is_cleanup_reason
@@ -193,8 +194,8 @@ def _bargain_cash_flow_metrics(swings: list[dict[str, Any]]) -> dict[str, Any]:
                 "close_type": (
                     "cleanup"
                     if is_cleanup_reason(close_reason)
-                    else "profit_target"
-                    if close_reason == "profit_target"
+                    else close_reason
+                    if close_reason in ("profit_target", "peak_buyback")
                     else "other"
                 ),
                 "objective": str(swing.get("trading_objective") or "unknown"),
@@ -224,7 +225,7 @@ def _bargain_cash_flow_metrics(swings: list[dict[str, Any]]) -> dict[str, Any]:
 
     by_close_type = {
         close_type: summarize([item for item in rows if item["close_type"] == close_type])
-        for close_type in ("profit_target", "cleanup", "other")
+        for close_type in ("profit_target", "peak_buyback", "cleanup", "other")
     }
     cleanup_top_up = float(by_close_type["cleanup"]["spendable_top_up_quote"])
     cleanup_released = float(by_close_type["cleanup"]["cash_released_quote"])
@@ -1182,6 +1183,9 @@ def build_spot_backtest_report(result: SpotBacktestResult) -> dict[str, Any]:
                 "average_cost": state.average_cost,
                 "effective_entry_cost": capital_performance["effective_entry_cost"],
                 "target_holding": state.target_quantity,
+                "recovery_gap": state.recovery_gap,
+                "recovered_from_trades": state.recovered_from_trades,
+                "recovered_from_accumulation": state.recovered_from_accumulation,
                 "protected_floor": state.protected_floor,
                 "binance_quantity": state.binance_quantity,
                 "cold_storage_quantity": state.cold_storage_quantity,
@@ -1261,6 +1265,10 @@ def build_spot_backtest_report(result: SpotBacktestResult) -> dict[str, Any]:
     )
     weighted_actual_recovery_pct = weighted_recovery("actual_final_quantity_pct")
     relative_wealth = dict(result.risk_metrics["relative_wealth"])
+    recovery_pct = portfolio_recovery_pct(
+        (asset["final"]["target_holding"], asset["final"]["recovery_gap"], asset["market"]["ending_price"])
+        for asset in per_asset.values()
+    )
     report = {
         "scenario": {
             "name": result.scenario.name,
@@ -1269,9 +1277,12 @@ def build_spot_backtest_report(result: SpotBacktestResult) -> dict[str, Any]:
             "interval": result.scenario.interval,
             "asset_order": list(result.scenario.asset_order),
             "data_source": result.data_source,
+            "initial_goal_pct": result.scenario.progression.close_profit_pct,
+            "adaptive_buybacks": not result.scenario.waiter_cleanup.enabled,
         },
         "portfolio": {
             "starting_treasury_value": initial_value,
+            "recovery_gap_pct": recovery_pct,
             "final_treasury_value": final_value,
             "hodl_final_treasury_value": hodl_final,
             "difference_vs_hodl": final_value - hodl_final,

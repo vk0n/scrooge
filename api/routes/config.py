@@ -8,13 +8,14 @@ import yaml
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from core.treasury_strategy_config import treasury_strategy_config_from_mapping
+from core.spot_strategy_config import treasury_strategy_config_from_mapping
 from services.config_service import (
     config_write_lock,
     CONFIG_PATH,
     extract_editable_config,
     load_config,
     office_contract,
+    uses_daily_sizing,
     parse_draft,
     render_parchment,
     update_editable_config,
@@ -176,10 +177,17 @@ def update_editable(payload: EditableConfigPayload) -> dict[str, object]:
     return result
 
 
-def _validate_contract(draft: dict[str, Any]) -> dict[str, Any]:
+def _validate_contract(draft: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
     contract = EditableConfigPayload.model_validate(draft, strict=True)
     values = contract.model_dump()
     del values["initial_balance"], values["live"]
+    if values.get("params"):
+        for side in ("long","short"):
+            key = f"rsi_{side}_qty_threshold"
+            if uses_daily_sizing({**values,"live":current.get("live")}):
+                values["params"].pop(key,None)
+            elif uses_daily_sizing(current) and key not in draft["params"]:
+                values["params"][key] = current["params"][key]
     if set(values) != set(draft):
         raise ValueError("Use only the Futures contract fields; keep all clauses.")
     for key, value in values.items():
@@ -201,11 +209,11 @@ def _parchment(treasury: bool, payload: DraftPayload | None = None) -> dict[str,
         if (payload.raw_text is None) == (payload.values is None):
             raise ValueError("Supply either YAML or clause values.")
         draft = payload.values if payload.values is not None else parse_draft(payload.raw_text or "")
-        values = (treasury_strategy_config_from_mapping(draft).as_mapping()
-                  if treasury else _validate_contract(draft))
-        raw = yaml.safe_dump(values, sort_keys=False)
         with config_write_lock():
             current = load_config()
+            values = (treasury_strategy_config_from_mapping(draft).as_mapping()
+                      if treasury else _validate_contract(draft,current))
+            raw = yaml.safe_dump(values, sort_keys=False)
             base = render_parchment(current, treasury=treasury)
             if payload.revision != base["revision"]:
                 raise HTTPException(status_code=409, detail="The configuration changed. Reload before editing.")

@@ -1229,7 +1229,7 @@ class SpotExecutionTests(unittest.TestCase):
 
         self.assertEqual(client.create_calls, 0)
 
-    def test_asset_profit_close_cannot_use_spendable_cash_but_cleanup_can(self):
+    def test_asset_profit_close_and_cleanup_cannot_use_spendable_cash(self):
         portfolio_service.create_portfolio_transaction(
             {
                 "tx_type": "deposit",
@@ -1272,6 +1272,7 @@ class SpotExecutionTests(unittest.TestCase):
         append_spot_swing_execution(
             {
                 "execution_id": "asset-close-budget-open",
+                "executed_at_ms": 1_790_000_000_000,
                 "swing_id": "asset-close-budget",
                 "symbol": "BTCUSDT",
                 "side": "sell",
@@ -1297,13 +1298,50 @@ class SpotExecutionTests(unittest.TestCase):
                 }
             )
 
+        with self.assertRaisesRegex(ValueError, "only \\$100.00 USDT is available"):
+            portfolio_service.create_strategy_spot_order_intent(
+                {**base, "reason": {"action_type": "close", "close_reason": "deep_loss_cleanup"}}
+            )
         cleanup = portfolio_service.create_strategy_spot_order_intent(
             {
                 **base,
+                "quantity": 0.9,
                 "reason": {"action_type": "close", "close_reason": "deep_loss_cleanup"},
             }
         )
-        self.assertGreater(cleanup["available_quote_quantity"], 150)
+        self.assertEqual(cleanup["available_quote_quantity"], 100)
+        self._queue_preview(cleanup)
+        client = FakeSpotExecutionClient(usdt_free=200)
+        executor = SpotOrderExecutor(client, logger=logging.getLogger(__name__), db_path=self.db_path)
+        executor.execute(cleanup["intent_id"])
+        self.assertEqual(client.order_params["type"], "LIMIT")
+        self.assertEqual(client.order_params["timeInForce"], "FOK")
+        self.assertLessEqual(float(client.order_params["price"]) * 0.9 * 1.001, 100)
+
+    def test_cash_peak_buyback_is_limited_to_own_proceeds(self):
+        from core.runtime_db import save_spot_buyback, spot_inventory_recovery
+        portfolio_service.update_portfolio_asset_policy("BTC",dict(target_quantity=1,
+            minimum_holding_pct=40,trading_objective="accumulate_cash"))
+        save_exchange_account_snapshot(dict(captured_at_ms=int(time.time()*1000), can_trade=True,
+            balances=[dict(asset_symbol="BTC",free=1,locked=0),dict(asset_symbol="USDT",free=500,locked=0)]))
+        create_spot_swing(dict(swing_id="peak",asset_symbol="BTC",quote_symbol="USDT",
+            origin_side="sell",trading_objective="accumulate_cash",source="strategy"))
+        append_spot_swing_execution(dict(swing_id="peak",symbol="BTCUSDT",execution_id="sale-peak",
+            executed_at_ms=1_790_000_000_000,side="sell",quantity=1,price=90,source="strategy"))
+        snapshot = dict(phase="Armed",trigger=100.8,peak=105,pullback=4.5,rv=4,
+                        as_of=int(time.time()*1000),goal=None,armed_at=1_790_000_001_000)
+        self.assertTrue(save_spot_buyback("peak",snapshot))
+        request = dict(asset_symbol="BTC",side="buy",swing_id="peak",strategy_action_type="close",
+                       reason=dict(action_type="close",close_reason="peak_buyback",buyback=snapshot))
+        with self.assertRaisesRegex(ValueError, "only \\$90.00 USDT"):
+            portfolio_service.create_strategy_spot_order_intent(dict(request,quantity=1))
+        preview = portfolio_service.create_strategy_spot_order_intent(dict(request,quantity=.89))
+        self._queue_preview(preview)
+        client = FakeSpotExecutionClient(usdt_free=500)
+        SpotOrderExecutor(client, logger=logging.getLogger(__name__),db_path=self.db_path).execute(preview["intent_id"])
+        self.assertEqual(client.order_params["timeInForce"],"FOK")
+        self.assertLessEqual(float(client.order_params["price"])*.89*1.001,90)
+        self.assertAlmostEqual(spot_inventory_recovery("manual_spot")["BTC","USDT"]["gap"],.11)
 
     def test_manual_bargain_close_uses_executor_and_closes_linked_swing(self):
         portfolio_service.update_portfolio_asset_policy(

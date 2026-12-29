@@ -16,9 +16,9 @@ function load(name, imports = {}, globals = {}) {
   return exports;
 }
 
-const { sendInstruction } = load("office-instructions");
+const { sendInstruction } = load("futures-instructions");
 const { vaultReserve } = load("vault-reserve");
-const { confirmedFill, transferMatches } = load("treasury-receipts");
+const { confirmedFill, transferMatches } = load("spot-receipts");
 const receipt = (step, status) => ({ command_id: step, action: step.replaceAll("-", "_"), status });
 
 function apiAt(pathname, status) {
@@ -74,7 +74,7 @@ test("clause edits preserve unrelated values and review just the changed levels"
   form.set("signal.levels_pct.0", "2");
   const draft = clauseDraft(values, form);
   assert.equal(draft.extra, 23);
-  assert.deepEqual(changes("treasury", values, draft), [["Bargain Goal", "5% → 6%"]]);
+  assert.deepEqual(changes("treasury", values, draft), [["Initial Goal", "5% → 6%"]]);
   assert.equal(values.progression.close_profit_pct, 5);
 });
 

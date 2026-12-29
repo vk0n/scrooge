@@ -35,7 +35,10 @@ scrooge/
 
 Office is the live Binance USD-M Futures book. It owns the current leveraged trade, realtime market and account streams, indicator-driven decisions, Safety Net, Treasure Mark, Tail Guard, and operator controls.
 
-See [live Futures reconciliation](docs/futures-lifecycle.md) for deployment,
+The checked-in live preset uses BTCUSDT at 3×. Realtime entries scale the
+margin-limited quantity by 50–100% using three closed BTC Spot daily signals.
+Direction matters: Office shows separate long and short estimates. Check the
+mounted contract before starting the bot. See [Futures sizing and reconciliation](docs/futures-lifecycle.md) for deployment,
 pending orders, external exits, PnL boundaries and the optional emergency stop.
 
 #### Strategy Modes
@@ -71,21 +74,26 @@ The documented live baseline is:
 - market check every `60s`
 - Bargain signal levels `2% / 3% / 4% / 5%`
 - accumulation BUY levels `10% / 15% / 20% / 30%`
-- Bargain campaign stakes `10% / 20% / 30% / 40%`
+- SELL base stakes `10% / 20% / 30% / 40%` of frozen campaign capacity, adjusted by daily market conditions and eligible dust
 - accumulation tranches `1% / 3% / 5% / 10%` of spendable cash
-- Bargain Goal `5%` gross
-- campaign capacity `50%`, with full deployment below `25%` remaining allowance
+- Initial Goal `5%` gross for 14 full days, then weekly deductions and daily market adjustments
+- campaign capacity `50%`, with full deployment at or below `25%` remaining allowance
 - at least `3%` cheaper accumulation entries inside a cycle; deeper levels are not cooldown-limited
 - accumulation rearm after a `10%` recovery from the local low and `12h` with rolling change at or above `-5%`
 - `24h` cooldown between the last fill of the previous cycle and the first fill after rearm
-- at most `10` open Bargains per asset
-- deep-loss relief after `15d` at or below `-25%`; aging gates at `30d / 60d / 90d`
+- five open Bargains per asset when BTC EMA50 and asset directional ADX14 are both Up; otherwise sellable inventory limits new openings
+- a reached negative Goal arms a peak-based RV20 buyback unless the original profitable threshold is already met; no timeout or forced capacity exit
+- automatic buybacks spend only the Bargain's own committed proceeds; future gains and standalone accumulation repair inventory deficits before Target growth
 
-The complete live behavior and accounting contract is documented in [docs/spot-treasury.md](docs/spot-treasury.md).
+The complete live behavior and accounting contract is documented in [docs/spot-trading.md](docs/spot-trading.md).
 
 ## Installation
 
 ### Python Stack
+
+Use Python 3.13 as in the bot image. Run the examples from the repository root
+in separate shells. `requirements/full.txt` covers the bot and backtests;
+install API and ops dependencies as well for local development and tests.
 
 ```bash
 git clone https://github.com/vk0n/scrooge.git
@@ -93,7 +101,7 @@ cd scrooge
 
 python -m venv scrooge-env
 source scrooge-env/bin/activate
-pip install -r requirements/full.txt
+python -m pip install -r requirements/full.txt -r api/requirements.txt -r ops/requirements.txt
 ```
 
 ### Frontend
@@ -105,13 +113,17 @@ npm install
 
 ### Environment
 
-Create `.env` with at least:
+For local live use, create a private `.env` at the repository root. Supply
+credentials only to the services that need them. The paths and Redis hostname
+in [.env.example](.env.example) target Compose. For a native run use local paths
+and a reachable Redis host (typically `127.0.0.1`).
 
 ```env
 BINANCE_API_KEY=your_api_key
 BINANCE_API_SECRET=your_api_secret
 SCROOGE_GUI_USERNAME=admin
 SCROOGE_GUI_PASSWORD=strong_password_here
+SCROOGE_REDIS_HOST=127.0.0.1
 ```
 
 Optional machine-to-machine control token:
@@ -138,6 +150,7 @@ Auxiliary research configs:
 - [config/backtest.yaml](config/backtest.yaml)
 - [config/compare.yaml](config/compare.yaml)
 - [config/param_grid.yaml](config/param_grid.yaml)
+- [config/spot_backtest.template.yaml](config/spot_backtest.template.yaml) — zero quantities; use `--per-asset-usdt 1000` for the balanced research portfolio
 
 Treat checked-in configs as working presets:
 - they are meant to be copied, edited, and compared
@@ -163,9 +176,13 @@ By default:
   - `bb: closed`
   - `atr: intrabar`
 
-Run locally:
+These commands can submit real orders. Check the mounted configuration,
+credentials and saved pause state first. Export Redis settings before
+starting Python because the command channel reads them at import time.
+For a local Redis instance:
 
 ```bash
+export SCROOGE_REDIS_HOST=127.0.0.1
 python main.py
 ```
 
@@ -199,14 +216,12 @@ Live runtime behavior:
 
 ### Local control plane
 
-API:
+API: export the GUI credentials in the API shell. Use local HTTP settings
+only for development. See [API setup](api/README.md).
 
 ```bash
-cd api
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn main:app --reload --port 8000
+SCROOGE_REDIS_HOST=127.0.0.1 SCROOGE_SESSION_COOKIE_SECURE=0 ./scrooge-env/bin/python -m uvicorn \
+  main:app --app-dir api --reload --port 8000
 ```
 
 Frontend:
@@ -277,11 +292,13 @@ Review the preview and insert `--apply PREVIEW_ID` before ACTION on the same com
 An incompatible schema blocks repairs; ops never migrates it. A new repair makes
 a SQLite backup under `ops-backups/` beside the database and records the result
 in `event_history` in the same transaction as the repair. See the
-[Spot reconciliation notes](docs/spot-treasury.md).
+[Spot reconciliation notes](docs/spot-trading.md).
 
 ## Research Mode
 
-Research mode is offline and auxiliary. It validates and tunes the two live strategies using isolated historical state; it does not submit live orders or replace the Office/Treasury runtime contract.
+Research uses simulated execution. Uncached candles, exchange filters and daily
+indicators can require public Binance access. Keep run directories separate
+from live storage. See [independent Spot and Futures rolling windows](docs/spot-backtesting.md#independent-rolling-windows).
 
 ### Futures Backtests
 
@@ -307,7 +324,9 @@ Backtest runs automatically isolate artifacts when `backtest_run_dir: auto`:
 - `runtime/backtests/<run_id>/...`
 - `runtime/backtests/latest`
 
-The checked-in backtest preset mirrors the tuned realtime baseline:
+The checked-in backtest preset covers 30 days by default. BTCUSDT realtime
+simulation uses closed BTC Spot daily votes for entry sizing. A longer event
+stream is required for annual rolling windows.
 - `strategy_mode: realtime`
 - `backtest_input_mode: agg_trade_stream`
 - `agg_trade_tick_interval: 5s`
@@ -443,7 +462,7 @@ Frontend details:
 - [frontend/README.md](frontend/README.md)
 
 Live Treasury details:
-- [docs/spot-treasury.md](docs/spot-treasury.md)
+- [docs/spot-trading.md](docs/spot-trading.md)
 - [docs/runtime-storage.md](docs/runtime-storage.md)
 
 Research details:

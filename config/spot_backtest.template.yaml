@@ -6,33 +6,35 @@ spot_backtest:
   warmup_candles: 1440
   starting_usdt: 0
 
-  # Quantities are deliberately zero. Prefer --export-current, then review the snapshot.
+  # Use --per-asset-usdt 1000 for equal starts, or supply funded holdings and Targets.
   assets:
     NEAR: &asset_template
       quantity: 0
       entry_cost: null
       custody: {binance: 0, cold_storage: 0, unassigned: 0}
       target_holding: 0
-      minimum_holding_pct: 100
-      trading_objective: null
-    XRP: *asset_template
-    ATOM: *asset_template
+      minimum_holding_pct: 40
+      trading_objective: accumulate_cash
+    XRP: &growth_asset
+      <<: *asset_template
+      trading_objective: accumulate_asset
+    ATOM: *growth_asset
     ICP: *asset_template
-    GRAM: *asset_template
+    ETH: *growth_asset
     DYDX: *asset_template
-    TIA: *asset_template
-    DOT: *asset_template
+    SOL: *growth_asset
+    DOT: *growth_asset
     FIL: *asset_template
-    WCT: *asset_template
+    BNB: *asset_template
 
   execution:
     fee_rate: 0.001
-    slippage_bps: 0
+    slippage_bps: 5
     force_close_at_end: false
 
   strategy:
     signal:
-      levels_pct: [5, 8, 12, 18]
+      levels_pct: [2, 3, 4, 5]
       base_tranches_pct: [10, 20, 30, 40]
       accumulation_levels_pct: [10, 15, 20, 30]
       accumulation_tranches_pct: [1, 3, 5, 10]
@@ -42,26 +44,11 @@ spot_backtest:
       accumulation_rearm_signal_above_pct: -5
       accumulation_rearm_confirmation_hours: 12
     progression:
-      close_profit_pct: 3
+      close_profit_pct: 10
       estimated_fee_rate: 0.001
       free_cash_retention_pct: 0
       campaign_capacity_pct: 50
       full_deploy_threshold_pct: 25
-    waiter_cleanup:
-      enabled: true
-      max_open_bargains_per_asset: 11
-      deep_loss:
-        min_age_days: 6
-        unrealized_pnl_pct: -45
-        required_reverse_level: 4
-      aging:
-        - {min_age_days: 45, required_reverse_level: 3}
-        - {min_age_days: 60, required_reverse_level: 2}
-        - {min_age_days: 120, required_reverse_level: 1}
-      capacity_cleanup:
-        enabled: true
-        min_age_days: 30
-        required_reverse_level: 1
 
   data_cache_dir: ../data/spot_backtest
   output_dir: ../runtime/spot_backtests/auto

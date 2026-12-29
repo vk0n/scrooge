@@ -320,7 +320,7 @@ class RollingSpotSignalMonitorTests(unittest.TestCase):
         self.assertEqual(snapshot["eligibility_reason"], "signal_unavailable")
         self.assertEqual(snapshot["error"], "offline")
 
-    def test_actionable_signal_uses_fixed_tranche_without_indicator_request(self):
+    def test_missing_daily_inputs_keep_base_tranche(self):
         self.policy("NEAR", objective="accumulate_cash")
         client = FakeTickerClient({"NEARUSDT": rolling_ticker(4, 4.4)})
 
@@ -331,6 +331,18 @@ class RollingSpotSignalMonitorTests(unittest.TestCase):
         self.assertNotIn("indicator_context", snapshot)
         self.assertNotIn("sizing_modifier", snapshot)
         self.assertEqual(client.calls, [{"symbol": "NEARUSDT"}])
+
+    def test_sell_daily_sizing_persists_entire_ladder(self):
+        self.policy("NEAR", objective="accumulate_cash")
+        monitor = self.monitor(FakeTickerClient({"NEARUSDT": rolling_ticker(4, 4.4)}))
+        monitor.daily.cache = {("NEARUSDT", 1): {"rv20": 5, "adx14": 27},
+                               ("BTCUSDT", 1): {"distance": 16}}
+        monitor.refresh_once()
+        snapshot = load_spot_signal_snapshot("NEAR", path=self.db_path)
+        self.assertEqual(snapshot["effect_multiplier"], 2)
+        self.assertEqual(snapshot["base_tranches_pct"], [20, 40, 60, 80])
+        self.assertEqual(snapshot["final_tranche_pct"], 80)
+        self.assertEqual(snapshot["accumulation_tranches_pct"], [1, 3, 5, 10])
 
     def test_hold_keeps_zero_final_tranche(self):
         self.policy("NEAR", objective="accumulate_cash")

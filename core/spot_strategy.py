@@ -11,6 +11,7 @@ from core.spot_progression import (
     plan_treasury_accumulation,
 )
 from core.spot_swing import calculate_sell_origin_committed_quote, calculate_swing_economics
+from core.spot_buyback import buyback_plan
 from core.spot_waiter_cleanup import (
     WaiterCleanupConfig,
     bargain_age_days,
@@ -35,7 +36,7 @@ def spot_action_phase(decision: dict[str, Any]) -> str:
     if decision.get("action_type") != "close":
         return "allocation"
     reason = decision.get("reason") if isinstance(decision.get("reason"), dict) else {}
-    return "profit_close" if reason.get("close_reason") == "profit_target" else "cleanup_close"
+    return "profit_close" if reason.get("close_reason") in ("profit_target","peak_buyback") else "cleanup_close"
 
 
 def spot_policy_eligibility(policy: dict[str, Any], *, execution_enabled: bool) -> tuple[bool, str]:
@@ -218,7 +219,7 @@ def finalize_spot_strategy_signal(
     *,
     execution_enabled: bool,
 ) -> dict[str, Any]:
-    """Apply the production policy gate to a fixed-allocation Spot signal."""
+    """Apply the production policy gate to a Spot signal."""
     eligible, eligibility_reason = spot_policy_eligibility(
         policy,
         execution_enabled=execution_enabled,
@@ -343,6 +344,9 @@ def plan_spot_strategy_action(
         return None
     resolved_config = config or ProgressiveSwingConfig()
     resolved_cleanup = cleanup_config or WaiterCleanupConfig()
+    if "daily_market" in signal:
+        resolved_cleanup = WaiterCleanupConfig(enabled=False,
+            max_open_bargains_per_asset=signal["daily_market"]["limit"])
     excluded_closes = excluded_close_swing_ids or set()
     close_candidates: list[tuple[float, int, str, dict[str, Any]]] = []
     active_swings: list[tuple[dict[str, Any], dict[str, Any], float]] = []
@@ -384,7 +388,11 @@ def plan_spot_strategy_action(
                 max(0.0, float(free_quote_reserve))
                 + committed_quote
             )
-        close = plan_profitable_close(
+        state = item.get("buyback")
+        if "daily_market" in signal and swing["origin_side"] == "sell" and not state:
+            continue
+        close = buyback_plan(state, swing, economics, current_price, committed_quote,
+                             resolved_config.estimated_fee_rate, item["gap"]) if state else plan_profitable_close(
             swing,
             economics,
             current_price=current_price,
@@ -396,8 +404,11 @@ def plan_spot_strategy_action(
                 observation["block"] = "close_funds"
             if swing.get("origin_side") == "sell" and close.get("favorable_move_pct") is not None:
                 goal = float(economics["weighted_opening_price"]) * (1 - resolved_config.close_profit_pct / 100)
-                if goal > observation.get("buyback_price", 0):
-                    observation.update(buyback_price=goal, buyback_id=swing["swing_id"])
+                if state:
+                    goal = state["trigger"]
+                if goal and goal > observation.get("buyback_price", 0):
+                    kind = "Arm" if state and (state["goal"] or 0)<0 else "Buyback"
+                    observation.update(buyback_price=goal, buyback_id=swing["swing_id"], trigger_kind=kind)
         if not close.get("eligible"):
             continue
         close_candidates.append(
@@ -412,7 +423,8 @@ def plan_spot_strategy_action(
                     "requested_quantity": close["quantity"],
                     "reason": {
                         "action_type": "close",
-                        "close_reason": "profit_target",
+                        "close_reason": "peak_buyback" if state and state["phase"]=="Armed" else "profit_target",
+                        **({"buyback": state} if state else {}),
                         "favorable_move_pct": close["favorable_move_pct"],
                         "close_profit_pct": close["close_profit_pct"],
                         "profit_threshold_basis": close["profit_threshold_basis"],
@@ -506,6 +518,8 @@ def plan_spot_strategy_action(
                             "action_type": "open",
                             "signal": opportunity,
                             "signal_level": level,
+                            "effect_multiplier": signal.get("effect_multiplier", 1.0),
+                            "sellable_before": holding.get("immediately_sellable_quantity"),
                             "rolling_change_pct": signal.get("rolling_change_pct"),
                             "base_tranche_pct": allocation_signal.get("base_tranche_pct"),
                             "final_tranche_pct": allocation_signal.get("base_tranche_pct"),
@@ -648,6 +662,11 @@ def plan_spot_strategy_action(
         and new_strategy_decision is not None
         and new_strategy_decision.get("action_type") == "open"
     )
+    if "daily_market" in signal:
+        if opening_capacity_blocked:
+            return {"action_type":"hold", "reason":{"hold_reason":"max_open_bargains_per_asset",
+                    "open_bargains":len(active_swings), "max_open_bargains_per_asset":5}}
+        return opening_price_hold or new_strategy_decision
     now_ms = int(signal.get("evaluated_at_ms") or signal.get("current_at_ms") or 0)
     marked_swings: list[tuple[int, str]] = []
     for swing, _economics, _committed_quote in active_swings:
@@ -745,12 +764,7 @@ def plan_spot_strategy_action(
             quantity = float(economics.get("remaining_quantity") or 0.0)
             quantity_basis = "remaining_asset"
             if close_side == "buy":
-                close_available_quote = available_quote
-                if free_quote_reserve is not None:
-                    close_available_quote = (
-                        max(0.0, float(free_quote_reserve))
-                        + committed_quote
-                    )
+                close_available_quote = min(available_quote, committed_quote)
                 cash_limited_quantity = (
                     max(0.0, float(close_available_quote))
                     / (current_price * (1.0 + resolved_config.estimated_fee_rate))

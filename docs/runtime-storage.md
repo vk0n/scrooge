@@ -23,13 +23,25 @@ Redis is a command queue and command-status channel. It is not a trading ledger 
 
 ## Bootstrap And Migration
 
-On a clean instance the bot or API resolves `SCROOGE_DB_PATH`, creates the database, applies every migration, and initializes missing runtime state. `schema_migrations` is the authoritative version record.
+The bot bootstraps `SCROOGE_DB_PATH` and initializes missing runtime state.
+Writable connections, including those opened by API requests, can create or
+migrate the database. `read_runtime_db()` skips migrations. `schema_migrations`
+is the authoritative version record.
 
 The required schema version is `RUNTIME_DB_SCHEMA_VERSION` in `core/runtime_db.py`.
 The standalone ops image compares it with the database before any repair; unlike
 the bot and API, it does not run migrations.
 
 Schema changes belong in explicit, forward-safe migration steps in `core/runtime_db.py`. Services may start against an older database and migrate it; they must not require an operator to edit tables manually.
+
+Schema 27 reconstructs missing recovery entries for closed strategy SELL Bargains
+in settlement order from actual fills, including base-asset fees. Units already
+credited to Target cannot also repair an earlier deficit. Historical standalone
+Accumulation was credited in full. Existing recovery records, open Bargains,
+manual operations, policy Targets and orders are preserved. Rows without fills
+are skipped. If recorded fills fail to establish a closed Bargain, migration
+stops for review. Before rollout, run bootstrap
+on a separate SQLite backup and inspect `spot_inventory_recovery` by account and pair.
 
 ## Tables
 
@@ -59,6 +71,8 @@ Schema changes belong in explicit, forward-safe migration steps in `core/runtime
 - `exchange_asset_balances`
 - `spot_order_intents`
 - `spot_order_status_events`
+- `spot_fee_fuel_tracking`
+- `spot_fee_fuel_events`
 
 ### Spot Strategy And Bargains
 
@@ -72,8 +86,12 @@ Schema changes belong in explicit, forward-safe migration steps in `core/runtime
 - `spot_accumulation_target_ratchets`
 - `spot_swing_target_ratchets`
 - `spot_manual_target_ratchets`
+- `spot_inventory_recovery`
 
-`spot_strategy_campaigns.last_opening_price` stores the confirmed average fill of the highest completed executable level: a SELL Bargain opening or an `ACCUMULATE_ASSET` BUY. It is preserved across `HOLD` and restarts, recovered from completed strategy intents when necessary, and reset by an opposite directional campaign.
+`spot_strategy_campaigns.last_opening_price` tracks the confirmed SELL fill
+for the directional campaign. `last_accumulation_opening_price` tracks the
+independent accumulation ladder. An opposite signal can reset the directional
+campaign while accumulation still waits for its own recovery and rearm conditions.
 
 ## Treasury Accounting Source Of Truth
 
@@ -92,6 +110,12 @@ The quote leg uses the same execution identity and is backfilled exactly once fo
 
 `spot_swings` and `spot_swing_executions` preserve each Bargain's lifecycle and exchange economics. They do not replace `portfolio_transactions`: confirmed fills settle the Swing and also produce the portfolio legs required to update holdings and cash.
 
+Count open exposure using materialized swings (`materialized_only=True`).
+An opening plan can leave a row without an execution. `reference_state_json`
+stores `initial_goal` for new sales and the `buyback` observation checkpoint,
+including Arm and Peak when applicable. Preserve these fields during restore.
+See [outage recovery](spot-trading.md#adaptive-goal-and-peak-buyback).
+
 The global Bargains Ledger and every per-asset Asset Ledger project the same Swing records. The UI does not maintain duplicate Bargain models. Filters, sorting, pagination, and expansion are presentation concerns over the shared API representation.
 
 Open Bargain objectives follow the current asset Policy. Closed Bargains preserve their historical objective. Realized fields expose quote cash gain and net asset change so `accumulate_cash` and `accumulate_asset` can be displayed in their economically meaningful units.
@@ -103,6 +127,11 @@ Target Holding changes are stored as separate idempotent projections:
 - `spot_accumulation_target_ratchets` for standalone strategy accumulation;
 - `spot_swing_target_ratchets` for finalized `accumulate_asset` Bargains;
 - `spot_manual_target_ratchets` for confirmed standalone manual Binance BUY/SELL orders.
+
+`spot_inventory_recovery` records deficits and repairs per account, asset,
+quote, source and event. Settlement losses leave Target intact. Future gains
+and standalone accumulation repair missing units first. The remaining gap
+is a strategy accounting measure and can differ from a custody shortfall.
 
 Manual BUY increases Target by net asset received. Manual SELL decreases Target by total asset debit, never below zero. A Swing close and a Treasury-intake operation are excluded from the generic manual ratchet path to prevent double application. Ratchets are idempotent across retries and restarts. Deposits, withdrawals, adjustments, and custody transfers do not infer Target changes.
 
@@ -138,6 +167,6 @@ Persisted timestamps are Unix milliseconds in UTC. Portfolio daily snapshots and
 
 ## Backup And Reset
 
-Back up at least the SQLite database and mounted YAML config before a production migration. The named `scrooge_runtime` volume survives normal container recreation.
+Back up at least the SQLite database and mounted YAML config before a production migration. Follow the [Compose backup and migration procedure](../DEPLOY_DOCKER.md#backup-and-migration). The named `scrooge_runtime` volume survives normal container recreation.
 
 `docker compose down -v` deletes the runtime volume and therefore the canonical database. Use it only for an intentional fresh start. A fresh production instance should carry secrets and reviewed config, not stale generated runtime artifacts.

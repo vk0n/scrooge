@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 from core.event_store import build_event_record, get_event_store
 from core.runtime_db import append_ui_log_entry as append_ui_log_db_entry
-from core.treasury_ledger import spot_order_presentation_message
+from core.spot_ledger import spot_order_presentation_message
 
 try:
     from api.services.push_service import dispatch_event_push
@@ -210,6 +210,8 @@ def _render_ui_message(code: str, context: dict[str, Any]) -> str:
             f"and the Treasure Mark at {tp}. Position size: {size}, leverage: {leverage}, opening fee: {fee}."
         )
         message += _half_stake_phrase(context.get("stake_mode"), context.get("rsi"))
+        if " confidence (" in str(context.get("stake_mode")) or str(context.get("stake_mode")).startswith("Manual allocation"):
+            message += f" Sizing: {context['stake_mode']}."
         if trigger_phrase:
             message += f" {trigger_phrase}"
         return message

@@ -1,6 +1,6 @@
 import unittest
 
-from core.treasury_effective_cost import replay_treasury_target_costs
+from core.spot_effective_cost import replay_treasury_target_costs
 
 
 PAIR = ("NEAR", "USDT")

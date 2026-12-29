@@ -7,9 +7,9 @@ import AuthGate from "../../components/AuthGate";
 import { useConfirmation, type Decision } from "../../components/Confirmation";
 import { fetchApi } from "../../lib/api";
 import { vaultReserve } from "../../lib/vault-reserve";
-import { confirmedFill, transferMatches, type TreasuryReceipt } from "../../lib/treasury-receipts";
+import { confirmedFill, transferMatches, type TreasuryReceipt } from "../../lib/spot-receipts";
 import { formatDateTimeEu } from "../../lib/datetime";
-import { AssetIntelligence, type StrategyReading } from "./AssetIntelligence";
+import { AssetIntelligence, trend, type DailyMarket, type StrategyReading } from "./AssetIntelligence";
 
 type SpotFeeFuel = {
   started_at_ms: number | null;
@@ -25,6 +25,9 @@ function trackedFeeCost(fuel?: SpotFeeFuel): number {
 }
 
 type PortfolioSummary = {
+  daily_market?:DailyMarket;
+  recovery_pct?:number|null;
+  phases?:Record<string,{count:number;committed:number}>;
   total_value: number;
   total_value_day_change: number | null;
   total_value_day_change_pct: number | null;
@@ -156,6 +159,9 @@ type SpotOrderIntent = {
     preview_expires_at_ms?: number;
     use_protected_cash?: boolean;
     estimated_protected_cash_required?: number;
+    estimated_committed?:number;
+    estimated_spendable?:number;
+    projected_gap?:number|null;
     projected_target_quantity?: number | null;
   };
   preview_expires_at_ms?: number;
@@ -181,22 +187,10 @@ type TreasuryRules = {
     campaign_capacity_pct: number;
     full_deploy_threshold_pct: number;
   };
-  waiter_cleanup: {
-    enabled: boolean;
-    max_open_bargains_per_asset: number;
-    deep_loss: {
-      min_age_days: number;
-      unrealized_pnl_pct: number;
-      required_reverse_level: number;
-    };
-    aging: Array<{ min_age_days: number; required_reverse_level: number }>;
-    deep_loss_enabled: boolean;
-    aging_cleanup_enabled: boolean;
-    capacity_cleanup: { enabled: boolean; min_age_days: number; required_reverse_level: number };
-  };
 };
 
 type PortfolioHolding = {
+  recovery?:{gap:number;trades:number;accumulation:number};
   asset_symbol: string;
   quote_symbol: string;
   quantity: number;
@@ -384,6 +378,8 @@ type SpotSwing = {
   market_price_updated_at: string | null;
   take_profit_price: number | null;
   take_profit_pct: number | null;
+  committed?:number;
+  buyback?:Buyback;
   opening_message: string | null;
   age_seconds: number;
   economics: SpotSwingEconomics;
@@ -422,7 +418,34 @@ type AssetLedgerEntry =
     };
 
 type AssetLedgerFilter = "all" | "open" | "closed";
-type BargainLedgerSort = "date" | "pnl";
+type Buyback = {
+  phase:"Static"|"Adaptive"|"Armed"; as_of:number; initial:number; adaptive_at:number;
+  adjustment:number|null; deduction:number; goal:number|null; directions:(number|null)[];
+  armed_at:number; arm_price:number; arm_goal:number; peak:number; peak_at:number;
+  next_at:number; next_step:number; rv:number|null; pullback:number;
+};
+const utc = (ms:number) => new Date(ms).toISOString().slice(0,16).replace("T"," ")+" UTC";
+function BuybackDetails({b,closed}:{b:Buyback;closed:boolean}) {
+  return <div className="treasury-swing-metrics">
+    <span><small>Initial Goal</small><strong>{formatSignedPercent(b.initial)}</strong></span>
+    {(!closed || b.phase!=="Static") && <span><small>{b.phase==="Static" ? "Adaptive from" : "Adaptive since"}</small><strong>{utc(b.adaptive_at)}</strong></span>}
+    {b.phase==="Adaptive" && <>
+      <span><small>Age deduction</small><strong>−{b.deduction} pp</strong></span>
+      {b.directions.map((v,i) => <span key={i}><small>{["BTC trend","Efficiency","Direction"][i]}</small>
+        <strong>{trend(v)} · {v==null?"Pending":`${-v} pp`}</strong></span>)}
+      <span><small>Goal</small><strong>{b.goal==null?"Pending":formatSignedPercent(b.goal)}</strong></span>
+      {!closed && <span><small>Next deduction · −{b.next_step} pp</small><strong>{utc(b.next_at)}</strong></span>}
+    </>}
+    {b.phase==="Armed" && <>
+      <span><small>Armed · {utc(b.armed_at)}</small><strong>{formatCurrency(b.arm_price,6)} · {formatSignedPercent(b.arm_goal)}</strong></span>
+      <span><small>Peak · {utc(b.peak_at)}</small><strong>{formatCurrency(b.peak,6)}</strong></span>
+      <span><small>Pullback / Required</small><strong>{formatPercent(b.pullback)} / {b.rv==null?"Pending":formatPercent(b.rv)}</strong></span>
+      <span><small>Armed duration</small><strong>{formatSwingAge((b.as_of-b.armed_at)/1000)}</strong></span>
+    </>}
+    {b.phase!=="Static" && <span><small>Last observation</small><strong>{utc(b.as_of)}</strong></span>}
+  </div>;
+}
+type BargainLedgerSort = "date" | "pnl" | "goal" | "age" | "distance" | "armed" | "committed";
 type BargainLedgerDirection = "asc" | "desc";
 
 type AssetLedgerPayload = {
@@ -1482,6 +1505,12 @@ function spotDecision(preview: SpotOrderIntent, options: {
   else if (preview.request?.projected_target_quantity != null) {
     details.push(["Projected Target", `${formatNumber(preview.request.projected_target_quantity, 8)} ${asset}`]);
   }
+  if (bargain && preview.side==="buy" && preview.request?.estimated_committed != null) {
+    details.push(["Committed",formatCurrency(preview.request.estimated_committed)],
+      ["Spendable",formatCurrency(preview.request.estimated_spendable ?? 0)]);
+  }
+  if (bargain && preview.request?.projected_gap != null)
+    details.push(["Est. gap before fees",`${formatNumber(preview.request.projected_gap,8)} ${asset}`]);
   if (preview.request?.use_protected_cash) {
     details.push(["Protected Cash", `Allowed (est. ${formatCurrency(preview.request.estimated_protected_cash_required ?? 0)})`]);
   }
@@ -1515,19 +1544,20 @@ function treasuryClauses(rules: TreasuryRules): JSX.Element {
       .join(" / ") ?? "...";
   const sellText = rules?.signal.base_tranches_pct.map((value) => `${value}%`).join(" / ") ?? "...";
   const buyText = rules?.signal.accumulation_tranches_pct.map((value) => `${value}%`).join(" / ") ?? "...";
-  const agingText = rules?.waiter_cleanup.aging
-    .map((rule) => `after ${rule.min_age_days}d I require Level ${rule.required_reverse_level}`)
-    .join("; ") ?? "...";
 
   return (
     <>
       <p>1. <span className="contract-term">Market bell.</span> Every <span className="contract-value">{rules.signal_refresh_seconds}s</span>, I shall inspect each coin&apos;s 24-hour move and decide whether the market is offering a buying or selling opportunity.</p>
       <p>2. <span className="contract-term">Signal ladders.</span> Bargain moves of <span className="contract-value">{levelText}</span> and accumulation drops of <span className="contract-value">{accumulationLevelText}</span> shall open their respective Levels 1 through {rules.signal.levels_pct.length}.</p>
       <p>3. <span className="contract-term">Campaign stakes.</span> When I am building cash, Bargain Levels shall commit <span className="contract-value">{sellText}</span> of the campaign purse. When I am gathering more of the asset, Accumulation Levels shall commit <span className="contract-value">{buyText}</span> of spendable reserve.</p>
-      <p>4. <span className="contract-term">Bargain goal.</span> I shall settle every profitable Bargain once its gross return reaches <span className="contract-value">{rules.progression.close_profit_pct}%</span>.</p>
+      <p>4. <span className="contract-term">Initial Goal.</span> I shall keep the original Goal of <span className="contract-value">{rules.progression.close_profit_pct}%</span> for fourteen full days from the sale. A nonnegative Goal allows a direct buyback.</p>
       <p>5. <span className="contract-term">Inventory discipline.</span> A new selling campaign may command <span className="contract-value">{rules.progression.campaign_capacity_pct}%</span> of the policy-sellable inventory kept in my Binance custody. Cold Storage stays beyond my reach. Once no more than <span className="contract-value">{rules.progression.full_deploy_threshold_pct}%</span> of that allowance remains, I may deploy all of it.</p>
-      <p>6. <span className="contract-term">Patient waiters.</span> Cleanup is <span className="contract-value">{rules.waiter_cleanup.enabled ? "active" : "paused"}</span>, and I shall keep no more than <span className="contract-value">{rules.waiter_cleanup.max_open_bargains_per_asset}</span> open Bargains for one asset. {rules.waiter_cleanup.aging_cleanup_enabled ? "For aging positions, " + agingText : "Aging relief is paused"}.</p>
-      <p>7. <span className="contract-term">Loss and capacity relief.</span> Deep loss is <span className="contract-value">{rules.waiter_cleanup.deep_loss_enabled ? "active" : "paused"}</span>. After <span className="contract-value">{rules.waiter_cleanup.deep_loss.min_age_days}d</span> at or below <span className="contract-value">{rules.waiter_cleanup.deep_loss.unrealized_pnl_pct}%</span>, a Level <span className="contract-value">{rules.waiter_cleanup.deep_loss.required_reverse_level}</span> reverse signal may release the position. Capacity relief is <span className="contract-value">{rules.waiter_cleanup.capacity_cleanup.enabled ? "active" : "paused"}</span> after <span className="contract-value">{rules.waiter_cleanup.capacity_cleanup.min_age_days}d</span> with a Level <span className="contract-value">{rules.waiter_cleanup.capacity_cleanup.required_reverse_level}</span> reverse signal.</p>
+      <p>6. <span className="contract-term">Market adjustments.</span> Daily conditions adjust each sale within the campaign and sellable balance. I may include a remainder too small to trade separately.</p>
+      <p>7. <span className="contract-term">Bargain capacity.</span> When BTC trend and the asset’s direction are both Up, I pause new sales at five open Bargains. Otherwise sellable inventory sets the limit.</p>
+      <p>8. <span className="contract-term">Adaptive Goal.</span> After fourteen full days I deduct one percentage point, then deduct weekly. Every eight deductions the weekly step grows by one point. BTC trend, efficiency and direction each subtract one point when Up or add one when Down. I replace these adjustments daily and never exceed the initial Goal.</p>
+      <p>9. <span className="contract-term">Peak buyback.</span> Reaching a negative Goal arms the buyback unless the initial Goal is already met. Once armed, I follow the highest observed minute close and wait for a pullback equal to daily volatility. Earlier Goals no longer apply.</p>
+      <p>10. <span className="contract-term">Inventory recovery.</span> Losses never reduce Target. Gains and Accumulation repair missing coins first, including each cash asset’s own shortfall.</p>
+      <p>11. <span className="contract-term">Committed cash.</span> Each automatic buyback may spend only its own sale proceeds, including fees.</p>
     </>
   );
 }
@@ -2292,7 +2322,7 @@ function SwingLedgerRow({
       >
         <span className="treasury-ledger-type treasury-swing-type">Bargain</span>
         <span className="treasury-swing-summary">
-          <strong>{swingIdentity(swing.swing_id)}</strong>
+          <strong>{swingIdentity(swing.swing_id)} {swing.buyback && <span data-phase={swing.buyback.phase}>· {swing.buyback.phase} · {formatSwingAge(swing.age_seconds)}</span>}</strong>
           <span>
             {swing.origin_side.toUpperCase()} {formatNumber(quantity, 8)} {swing.asset_symbol}
             {economics.weighted_opening_price !== null
@@ -2341,14 +2371,16 @@ function SwingLedgerRow({
             ) : null}
             {canClose ? (
               <span>
-                <small>Waiting for</small>
+                  <small>{(swing.buyback?.goal ?? 0)<0 ? "Arm at" : "Buyback at"}</small>
                 <strong>
-                  {swing.origin_side === "sell" ? "≤ " : "≥ "}
-                  {formatCurrency(swing.take_profit_price, 6)}
+                  {swing.take_profit_price == null ? "Pending" : (swing.origin_side === "sell" ? "≤ " : "≥ ")+formatCurrency(swing.take_profit_price, 6)}
                 </strong>
               </span>
             ) : null}
           </div>
+          {swing.buyback && <BuybackDetails b={swing.buyback} closed={economics.status==="closed"} />}
+          {swing.executions.length>0 && <a className="treasury-swing-reason" href={`/chart?bargain=${encodeURIComponent(swing.swing_id)}`}>View Bargain Timeline on Market Map →</a>}
+          {canClose && swing.committed != null && <p className="treasury-swing-reason">Committed · {formatCurrency(swing.committed)}</p>}
           {swing.opening_message ? <p className="treasury-swing-reason">{swing.opening_message}</p> : null}
           <div className="treasury-swing-execution-head">
             <span>Executions</span>
@@ -2434,7 +2466,9 @@ function LedgerSortControls({
   return (
     <div className="treasury-bargain-sort">
       <span>Sort by</span>
-      <div className="treasury-bargain-sort-options" aria-label={`${ariaLabel} sort field`}>
+      {ariaLabel==="Bargains Ledger" ? <select aria-label="Sort Bargains" value={sortBy} onChange={e=>onSortChange(e.target.value as BargainLedgerSort)}>
+          {Object.entries({date:"Date",pnl:"PnL",goal:"Goal",age:"Age",distance:"Distance to trigger",armed:"Armed duration",committed:"Committed"}).map(([key,label])=><option key={key} value={key}>{label}</option>)}
+        </select> : <div className="treasury-bargain-sort-options" aria-label={`${ariaLabel} sort field`}>
         {(["date", "pnl"] as const).map((value) => (
           <button
             key={value}
@@ -2446,7 +2480,7 @@ function LedgerSortControls({
             {value === "pnl" ? "PnL" : "Date"}
           </button>
         ))}
-      </div>
+      </div>}
       <button
         type="button"
         className="treasury-bargain-sort-direction"
@@ -2473,6 +2507,7 @@ function PortfolioBargainLedger({
   onBargainClosed: () => Promise<void>;
 }): JSX.Element {
   const [ledger, setLedger] = useState<BargainLedgerPayload | null>(null);
+  const [phase,setPhase] = useState("All");
   const [filter, setFilter] = useState<AssetLedgerFilter>("open");
   const [sortBy, setSortBy] = useState<BargainLedgerSort>("pnl");
   const [sortDirection, setSortDirection] = useState<BargainLedgerDirection>("desc");
@@ -2484,7 +2519,7 @@ function PortfolioBargainLedger({
     setError(null);
     try {
       const payload = await fetchApi<BargainLedgerPayload>(
-        `/api/portfolio/bargains?filter=${encodeURIComponent(filter)}&sort=${encodeURIComponent(sortBy)}&direction=${encodeURIComponent(sortDirection)}&entry_offset=${offset}`
+        `/api/portfolio/bargains?phase=${phase}&filter=${encodeURIComponent(filter)}&sort=${encodeURIComponent(sortBy)}&direction=${encodeURIComponent(sortDirection)}&entry_offset=${offset}`
       );
       setLedger(payload);
     } catch (loadError) {
@@ -2492,7 +2527,7 @@ function PortfolioBargainLedger({
     } finally {
       setLoading(false);
     }
-  }, [filter, sortBy, sortDirection]);
+  }, [filter, phase, sortBy, sortDirection]);
 
   useEffect(() => {
     void loadEntries(0);
@@ -2536,6 +2571,13 @@ function PortfolioBargainLedger({
         </div>
         {ledger ? <span>{count} {count === 1 ? "entry" : "entries"}</span> : null}
       </header>
+      <div className="treasury-ledger-filter phase-filter" aria-label="Bargain phase">
+        {["All","Static","Adaptive","Armed"].map(p => <button type="button" key={p}
+          className={phase===p?"treasury-ledger-filter-active":undefined} aria-pressed={phase===p}
+          onClick={()=>{if(phase!==p){setPhase(p);setLedger(null);}}}>
+          {p==="All"?"All phases":p}{summary.phases?.[p] && filter==="open" ? ` · ${summary.phases[p].count}`:""}
+        </button>)}
+      </div>
       <div className="treasury-bargain-ledger-controls">
         <div className="treasury-ledger-filter" aria-label="Bargains Ledger filter">
           {(["all", "open", "closed"] as const).map((value) => (
@@ -3232,6 +3274,18 @@ function HoldingCard({
       {expanded ? (
         <div className="treasury-asset-controls">
           {!holding.is_dry_powder ? <AssetGainComposition holding={holding} /> : null}
+          {holding.recovery && <details className="asset-intel">
+            <summary>
+              <strong>Inventory Recovery</strong>
+              <span className="intel-verdict">Gap · {formatNumber(holding.recovery.gap,8)} {holding.asset_symbol} · {holding.target_quantity ? formatPercent(100*holding.recovery.gap/holding.target_quantity):"—"}</span>
+              <span className="treasury-asset-panel-chevron" aria-hidden="true" />
+            </summary>
+            <div className="intel-grid"><section>
+              <p>Target <b>{formatNumber(holding.target_quantity,8)}</b></p>
+              <p>Repaired by Bargains <b>{formatNumber(holding.recovery.trades,8)}</b></p>
+              <p>Repaired by Accumulation <b>{formatNumber(holding.recovery.accumulation,8)}</b></p>
+            </section></div>
+          </details>}
           {!holding.is_dry_powder ? (
             <AssetIntelligence
               asset={holding.asset_symbol}
@@ -3664,6 +3718,24 @@ export default function TreasuryPage(): JSX.Element {
             </button>
           </div>
 
+          {summary && <details className="asset-intel">
+            <summary><strong>Market Intelligence</strong>
+              <span className="intel-verdict">BTC trend · {trend(summary.daily_market?.directions[0] ?? null)} · Recovery gap {formatPercent(summary.recovery_pct ?? null)}</span>
+              <span className="treasury-asset-panel-chevron" aria-hidden="true" />
+            </summary>
+            <div className="intel-grid">
+              {summary.daily_market && <section>
+                <h4>BTCUSDT Spot · Daily</h4>
+                <p>Close <b>{formatCurrency(summary.daily_market.btc_close)}</b></p>
+                <p>EMA50 <b>{formatCurrency(summary.daily_market.ema)}</b></p>
+                <p>Distance <b>{formatSignedPercent(summary.daily_market.distance)}</b></p>
+                <p>Effective <b>{utc(summary.daily_market.day*86400000)}</b></p>
+              </section>}
+              <section><h4>Open Bargains <b>Committed</b></h4>
+                {Object.entries(summary.phases ?? {}).map(([name,p])=><p key={name}>{name} · {p.count}<b>{formatCurrency(p.committed)}</b></p>)}
+              </section>
+            </div>
+          </details>}
           {bargainsExpanded ? (
             <PortfolioBargainLedger
               refreshKey={[

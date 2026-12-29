@@ -21,6 +21,8 @@ class DiscreteTapeProjectionSummary:
     matched_indicator_snapshots: int
     projected_rows: int
     ignored_events: int
+    first_event_ts: str | None = None
+    last_event_ts: str | None = None
 
 
 def read_projected_discrete_tape_from_market_event_stream(
@@ -62,6 +64,7 @@ def project_discrete_tape_from_market_events(
     matched_candles = 0
     matched_indicator_snapshots = 0
     ignored_events = 0
+    first_event_ts = last_event_ts = None
 
     def try_emit(symbol_key: str, ts: str) -> None:
         key = (symbol_key, ts)
@@ -102,6 +105,9 @@ def project_discrete_tape_from_market_events(
         if filtered_symbol and str(event_symbol or "").upper() != filtered_symbol:
             ignored_events += 1
             continue
+        if first_event_ts is None:
+            first_event_ts = event.ts
+        last_event_ts = event.ts
 
         if isinstance(event, CandleClosedEvent):
             if event.interval != normalized_interval:
@@ -143,4 +149,6 @@ def project_discrete_tape_from_market_events(
         matched_indicator_snapshots=matched_indicator_snapshots,
         projected_rows=len(rebuilt),
         ignored_events=ignored_events,
+        first_event_ts=first_event_ts,
+        last_event_ts=last_event_ts,
     )

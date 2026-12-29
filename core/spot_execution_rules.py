@@ -241,6 +241,53 @@ def validate_strategy_order_candidate(
     return quantity, limit_price
 
 
+def cleanup_buy_limit(symbol_info, quantity, committed, fee_rate, market_price):
+    """Bound a FOK buy by remaining net proceeds, including estimated fees."""
+    quantity, _ = normalize_limit_quantity(symbol_info, quantity)
+    rule = next((f for f in symbol_info["filters"] if f.get("filterType") == "PRICE_FILTER"), {})
+    tick = as_decimal(rule.get("tickSize"))
+    if not tick or tick <= 0:
+        raise ValueError("Cleanup requires a valid Binance price tick.")
+    ceiling = Decimal(str(committed)) / (quantity * (1 + Decimal(str(fee_rate))))
+    market = Decimal(str(market_price))
+    limit = min(ceiling, market + tick, as_decimal(rule.get("maxPrice")) or ceiling)
+    limit = (limit / tick).to_integral_value(rounding=ROUND_FLOOR) * tick
+    if limit < market or limit < (as_decimal(rule.get("minPrice")) or 0):
+        raise ValueError("Cleanup price exceeds this Bargain's committed budget.")
+    validate_market_notional(symbol_info, quantity=quantity, price=limit)
+    return quantity, limit
+
+
+def absorb_sell_dust(symbol_info, requested, sellable, remaining, *, market_price,
+                     trading_objective, close_profit_pct, estimated_fee_rate,
+                     minimum_opening_price_exclusive=None):
+    """After preflight, absorb only physical dust, never promote a subminimum order."""
+    def valid(q, guard=None):
+        return validate_strategy_order_candidate(
+            symbol_info, requested_quantity=q, side="sell", action_type="open",
+            market_price=market_price, trading_objective=trading_objective,
+            close_profit_pct=close_profit_pct, estimated_fee_rate=estimated_fee_rate,
+            minimum_opening_price_exclusive=guard,
+        )[0]
+
+    try:
+        original = normalize_market_quantity(symbol_info, requested)[0]
+        remainder = sellable - float(original)
+        if remainder <= 0 or remaining <= float(original):
+            return requested, 0.
+        try:
+            valid(remainder)
+        except BelowOrderMinimum:
+            valid(requested, minimum_opening_price_exclusive)
+            enlarged = valid(min(sellable, remaining))
+            if enlarged > original:
+                valid(float(enlarged), minimum_opening_price_exclusive)
+                return float(enlarged), float(enlarged-original)
+    except ValueError:
+        pass
+    return requested, 0.
+
+
 def validate_market_notional(
     symbol_info: dict[str, Any],
     *,

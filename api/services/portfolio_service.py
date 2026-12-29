@@ -60,9 +60,11 @@ from core.spot_policy import calculate_spot_inventory_policy  # noqa: E402
 from core.spot_progression import plan_opening_quantity  # noqa: E402
 from core.spot_strategy import spot_policy_eligibility  # noqa: E402
 from core.spot_swing import calculate_sell_origin_committed_quote, calculate_swing_economics  # noqa: E402
-from core.treasury_effective_cost import replay_treasury_target_costs  # noqa: E402
-from core.treasury_strategy_config import TreasuryStrategyConfig  # noqa: E402
-from core.treasury_ledger import (  # noqa: E402
+from core.runtime_db import spot_inventory_recovery
+from core.spot_buyback import portfolio_recovery_pct
+from core.spot_effective_cost import replay_treasury_target_costs  # noqa: E402
+from core.spot_strategy_config import TreasuryStrategyConfig  # noqa: E402
+from core.spot_ledger import (  # noqa: E402
     append_treasury_event,
     project_portfolio_transaction,
     spot_order_presentation_message,
@@ -829,7 +831,8 @@ def _attach_asset_performance(
         accumulated_cash = float(performance["accumulated_cash_gain"])
         open_bargain_count = int(performance["open_bargain_count"])
         open_bargain_pnl = float(performance["open_bargain_pnl"])
-        reserve_deployment_asset = float(performance["reserve_deployment_asset_quantity"])
+        reserve_deployment_asset = (float(performance["reserve_deployment_asset_quantity"])
+                                    + (holding.get("recovery") or {}).get("accumulation",0.))
         reserve_deployment_cost = float(performance["reserve_deployment_quote_cost"])
         settled_quantity = max(
             0.0,
@@ -1583,6 +1586,9 @@ def load_portfolio_snapshot(*, transaction_offset: int = 0) -> tuple[dict[str, A
     exchange = _load_spot_exchange_state()
     _attach_exchange_state(holdings, exchange)
     _attach_spot_signal_changes(holdings)
+    recovery = spot_inventory_recovery(DEFAULT_ACCOUNT_KEY)
+    for holding in holdings:
+        holding["recovery"] = recovery.get((holding["asset_symbol"],holding["quote_symbol"]))
     swings = list_spot_swings(
         account_key=DEFAULT_ACCOUNT_KEY,
         materialized_only=True,
@@ -1628,6 +1634,19 @@ def load_portfolio_snapshot(*, transaction_offset: int = 0) -> tuple[dict[str, A
         fee_fuel=fee_fuel,
     )
     summary["spot_fee_fuel"] = fee_fuel
+    summary["daily_market"] = next((h["intelligence"]["daily_market"] for h in holdings
+                                    if (h.get("intelligence") or {}).get("daily_market")), None)
+    phases = {}
+    for swing in open_swings:
+        phase = (swing.get("reference_state") or {}).get("buyback", {}).get("phase", "Pending")
+        part = phases.setdefault(phase, dict(count=0, committed=0.))
+        part["count"] += 1
+        part["committed"] += calculate_sell_origin_committed_quote(swing, economics_by_swing[swing["swing_id"]])
+    summary["phases"] = phases
+    summary["recovery_pct"] = portfolio_recovery_pct(
+        (h.get("target_quantity"), (h.get("recovery") or {}).get("gap", 0.), h.get("market_price"))
+        for h in holdings
+    )
     if fee_fuel["book_value_quote"] > 0 and summary["total_value"] > 0:
         for holding in holdings:
             if holding["market_value"] is not None:
@@ -1746,6 +1765,10 @@ def _project_swing_ledger_entry(
             if swing["origin_side"] == "sell"
             else 1.0 + profit_fraction
         )
+    buyback = (swing.get("reference_state") or {}).get("buyback")
+    if buyback and derived_status != "closed":
+        take_profit_price = buyback["trigger"]
+        close_profit_pct = buyback["goal"]
     return {
         "entry_type": "swing",
         "entry_id": f"swing:{swing['swing_id']}",
@@ -1760,6 +1783,8 @@ def _project_swing_ledger_entry(
             "current_market_price": current_market_price,
             "market_price_updated_at": market_price_updated_at,
             "take_profit_price": take_profit_price,
+            "buyback": buyback,
+            "committed": calculate_sell_origin_committed_quote(swing, economics),
             "take_profit_pct": close_profit_pct if take_profit_price is not None else None,
             "opening_message": opening_message,
             "age_seconds": max(
@@ -1959,8 +1984,30 @@ def load_portfolio_asset_ledger(
     }
 
 
+def spot_bargain_map(swing_id):
+    swing = load_spot_swing(swing_id)
+    if not swing or swing["account_key"] != DEFAULT_ACCOUNT_KEY:
+        return None
+    events = [dict(label=e["side"].upper(), at=e["executed_at_ms"], price=e["price"])
+              for e in list_spot_swing_executions(swing_id)]
+    if not events:
+        return None
+    state = swing["reference_state"].get("buyback") or {}
+    if state.get("armed_at"):
+        events.extend([dict(label="Armed",at=state["armed_at"],price=state["arm_price"]),
+                       dict(label="Peak",at=state["peak_at"],price=state["peak"])])
+    active = swing["status"] != "closed"
+    if active and state.get("phase") in ("Adaptive","Armed"):
+        events.append(dict(label="Last close",at=state["as_of"],price=state["observed"]))
+    return dict(symbol=swing["asset_symbol"]+swing["quote_symbol"],
+                events=sorted(events,key=lambda e:e["at"]), active=active,
+                phase=state.get("phase"), trigger=state.get("trigger") if active else None,
+                trigger_label="Arm at" if (state.get("goal") or 0)<0 else "Buyback at")
+
+
 def load_portfolio_bargain_ledger(
     *,
+    phase: str = "All",
     entry_filter: str = "all",
     entry_offset: int = 0,
     sort_by: str = "date",
@@ -1972,8 +2019,8 @@ def load_portfolio_bargain_ledger(
     normalized_direction = str(sort_direction or "desc").strip().lower()
     if normalized_filter not in ASSET_LEDGER_FILTERS:
         raise ValueError("Bargains Ledger filter must be all, open, or closed.")
-    if normalized_sort not in BARGAIN_LEDGER_SORTS:
-        raise ValueError("Bargains Ledger sort must be date or pnl.")
+    if normalized_sort not in {*BARGAIN_LEDGER_SORTS,"age","goal","armed","distance","committed"}:
+        raise ValueError("Unknown Bargains Ledger sort.")
     if normalized_direction not in BARGAIN_LEDGER_DIRECTIONS:
         raise ValueError("Bargains Ledger direction must be asc or desc.")
 
@@ -2012,6 +2059,8 @@ def load_portfolio_bargain_ledger(
             closed_count += 1
         else:
             open_count += 1
+        if phase != "All" and (entry["swing"]["buyback"] or {}).get("phase") != phase:
+            continue
         if normalized_filter == "open" and derived_status == "closed":
             continue
         if normalized_filter == "closed" and derived_status != "closed":
@@ -2019,6 +2068,18 @@ def load_portfolio_bargain_ledger(
         entries.append(entry)
 
     def sort_key(item: dict[str, Any]) -> tuple[float, int, str]:
+        s = item["swing"]
+        b = s["buyback"] or {}
+        trigger = b.get("trigger")
+        price = s["current_market_price"]
+        metrics = dict(age=s["age_seconds"], committed=s["committed"], goal=b.get("goal"),
+                       armed=b["as_of"]-b["armed_at"] if b.get("armed_at") else None,
+                       distance=100*(price/trigger-1) if price and trigger else None)
+        if normalized_sort in metrics:
+            value = metrics[normalized_sort]
+            if value is None:
+                value = -math.inf if normalized_direction == "desc" else math.inf
+            return value, item["occurred_at_ms"], item["entry_id"]
         if normalized_sort == "pnl":
             economics = item["swing"]["economics"]
             pnl = (
@@ -2145,6 +2206,7 @@ def _create_spot_order_intent_preview(
     estimated_required_quote = estimated_quote_value * (1.0 + estimated_fee_rate)
     available_quote = _as_float(exchange.get("usdt_free")) or 0.0
     protected_cash_required = 0.0
+    projected_gap = None
     if side == "buy":
         swing_executions = (
             list_spot_swing_executions(normalized_swing_id)
@@ -2161,19 +2223,21 @@ def _create_spot_order_intent_preview(
         if normalized_swing_id is not None and swing_executions:
             economics = calculate_swing_economics(swing, swing_executions)
             committed_quote = calculate_sell_origin_committed_quote(swing, economics)
+            if normalized_source == "manual" and swing["origin_side"]=="sell" and holding:
+                gap = (holding.get("recovery") or {}).get("gap",0.)
+                projected_gap = max(0.,gap + economics["remaining_quantity"] - requested_quantity)
         retained_quote = _as_float(snapshot["summary"].get("vault_reserve_retained")) or 0.0
         if normalized_source == "manual":
             committed_pool = _as_float(snapshot["summary"].get("vault_reserve_committed")) or 0.0
             exchange_spendable = max(0.0, available_quote - retained_quote - committed_pool)
             free_reserve = exchange_spendable
-        committed_only_profit_close = (
+        committed_only_close = (
             normalized_source == "strategy"
             and normalized_swing_id is not None
-            and swing.get("trading_objective") == "accumulate_asset"
-            and normalized_reason.get("close_reason") == "profit_target"
+            and swing.get("origin_side") == "sell"
         )
         nonprotected_budget = committed_quote + (
-            0.0 if committed_only_profit_close else free_reserve
+            0.0 if committed_only_close else free_reserve
         )
         protected_cash_required = max(0.0, estimated_required_quote - nonprotected_budget)
         managed_quote = nonprotected_budget + (retained_quote if use_protected_cash else 0.0)
@@ -2253,6 +2317,9 @@ def _create_spot_order_intent_preview(
             "treasury_intake": treasury_intake,
             "use_protected_cash": use_protected_cash,
             "estimated_protected_cash_required": protected_cash_required,
+            "projected_gap":projected_gap,
+            "estimated_committed": min(committed_quote, estimated_required_quote) if side=="buy" else 0.,
+            "estimated_spendable": max(0.,estimated_required_quote-committed_quote-protected_cash_required) if side=="buy" else 0.,
             "initial_target_quantity": requested_quantity if treasury_intake else None,
             "projected_target_quantity": projected_target,
             "preview_expires_at_ms": int((time.time() + SPOT_ORDER_PREVIEW_TTL_SECONDS) * 1000),

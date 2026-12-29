@@ -12,16 +12,23 @@ npm install
 npm run dev
 ```
 
-For split local development, set `NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000`. Compose uses `INTERNAL_API_BASE_URL=http://api:8000`.
+For split local development, set `NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000`
+before starting Next.js and open `http://127.0.0.1:3000`. Use the same hostname
+for both services so the session cookie works. See [API setup](../api/README.md).
+Compose uses `INTERNAL_API_BASE_URL=http://api:8000`.
 
 ## Pages
 
-- **Office** (`/dashboard`) - Futures status, trade controls, performance, history, and My Contract.
-- **Treasury** (`/treasury`) - Treasury overview, allocation/timeline, global Bargains Ledger, holdings, custody, asset Policy, Asset Ledger, manual Spot actions, and My Treasury Rules.
-- **Market Map** (`/chart`) - Futures candles, engine-recorded indicators, trades, and equity.
+- **Office** (`/dashboard`) - Futures status, directional Market Intelligence, trade controls, performance, history, and My Contract. Review [pause and close behavior](../docs/futures-lifecycle.md#controls-and-upgrades) before issuing an instruction.
+- **Treasury** (`/treasury`) - portfolio, Market Intelligence, Inventory Recovery, global and asset ledgers, holdings, custody, policies, manual Spot actions, and My Treasury Rules.
+- **Market Map** (`/chart`) - Futures candles, engine-recorded indicators, trades and equity, or the selected Spot Bargain's price history and lifecycle.
 - **Ledger** (`/logs`) - role-styled Office and Treasury events with filters and pagination.
 
 ## Treasury UX Contract
+
+Both books use Parchment for scoped edits. Saving a revision and reloading
+the bot are separate operations. Treasury exposes the Initial Goal. The
+current Goal, Arm, Peak and RV20 trigger are calculated per Bargain.
 
 The overview and per-asset screens are projections of the same API state. The global and per-asset Bargain lists render the same Bargain representation rather than maintaining duplicate frontend models.
 

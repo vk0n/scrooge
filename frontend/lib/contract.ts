@@ -109,11 +109,12 @@ export function buildContractParagraphs(config: EditableConfig): ContractParagra
   const intervals = config.intervals ?? {};
   const indicatorInputs = config.indicator_inputs ?? {};
   const params = config.params ?? {};
+  const daily = config.live !== false && config.strategy_mode === "realtime" && config.symbol?.toUpperCase() === "BTCUSDT";
   const sizingTail =
     config.qty === null || config.qty === undefined
       ? [textSegment(".")]
       : [
-          textSegment("; if all-in mode is ever false, Scrooge shall use the fixed stake "),
+          textSegment("; a specified quantity takes precedence, so my base stake is "),
           valueSegment("qty", config.qty),
           textSegment("."),
         ];
@@ -128,9 +129,10 @@ export function buildContractParagraphs(config: EditableConfig): ContractParagra
       valueSegment("leverage", config.leverage),
       textSegment(". Strategic decisions shall follow "),
       valueSegment("strategy_mode", strategyModeDisplay(config.strategy_mode)),
-      textSegment(". Position sizing shall follow all-in mode "),
+      textSegment(". I calculate the base stake using full balance mode "),
       valueSegment("use_full_balance", config.use_full_balance),
       ...sizingTail,
+      ...(daily ? [textSegment(" I start at 75% of the base stake. Each daily reading in favour of the chosen side adds 12.5 percentage points; each opposing reading subtracts 12.5. The final share stays between 50% and 100%. Opposing readings that cancel out pause automatic entries only. Missing or stale data pauses automatic entries and sets manual size to 50%.")] : []),
     ],
     [
       textSegment("2. "),
@@ -156,18 +158,18 @@ export function buildContractParagraphs(config: EditableConfig): ContractParagra
       termSegment("Long entry."),
       textSegment(" Scrooge shall open a long only when price slips below the lower Bollinger Band, RSI is below the long-open bar "),
       valueSegment("params.rsi_long_open_threshold", params.rsi_long_open_threshold),
-      textSegment(", and price still stands at or above the EMA trend filter. If RSI remains above the long-size bar "),
+      ...(daily ? [textSegment(", and price still stands at or above the EMA trend filter.")] : [textSegment(", and price still stands at or above the EMA trend filter. If RSI remains above the long-size bar "),
       valueSegment("params.rsi_long_qty_threshold", params.rsi_long_qty_threshold),
-      textSegment(", he shall cut the opening size to half of the computed amount; otherwise he shall deploy the full computed size."),
+      textSegment(", he shall cut the opening size to half of the computed amount; otherwise he shall deploy the full computed size.")]),
     ],
     [
       textSegment("4. "),
       termSegment("Short entry."),
       textSegment(" Scrooge shall open a short only when price rises above the upper Bollinger Band, RSI is above the short-open bar "),
       valueSegment("params.rsi_short_open_threshold", params.rsi_short_open_threshold),
-      textSegment(", and price remains below the EMA trend filter. If RSI stays below the short-size bar "),
+      ...(daily ? [textSegment(", and price remains below the EMA trend filter.")] : [textSegment(", and price remains below the EMA trend filter. If RSI stays below the short-size bar "),
       valueSegment("params.rsi_short_qty_threshold", params.rsi_short_qty_threshold),
-      textSegment(", he shall cut the opening size to half of the computed amount; otherwise he shall deploy the full computed size."),
+      textSegment(", he shall cut the opening size to half of the computed amount; otherwise he shall deploy the full computed size.")]),
     ],
     [
       textSegment("5. "),

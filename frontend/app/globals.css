@@ -3761,10 +3761,10 @@ button.treasury-summary-card-swings:focus-visible,
 .asset-intel {
   container-type: inline-size;
   min-width: 0;
-  border: 1px solid #543045;
+  border: 1px solid var(--border);
   border-radius: 0.6rem;
-  background: linear-gradient(110deg, #2c1021, #171422 85%);
-  color: #efd4e0;
+  background: var(--panel);
+  color: var(--value-neutral);
   font-size: 0.76rem;
   line-height: 1.45;
   font-variant-numeric: tabular-nums;
@@ -3785,12 +3785,24 @@ button.treasury-summary-card-swings:focus-visible,
 }
 
 .asset-intel summary::-webkit-details-marker { display: none; }
-.asset-intel summary:hover { background: #ffffff06; }
-.asset-intel summary:focus-visible { outline: 2px solid #94bcf1; }
+.asset-intel summary:hover { background: var(--button-hover); }
+.asset-intel summary:focus-visible { outline: 2px solid var(--accent-strong); }
+.asset-intel summary > strong { color: var(--text); }
+.asset-intel summary > .treasury-asset-panel-chevron { margin-left: auto; flex: none; }
+.asset-intel summary > time + .treasury-asset-panel-chevron { margin-left: 0; }
+.asset-intel[open] { border-color: var(--border-strong); }
+.asset-intel[open] summary { border-radius: 0.6rem 0.6rem 0 0; border-bottom: 1px solid var(--border); }
 .asset-intel[open] .treasury-asset-panel-chevron { transform: rotate(225deg); }
 .asset-intel strong, .asset-intel time, .intel-signal { white-space: nowrap; }
-.asset-intel time { margin-left: auto; font-size: 0.69rem; color: #b4a5b3; }
-.intel-muted { background: #10141e; border-color: #293241; color: #a8b4c7; }
+.asset-intel time { margin-left: auto; font-size: 0.69rem; color: var(--muted); }
+/* Burgundy belongs to Scrooge's words, never to the data or the disclosure control. */
+.asset-intel .intel-verdict.dialog-scrooge {
+  padding: 0.18rem 0.5rem;
+  border-radius: 0.45rem;
+  font-size: 0.76rem;
+}
+.intel-verdict { min-width: 0; overflow-wrap: anywhere; }
+.intel-muted { flex-wrap: wrap; background: #10141e; border-color: #293241; color: #a8b4c7; }
 
 .intel-signal {
   padding: 0.08rem 0.42rem;
@@ -3800,8 +3812,8 @@ button.treasury-summary-card-swings:focus-visible,
   font-size: 0.68rem;
 }
 
-.intel-signal[data-side="sell"] { color: #ff8193; }
-.intel-signal[data-side="buy"] { color: #56dfa9; }
+.intel-signal[data-side="sell"] { color: var(--value-negative-surface); }
+.intel-signal[data-side="buy"] { color: var(--value-positive-surface); }
 
 .intel-grid {
   display: grid;
@@ -3824,6 +3836,13 @@ button.treasury-summary-card-swings:focus-visible,
 
 .intel-grid h4 { margin: 0; color: #d9e2f0; font-size: 0.78rem; }
 .intel-grid b { color: #d9e2f0; text-align: right; font-weight: 500; overflow-wrap: anywhere; }
+.treasury-swing-summary [data-phase="Static"] { color: #90bff8; }
+.treasury-swing-summary [data-phase="Adaptive"] { color: #efc76b; }
+.treasury-swing-summary [data-phase="Armed"] { color: #c5a5fa; }
+.treasury-bargain-ledger .phase-filter { display:flex; flex-wrap:wrap; gap:.35rem; margin:.65rem 0; }
+.treasury-bargain-sort select { background:#101825; color:#d9e2f0; border:1px solid #344056; border-radius:.5rem; padding:.4rem; }
+.market-map-workspace[aria-label="Bargain Timeline"] { padding:1rem; gap:.8rem; line-height:1.7; }
+.market-map-workspace[aria-label="Bargain Timeline"] svg { max-height:45vh; }
 .intel-grid h4 b { color: #eec05b; }
 .intel-levels { height: 1.3rem; margin: 0.45rem 0; }
 .intel-capacity { height: 0.3rem; border-radius: 1rem; background: #1b2636; margin: 0.95rem 0; }
@@ -3837,19 +3856,19 @@ button.treasury-summary-card-swings:focus-visible,
 }
 .intel-levels [data-used="true"] { background: #3c301c; color: #ffd06a; }
 
-@media (max-width: 860px) {
-  .asset-intel summary, .asset-intel.intel-muted {
+@container (max-width: 42rem) {
+  .asset-intel summary {
     flex-wrap: wrap;
     gap: 0.36rem 0.55rem;
     padding: 0.6rem;
   }
-  .intel-verdict, .intel-muted > span { order: 1; flex-basis: 100%; }
+  .intel-verdict { order: 1; flex-basis: 100%; }
   .intel-grid { grid-template-columns: 1fr; }
 }
 
 @container (max-width: 21rem) {
   .asset-intel time { display: none; }
-  .asset-intel .treasury-asset-panel-chevron { margin-left: auto; }
+  .asset-intel summary > time + .treasury-asset-panel-chevron { margin-left: auto; }
 }
 
 .treasury-gain-composition {

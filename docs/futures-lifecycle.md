@@ -6,6 +6,47 @@ is not a distributed lock. Upgrade bot, API and frontend together, preferably
 while flat with no pending commands or orders. Keep a database backup. An older
 client cannot safely target a position without its position ID.
 
+## Realtime BTCUSDT sizing
+
+The live and simulated realtime BTCUSDT paths use the previous completed UTC
+day of Binance **Spot** BTCUSDT. History starts on 2020-01-01. Each indicator
+votes Up (+1), Mixed (0) or Down (−1):
+
+- EMA50: the five-day slope must agree with the close relative to EMA50.
+- ER20: follow the 20-day move when absolute efficiency is at least 0.30.
+- Wilder ADX14: follow the DI direction when ADX is at least 25.
+
+Sum the votes for a long and negate the sum for a short. RSI still affects
+entry and exit signals. The selected side determines manual sizing.
+
+| Directional score | Confidence | Allocation |
+| --- | --- | ---: |
+| −3 or −2 | Very Low | 50% |
+| −1 | Low | 62.5% |
+| 0 | Neutral | 75% |
+| +1 | High | 87.5% |
+| +2 or +3 | Very High | 100% |
+
+Three Mixed votes give 75%. When opposing votes cancel, automatic entries
+pause and manual entries use 75%. Missing or stale data pauses automatic
+entries and gives manual entries 50%. All normal execution checks still apply.
+Office estimates the 95% margin cap from a wallet snapshot. Live execution
+checks available margin before applying the allocation and validates the
+exchange lot size. The preview can differ from the submitted quantity.
+
+## Controls and upgrades
+
+`stop` blocks new Futures entries and clears a pending manual suggestion.
+Management of the existing position and Spot execution continue. **Close the
+Floor** with a position requests a close followed by a pause. An accepted
+manual suggestion can resume a paused floor. `restart` reloads both contracts
+while preserving the pause state.
+
+Keep the configured symbol and leverage consistent with any open position.
+Wait for settlement and resolve outstanding orders or reconciliation issues
+before changing either. The checked-in 3× preset does not establish what
+leverage is currently mounted or in use at Binance.
+
 ## What the operator sees
 
 - Entry or exit pending: the bot persisted a unique client order ID before

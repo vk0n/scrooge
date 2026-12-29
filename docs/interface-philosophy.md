@@ -8,7 +8,10 @@ questions: What do I know? What am I doing? Where do I need your decision?
 Burgundy strips are Scrooge speaking in the first person. Blue actions
 are the owner's instructions. Keep the character in the conversation,
 not in the numbers: amounts, currencies, risk, dates and consequences
-stay literal. Futures has Trades; Spot has Bargains.
+stay literal. **Office** presents Futures Trades; **Treasury** presents Spot
+Bargains. Keep analytical panels, including Market Intelligence and Inventory
+Recovery, on neutral dark surfaces. Reserve burgundy for Scrooge's own lines.
+Use [technical market names](../core/README.md) for implementation files.
 
 ## Trust before reassurance
 

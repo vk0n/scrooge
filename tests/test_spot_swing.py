@@ -4,9 +4,11 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from core.runtime_db import (
+    apply_spot_swing_target_ratchet,
+    spot_inventory_recovery,
     apply_spot_swing_cash_retention,
     append_spot_swing_execution,
     bootstrap_runtime_db,
@@ -47,6 +49,157 @@ class SpotSwingDomainTests(unittest.TestCase):
         policy = load_portfolio_cash_policy(path=self.db_path)
 
         self.assertEqual(policy["free_cash_retention_pct"], 40)
+
+    def test_repair_before_growth_across_objectives_and_replays(self):
+        upsert_portfolio_asset_policy(dict(asset_symbol="NEAR",quote_symbol="USDT",
+            target_quantity=100,minimum_holding_pct=40,trading_objective="accumulate_asset"))
+        for sid, qty, objective in [("loss",8,"cash"),("repair",11,"cash"),("gain",13,"asset")]:
+            self.create_swing(sid, objective="accumulate_"+objective)
+            self.add_execution(sid,sid+"sell","sell",10,10,executed_at_ms=1000)
+            self.add_execution(sid,sid+"buy","buy",qty,100/qty,executed_at_ms=2000,
+                               reason={"action_type":"close"})
+            for _ in range(2):
+                apply_spot_swing_target_ratchet(sid)
+        self.assertEqual(spot_inventory_recovery("manual_spot")["NEAR","USDT"]["trades"],2)
+        self.assertEqual(list_portfolio_asset_policies()[0]["target_quantity"],102)
+
+    def test_armed_peak_survives_new_executor_and_stale_minute(self):
+        from bot.spot_strategy import ProgressiveSpotSwingExecutor
+        from core.spot_buyback import DAY, market_reading
+        from core.spot_strategy import plan_spot_strategy_action
+        self.create_swing("test")
+        self.add_execution("test","sale","sell",10,100,executed_at_ms=60000)
+        now = 84*DAY+60000
+        for i,price in enumerate([104,112,111,107]):
+            client = Mock()
+            executor = ProgressiveSpotSwingExecutor(client,logger=Mock(),db_path=self.db_path)
+            at = now + [0,1,1,2][i]*60000
+            client.client.get_klines.return_value = [[0,0,0,0,price,0,at-1]]
+            market = market_reading(dict(adx=0,efficiency=0,rv20=4),dict(ema=0),at//DAY)
+            signal = dict(asset_symbol="NEAR",quote_symbol="USDT",current_at_ms=at,
+                          current_price=price,market_symbol="NEARUSDT",daily_market=market)
+            items = executor._swing_states("NEAR","USDT")
+            executor._observe_buybacks(signal, items, {}, price)
+            b = load_spot_swing("test")["reference_state"]["buyback"]
+            self.assertEqual(b["phase"],"Armed")
+            self.assertEqual(b["peak"],104 if i==0 else 112)
+            self.assertEqual(b["armed_at"],now)
+            action = plan_spot_strategy_action(signal,{}, {},items,available_quote=10000)
+            if i<3:
+                self.assertIsNone(action)
+            else:
+                self.assertEqual(action["reason"]["close_reason"],"peak_buyback")
+                self.assertLessEqual(action["requested_quantity"]*price,1000)
+
+    def test_outage_recovers_arm_and_peak_across_midnight_without_stale_orders(self):
+        from bot.spot_strategy import ProgressiveSpotSwingExecutor
+        from core.spot_buyback import DAY, market_reading
+        from core.spot_strategy import plan_spot_strategy_action
+
+        self.create_swing("gap")
+        self.add_execution("gap", "sell", "sell", 10, 100, executed_at_ms=60000)
+        client = Mock()
+        minute = 60_000
+        midnight = 85 * DAY
+        before = market_reading(dict(adx=1, efficiency=1, rv20=7), dict(ema=1), 84)
+        after = market_reading(dict(adx=-1, efficiency=-1, rv20=4), dict(ema=-1), 85)
+        def observe(at, prices, ticker):
+            executor = ProgressiveSpotSwingExecutor(client, logger=Mock(), db_path=self.db_path)
+            executor.daily_reading = Mock(return_value=before)
+            client.client.get_klines.return_value = [
+                [0, 0, 0, 0, p, 0, at - i*minute - 1] for i, p in enumerate(reversed(prices))
+            ][::-1]
+            signal = dict(asset_symbol="NEAR", quote_symbol="USDT", market_symbol="NEARUSDT",
+                          current_at_ms=at, current_price=ticker, daily_market=before if at < midnight else after)
+            items = executor._swing_states("NEAR", "USDT")
+            executor._observe_buybacks(signal, items, {}, ticker)
+            return plan_spot_strategy_action(signal, {}, {}, items, available_quote=10000)
+
+        start = midnight - 3*minute
+        self.assertIsNone(observe(start, [135], 135))
+        # Incomplete response must not advance the persisted checkpoint.
+        self.assertIsNone(observe(midnight + 2*minute, [114, 113, 112], 112))
+        self.assertEqual(load_spot_swing("gap")["reference_state"]["buyback"]["as_of"], start)
+        # The historical pullback cannot fill at today's higher price.
+        self.assertIsNone(observe(midnight + 2*minute, [104, 120, 114, 113, 112], 119))
+        b = load_spot_swing("gap")["reference_state"]["buyback"]
+        self.assertEqual((b["armed_at"], b["peak_at"]), (start+minute, start+2*minute))
+        self.assertEqual((b["peak"], b["rv"]), (120, 4))
+        self.assertAlmostEqual(b["trigger"], 115.2)
+        self.assertEqual(observe(midnight+3*minute, [112], 112)["reason"]["close_reason"], "peak_buyback")
+
+    def test_long_outage_checkpoints_and_withholds_partial_page(self):
+        from bot.spot_strategy import ProgressiveSpotSwingExecutor
+        from core.spot_buyback import DAY, market_reading
+        self.create_swing("long")
+        self.add_execution("long", "sell", "sell", 10, 100, executed_at_ms=60000)
+        start = 84*DAY + 60_000
+        client = Mock()
+        def page(*, startTime, endTime, limit, **kwargs):
+            self.assertLessEqual(limit, 1000)
+            return [[t, 0, 0, 0, 120 if t == start else 104, 0, t+59999]
+                    for t in range(startTime, endTime, 60_000)]
+        client.client.get_klines.side_effect = page
+        executor = ProgressiveSpotSwingExecutor(client, logger=Mock(), db_path=self.db_path)
+        for elapsed in (0, 1001, 1002):
+            items = executor._swing_states("NEAR", "USDT")
+            signal = dict(asset_symbol="NEAR", quote_symbol="USDT", market_symbol="NEARUSDT",
+                          current_at_ms=start+elapsed*60000,
+                          daily_market=market_reading(dict(adx=0, efficiency=0, rv20=4), dict(ema=0), 84))
+            executor._observe_buybacks(signal, items, {}, 104)
+            if elapsed == 1001:
+                self.assertNotIn("buyback", items[0])
+                self.assertEqual(load_spot_swing("long")["reference_state"]["buyback"]["as_of"], start+1000*60000)
+        self.assertEqual(items[0]["buyback"]["peak"], 120)
+        self.assertEqual(client.client.get_klines.call_args.kwargs["limit"], 2)
+
+    def test_recovery_migration_preserves_credited_gains_and_open_inventory(self):
+        upsert_portfolio_asset_policy(dict(asset_symbol="NEAR", quote_symbol="USDT",
+            target_quantity=100, minimum_holding_pct=40, trading_objective="accumulate_asset"))
+        for i, (sid, qty) in enumerate([("early", 12), ("loss", 8), ("credited", 13), ("repair", 11)]):
+            self.create_swing(sid, objective="accumulate_asset" if sid == "credited" else "accumulate_cash")
+            self.add_execution(sid, sid+"sell", "sell", 10, 10, executed_at_ms=1000)
+            self.add_execution(sid, sid+"buy", "buy", qty, 100/qty, executed_at_ms=2000+i,
+                               fee_amount=.25 if sid == "loss" else 0, fee_asset="NEAR",
+                               reason={"action_type":"close"})
+        apply_spot_swing_target_ratchet("credited")
+        self.create_swing("open")
+        self.add_execution("open", "pending", "sell", 10, 10, executed_at_ms=3000)
+        with closing(sqlite3.connect(self.db_path)) as db:
+            db.executescript("""
+                DROP TABLE spot_inventory_recovery;
+                UPDATE schema_migrations SET version=25 WHERE version=27;
+            """)
+        for _ in range(2):
+            bootstrap_runtime_db(self.db_path)
+            apply_spot_swing_target_ratchet("loss")
+            self.assertEqual(spot_inventory_recovery("manual_spot")["NEAR", "USDT"],
+                             dict(gap=1.25, trades=1., accumulation=0.))
+            self.assertEqual(list_portfolio_asset_policies()[0]["target_quantity"], 103)
+            self.assertEqual(load_spot_swing("open")["status"], "open")
+
+    def test_v26_recovery_migration_rolls_back_and_preserves_settled_rows(self):
+        from core.runtime_db import RuntimeDbError
+        for sid in ("old", "existing", "bad"):
+            self.create_swing(sid)
+            self.add_execution(sid, sid+"sell", "sell", 10, 10, executed_at_ms=1000)
+            self.add_execution(sid, sid+"buy", "buy", 8, 12, executed_at_ms=2000,
+                               reason={"action_type":"close"})
+        apply_spot_swing_target_ratchet("existing")
+        with closing(sqlite3.connect(self.db_path)) as db:
+            db.executescript("""
+                UPDATE schema_migrations SET version=26 WHERE version=27;
+                UPDATE spot_swing_executions SET reason_json='{}' WHERE execution_id='badbuy';
+            """)
+            with self.assertRaisesRegex(RuntimeDbError, "incomplete executions"):
+                bootstrap_runtime_db(self.db_path)
+            self.assertEqual(db.execute("SELECT event_key FROM spot_inventory_recovery").fetchall(), [("existing",)])
+            self.assertEqual(db.execute("SELECT max(version) FROM schema_migrations").fetchone()[0], 26)
+            db.execute("""UPDATE spot_swing_executions SET reason_json='{"action_type":"close"}'
+                          WHERE execution_id='badbuy'""")
+            db.commit()
+        bootstrap_runtime_db(self.db_path)
+        self.assertEqual(spot_inventory_recovery("manual_spot")["NEAR", "USDT"]["gap"], 6)
 
     def create_swing(
         self,
@@ -283,7 +436,7 @@ class SpotSwingDomainTests(unittest.TestCase):
 
     def test_existing_cash_policy_schema_migrates_with_zero_accrued_balance(self):
         legacy_path = Path(self.tmp.name) / "legacy.sqlite3"
-        with sqlite3.connect(legacy_path) as connection:
+        with closing(sqlite3.connect(legacy_path)) as connection, connection:
             connection.execute(
                 """
                 CREATE TABLE portfolio_cash_policies (

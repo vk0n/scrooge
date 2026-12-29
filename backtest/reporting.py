@@ -2088,6 +2088,12 @@ def rolling_window_backtest_distribution(
                 )
                 return {}
             rolling_mode = "market_events"
+            if strategy_mode == "realtime" and symbol.upper() == "BTCUSDT":
+                from backtest.futures_market import DailyVotes
+                strategy_kwargs["regime_votes"] = DailyVotes.load(
+                    start_time.date(), (start_time + pd.Timedelta(days=n_days)).ceil("D").date(),
+                    Path("data/spot_backtest"),
+                )
             market_event_day_ranges = _build_market_event_day_ranges(market_event_path)
             technical_logger.info(
                 "rolling_window_market_event_day_index_ready days=%s path=%s",

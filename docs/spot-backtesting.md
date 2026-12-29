@@ -2,6 +2,15 @@
 
 The Spot research engine replays the production Treasury domain over an isolated historical portfolio. It never submits orders or reads mutable production state during a run.
 
+## Replay scope
+
+The standard runner uses the [Treasury](spot-trading.md) buyback lifecycle.
+The research template and exports start at a 10% Goal. Use `--close-profit-pct 5`
+to match the live initial Goal. Historical **backtest** scenarios explicitly
+enabling `waiter_cleanup` retain fixed-Goal planning; pass `--disable-cleanup`
+to replay them with current rules. The live loader ignores validated legacy
+Cleanup settings, including the old six-day threshold.
+
 ## What Is Shared With Live
 
 Live and research call the same implementations for:
@@ -10,7 +19,9 @@ Live and research call the same implementations for:
 - Policy eligibility and action selection in `core/spot_strategy.py`;
 - campaign capacity and profitable-close planning in `core/spot_progression.py`;
 - Bargain economics and Target proposals in `core/spot_swing.py`;
-- waiter/capacity cleanup in `core/spot_waiter_cleanup.py`;
+- SELL sizing in `core/spot_regime.py`;
+- UTC daily features in `core/spot_indicators.py` and market effects, buyback state,
+  trigger checks and inventory settlement in `core/spot_buyback.py`;
 - Binance quantity and notional rules in `core/spot_execution_rules.py`.
 
 Replay replaces the clock, market source, executor, persistence adapter, and reporting. Bargain and accumulation ladders are configured independently through `levels_pct` and `accumulation_levels_pct`; older scenarios without the latter inherit their Bargain levels. A scenario or sweep may deliberately override those values; research files are not live configuration.
@@ -22,13 +33,23 @@ Replay replaces the clock, market source, executor, persistence adapter, and rep
 - Time: all scenario boundaries and candles are UTC.
 - Warm-up: at least 24 hours before the requested start; warm-up cannot trade or mutate balances.
 - Decision: after candle N closes, using only observations known by that close.
-- Fill: candle N+1 open, adjusted by configured slippage and fee.
-- Level price progression: a higher SELL level fills only strictly above the previous SELL opening, while a higher `ACCUMULATE_ASSET` BUY level fills only strictly below the previous accumulation fill in the same campaign; otherwise the level remains unconsumed.
+- Fill: candle N+1 open, adjusted by configured slippage and fee. A buyback above
+  its trigger is rejected. Replay checks exchange filters and committed funding;
+  historical candles cannot establish actual FOK liquidity.
+- Use `1m` for live observation frequency. Coarser scenarios update Peak only
+  at their candle closes. Daily effects use the previous completed UTC day.
+- The initial Goal lasts 14 full days from SELL. Weekly deductions increase
+  every eight steps. Once Armed, only a pullback of RV20 from the observed peak
+  qualifies for buyback. There is no age timeout.
+- Level price progression: each later SELL level must improve on the preceding SELL price. A deeper standalone accumulation must meet its own configured improvement (3% cheaper in the template). Rejected levels remain unconsumed.
 - Rolling reference: the close approximately 24 hours before the decision.
 - Entry cost: first candle open at scenario start; legacy scenario `entry_cost` does not control replay cost basis.
 - End: open Bargains remain marked to market unless the analysis-only `force_close_at_end` option is enabled.
 
-All assets share one USDT pool. Asset batches beginning with a close execute before batches with only openings; ties preserve deterministic policy order. Within one asset, profitable closes run first, cleanup closes run oldest-first, and the current campaign action runs last. State and available cash are refreshed after every fill.
+All assets share one USDT pool. Buybacks precede new allocations, with deterministic
+asset ordering. When BTC EMA50 and asset directional ADX14 are both Up, the
+five-Bargain limit applies to new openings only. Otherwise inventory and exchange
+limits determine capacity.
 
 ### Missing Candles
 
@@ -40,17 +61,54 @@ This distinction keeps a known market-wide Binance outage from destroying a mult
 
 The simulator applies current cached Binance symbol filters because historical filter versions are generally unavailable. It quantizes orders, checks minimum quantity/notional, charges the configured fee, and applies configured slippage. Opening also checks that the projected target close should remain exchange-valid.
 
-SELL-origin closes may use the Bargain's committed quote plus the reserve allowed by the scenario. A terminal close finalizes restored inventory and any remaining deficit; it does not leave a synthetic dust position open forever.
+Automatic SELL-origin buybacks use only their own committed quote. A shortfall
+leaves Target unchanged. Subsequent gains and standalone accumulation repair
+that asset's deficit before Target can grow. Cash buybacks may use their own
+surplus to recover missing units. `recovery_gap_pct` divides the total marked
+deficit by total marked Target value, using ending prices and positive Targets.
 
 `free_cash_retention_pct` is an accrual policy. It protects that share of eligible positive `accumulate_cash` settlement gain, not that share of the entire current reserve. `accumulate_asset` gain is finalized in asset units and ratchets Target exactly once.
 
-The V1 simulator charges its configured fee in USDT. Core accounting preserves native third-asset fee data when supplied, but replay does not invent historical BNB conversion rates.
+The simulator charges its configured fee in USDT. Core accounting preserves native third-asset fee data when supplied, but replay does not invent historical BNB conversion rates.
+
+### Reading the final value
+
+`equity.csv` records physical holdings at market prices plus all cash. Its
+last point is `portfolio.pre_buyback_treasury_value`. The headline Return
+uses `portfolio.final_treasury_value` (`post_committed_buyback`). For each
+open SELL, add the smaller of its remaining quantity and the quantity its
+own committed cash could buy at the final price including fees. Mark these
+effective holdings and add uncommitted cash. This valuation does not create
+fills or close Bargains. Maximum drawdown follows the simulated equity path.
+
+Profit Factor uses closed Bargains. Marked Bargain PnL includes open exposure;
+it differs from portfolio gain, which also reflects changes in asset prices.
+For a continuous multi-phase run, carry the actual portfolio across boundaries
+and apply the terminal valuation only at the end.
 
 ## Export And Run
 
-Export current Treasury into a static scenario:
+To initialize the ten template assets at equal values and zero starting cash:
 
 ```bash
+./scrooge-env/bin/python -B -m backtest.spot_runner \
+  --config config/spot_backtest.template.yaml --per-asset-usdt 1000
+```
+
+Opening quantity equals Target at the first open. There is no later rebalancing.
+The template gives each asset a 40% floor, charges 0.1% per fill and applies
+5 bps slippage. XRP, ATOM, DOT, ETH and SOL accumulate asset; NEAR, ICP,
+DYDX, FIL and BNB accumulate cash. The template contains zero quantities,
+so supply `--per-asset-usdt` or fund the YAML before running it.
+
+Export a snapshot into a static scenario. Use a **disposable writable copy**
+of a consistent backup: the portfolio loader can apply migrations and
+accounting backfills. Export starts a new simulation with those holdings and
+policies; it does not resume live Bargains, reservations or checkpoints.
+Set `SPOT_DB_COPY` to the copy's absolute path before running:
+
+```bash
+SCROOGE_DB_PATH="${SPOT_DB_COPY:?Set the disposable database path}" \
 ./scrooge-env/bin/python -m backtest.spot_runner \
   --export-current runtime/current-treasury-spot.yaml \
   --start 2025-10-07 --end 2026-10-07
@@ -66,7 +124,36 @@ Run an explicit period:
   --start 2025-10-07 --end 2026-10-07
 ```
 
-Run relative presets:
+### Independent rolling windows
+
+`backtest.rolling` uses full UTC windows with an exclusive end. It writes one
+CSV row per start and refuses to overwrite existing files. Each window starts
+with fresh positions, balances and strategy state. Daily history is shared.
+Overlapping results are correlated. The default length is 365 days; override
+with `--days`. Use `--step daily` or `--step monthly` and `--workers N` as needed.
+
+```bash
+# Spot: 48 monthly starts; reset holdings and Targets at each window's first open.
+./scrooge-env/bin/python -B -m backtest.rolling spot \
+  --config config/spot_backtest.template.yaml --per-asset-usdt 1000 \
+  --start 2021-10-01 --end 2026-09-29 --output runtime/rolling-spot.csv
+
+# Futures: 731 daily starts over 1,095 days. Provide an existing UTC stream
+# spanning the full range; the default 30-day run is too short.
+./scrooge-env/bin/python -B -m backtest.rolling futures \
+  --config config/backtest.yaml --events "${FUTURES_EVENTS:?Set the event stream path}" \
+  --start 2023-10-01 --end 2026-09-30 --output runtime/rolling-futures.csv
+```
+
+For Spot, omit `--per-asset-usdt` to preserve funded YAML holdings. Futures
+requires a simulated realtime configuration and a Scrooge JSONL event stream
+covering every requested UTC day, including the configured indicators and ticks.
+Each Futures window warms its intrabar indicators from its own events. BTCUSDT
+uses closed BTC Spot daily votes for entry sizing in both the standard realtime
+backtest and Rolling. Daily candles are cached
+locally; an uncached range requires Binance public market data.
+
+### Relative presets
 
 ```bash
 ./scrooge-env/bin/python -m backtest.spot_runner \
@@ -80,10 +167,22 @@ Run relative presets:
 
 `backtest.spot_sweep` expands a Cartesian grid over Bargain levels, accumulation levels, objective policy mix, minimum asset holding, Bargain Goal, cash retention, and cleanup parameters. `accumulation_levels_pct` can be swept without changing `levels_pct`. `minimum_holding_pct` applies one policy floor to every asset in a variant. `accumulate_asset_pct` selects a nested share of assets from `objective_asset_order`; selected assets use `accumulate_asset` and the remainder use `accumulate_cash`. The percentage is based on asset count and rounds to the nearest whole asset, so reports retain both the requested percentage and actual counts. Without this dimension, each asset keeps its base-scenario objective. Market data is loaded once and shared; each variant receives isolated artifacts. Completed matching variants resume automatically.
 
-```bash
-./scrooge-env/bin/python -m backtest.spot_sweep \
-  --config runtime/spot_backtests/sweeps/treasury-profit-retention-refinement-3y.yaml
+For example, save this as `runtime/spot-sweep.yaml` next to the reviewed,
+funded export above. Relative paths resolve from the sweep file.
+
+```yaml
+spot_sweep:
+  base_config: current-treasury-spot.yaml
+  output_dir: spot_backtests/goal-comparison
+  parameter_grid:
+    close_profit_pct: [4, 5, 10]
 ```
+
+```bash
+./scrooge-env/bin/python -m backtest.spot_sweep --config runtime/spot-sweep.yaml --dry-run
+```
+
+Remove `--dry-run` to run the validated matrix.
 
 Useful controls:
 
@@ -92,15 +191,25 @@ Useful controls:
 - `market_data_workers` parallelizes independent asset loading.
 - `replay_parallel` and `replay_max_workers` parallelize variants, not actions inside one portfolio.
 
-Ordinary sweep ranking first maximizes Edge vs HODL and then the unweighted average effective asset quantity. The second metric is intentionally nominal and equal-weighted across assets; volatile dollar prices do not give one coin more influence.
+Ordinary sweeps rank by Edge vs HODL, then effective quantity recovery
+weighted by starting asset value, then free reserve as a percentage of
+initial invested capital. Higher values rank first.
 
 ## Cross-Regime Sweeps
 
-Use `backtest.spot_regime_selection` to discover auditable, non-overlapping Bull, Neutral, and Bear windows from HODL behavior. Freeze those periods before inspecting strategy results. Then run:
+Use `backtest.spot_regime_selection` to discover non-overlapping Bull, Neutral,
+and Bear windows from HODL behavior. Freeze those periods before inspecting
+strategy results. Copy the sweep to `runtime/spot-regimes.yaml`, choose a
+different `output_dir`, and add `spot_sweep.regimes` with `bull`, `neutral`
+and `bear` mappings, each containing `start` and exclusive `end` dates.
+For HODL-based discovery, the selection command also requires
+`spot_sweep.regime_selection.common_history` with `start` and `end`.
+Supply provisional non-overlapping windows, run selection, then freeze
+the selected dates before comparing candidates.
 
 ```bash
 ./scrooge-env/bin/python -m backtest.spot_regime_sweep \
-  --config runtime/spot_backtests/sweeps/treasury-profit-retention-regimes-1y.yaml
+  --config runtime/spot-regimes.yaml --dry-run
 ```
 
 Every candidate is replayed over all three frozen regimes. Ranking uses:
@@ -121,6 +230,7 @@ A standalone replay writes:
 - `summary.json`, `report.md`, and self-contained `report.html`;
 - `equity.csv`, `monthly.csv`, and `per_asset_summary.json`;
 - `swings.json`, `executions.csv`, `signals.csv`, and `actions.csv`;
+- `treasury_accumulation.json` and `treasury_accumulation.csv`;
 - `sell_campaigns.json`, `sell_campaigns.csv`, `inventory.csv`, and `target_history.csv`;
 - `waiter_cleanup.json`, `waiter_cleanup_reasons.csv`, `deferred_candidates.csv`, `rejections.csv`, and `final_state.json`.
 
@@ -132,12 +242,18 @@ Rebuild HTML without replaying:
 
 ```bash
 ./scrooge-env/bin/python -m backtest.spot_report_html \
-  runtime/spot_backtests/runs/<run-id>
+  "${SPOT_RUN_DIR:?Set the full artifact directory}"
 ```
 
 ## Realism And Interpretation
 
-The backtest is designed to be close enough for Spot swing parameter selection, not to reconstruct an exchange order book.
+**Reproducibility caveat:** the standard runner and the archived research
+adapter produced different results on the continuous 2022-07-18 to
+2024-07-17 UTC window (exclusive end, Initial Goal 10%, equal $1,000 starts):
++79.72% versus +92.96% respectively, with the same +69.94% HODL. The cause
+remains unresolved. Compare candidates within the same engine and input
+snapshot. Keep the revision, scenario, filter snapshot and data alongside
+the results. Historical reports do not establish parity with the live bot.
 
 - A one-minute decision and next-open fill can differ from a live rolling-ticker order by several percent on a fast swing.
 - Slippage is fixed by scenario, while real spread, impact, latency, and partial liquidity vary.

@@ -16,6 +16,7 @@ from bot.state import load_state, save_state, update_position
 from bot.trade import can_open_trade, compute_qty
 from core.event_store import build_event_record, get_event_store
 from core.feature_engine import FeatureEngine, floor_ns, interval_to_ns
+from core.futures_regime import allocation, DAY as REGIME_DAY
 from core.indicator_inputs import (
     INDICATOR_COLUMNS,
     IndicatorSelectionPlan,
@@ -115,6 +116,8 @@ class StrategyConfig:
     runtime_mode: str
     strategy_mode: str
     indicator_inputs: dict[str, str]
+    regime_votes: Callable[[str], tuple[int, int, int] | None] | None = None
+    last_regime_block: tuple[str, str] | None = None
 
 
 def save_log(lines: list[str]) -> None:
@@ -871,6 +874,7 @@ def initialize_realtime_strategy_processor(
     intervals: dict[str, str],
     target_symbol: str | None = None,
     emit_on_price_tick: bool = True,
+    regime_votes: Callable[[str], tuple[int, int, int] | None] | None = None,
 ) -> RealtimeStrategyProcessor:
     normalized_runtime_mode = str(
         runtime_mode or os.getenv("SCROOGE_RUNTIME_MODE", "live" if live else "backtest")
@@ -912,6 +916,7 @@ def initialize_realtime_strategy_processor(
         runtime_mode=normalized_runtime_mode,
         strategy_mode="realtime",
         indicator_inputs=normalized_indicator_inputs,
+        regime_votes=regime_votes,
     )
     technical_logger = get_technical_logger()
 
@@ -2261,6 +2266,16 @@ def process_discrete_row(
     if next_search_status is not previous_search_status:
         state["search_status"] = next_search_status
 
+    daily_sizing = (live or config.regime_votes is not None) and config.strategy_mode == "realtime" and config.symbol.upper() == "BTCUSDT"
+    if daily_sizing:
+        votes = config.regime_votes(row_ts) if config.regime_votes else None
+        previous_market = state.get("daily_market")
+        if live and previous_market and previous_market.get("directions") is None and votes is not None:
+            emit_event(code="daily_market_restored", category="risk", ts=log_ts,
+                       runtime_mode=config.runtime_mode, strategy_mode=config.strategy_mode,
+                       persist_ui=True, symbol=config.symbol, ui_message="BTCUSDT daily data restored.")
+        state["daily_market"] = {"day": int(pd.Timestamp(row_ts).value//1_000_000)//REGIME_DAY,
+                                 "directions": list(votes) if votes is not None else None}
     if position is None:
         if observed_execution_mode:
             runtime.balance = balance
@@ -2325,10 +2340,27 @@ def process_discrete_row(
         manual_trade_suggestion = consume_manual_trade_suggestion(state, live) if live else None
         manual_side = manual_trade_suggestion["side"] if manual_trade_suggestion else None
 
-        if live and manual_side is None and not entry_trace_enabled:
-            if resolve_entry_decision(snapshot, config=config, qty_local=1, manual_side=None) is None:
+        candidate = None
+        if daily_sizing or (live and manual_side is None and not entry_trace_enabled):
+            candidate = resolve_entry_decision(snapshot, config=config, qty_local=1, manual_side=manual_side)
+            if candidate is None and not entry_trace_enabled:
                 runtime.balance, runtime.position = balance, None
                 return
+            if daily_sizing and isinstance(candidate, EntryDecision):
+                label, weight = allocation(votes, candidate.side, manual=bool(manual_side))
+                if not weight:
+                    key = (str(row_ts)[:10], label)
+                    if live and (manual_side or config.last_regime_block != key):
+                        emit_event(code="entry_skipped_regime", category="risk", ts=log_ts,
+                                   runtime_mode=config.runtime_mode, strategy_mode=config.strategy_mode,
+                                   persist_ui=True, symbol=config.symbol, side=candidate.side,
+                                   trigger=candidate.trigger, regime=label, votes=votes,
+                                   ui_message=f"BTCUSDT {candidate.side} entry skipped. Daily regime: {label}.")
+                        config.last_regime_block = key
+                    return
+                candidate.size = weight
+                candidate.stake_mode = (f"{label} confidence ({weight*100:g}%)" if label != "Unavailable"
+                                        else f"Manual allocation ({weight*100:g}%) · {label}")
         qty_local = compute_qty(
             config.symbol,
             balance,
@@ -2338,12 +2370,17 @@ def process_discrete_row(
             config.use_full_balance,
             live,
         )
-        entry_decision = resolve_entry_decision(
-            snapshot,
-            config=config,
-            qty_local=qty_local,
-            manual_side=manual_side,
-        )
+        if daily_sizing:
+            entry_decision = candidate
+            if isinstance(entry_decision, EntryDecision):
+                entry_decision.size *= qty_local
+        else:
+            entry_decision = resolve_entry_decision(
+                snapshot,
+                config=config,
+                qty_local=qty_local,
+                manual_side=manual_side,
+            )
         if entry_trace_enabled and manual_side is None and trace_candidates:
             _trace_entry_technical_blockers(
                 runtime,
@@ -2392,6 +2429,8 @@ def process_discrete_row(
             position = build_position_from_entry(entry_decision, row_ts=row_ts)
             position["decision_time"] = row_ts
             position["entry_rsi"] = rsi
+            if daily_sizing:
+                position["entry_market"] = dict(state["daily_market"],label=label,allocation_pct=weight*100)
             refresh_position_snapshot(position, price, config.leverage, row_ts)
             entry_fee = entry_decision.size * price * config.fee_rate
 
@@ -2731,6 +2770,7 @@ def run_strategy_on_tape(
 def run_strategy_on_market_events(
     market_events: Iterable[MarketEvent],
     *,
+    regime_votes: Callable[[str], tuple[int, int, int] | None] | None = None,
     candle_interval: str = "1m",
     intervals: dict[str, str] | None = None,
     market_event_total: int | None = None,
@@ -2809,6 +2849,8 @@ def run_strategy_on_market_events(
         strategy_mode=normalized_strategy_mode,
         indicator_inputs=normalized_indicator_inputs,
     )
+
+    config.regime_votes = regime_votes
 
     def on_row(snapshot, row_runtime):
         process_discrete_row(snapshot, row_runtime, config, technical_logger)

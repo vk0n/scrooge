@@ -13,7 +13,7 @@ import yaml
 
 from core.config_revision import config_revision
 from core.indicator_inputs import INDICATOR_INPUT_KEYS, normalize_indicator_inputs
-from core.treasury_strategy_config import (
+from core.spot_strategy_config import (
     TreasuryStrategyConfig,
     treasury_strategy_config_from_mapping,
 )
@@ -319,9 +319,17 @@ def update_editable_config(patch: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def uses_daily_sizing(config):
+    return (config.get("live") is not False and config.get("strategy_mode") == "realtime"
+            and str(config.get("symbol")).upper() == "BTCUSDT")
+
+
 def office_contract(config: dict[str, Any]) -> dict[str, Any]:
     # Process mode and startup capital are not hot-reloadable Office clauses.
     contract = extract_editable_config(config)
+    if uses_daily_sizing(contract):
+        for side in ("long","short"):
+            contract["params"].pop(f"rsi_{side}_qty_threshold",None)
     del contract["live"], contract["initial_balance"]
     return contract
 

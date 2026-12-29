@@ -3,7 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 
 import Link from "next/link";
-import { sendInstruction, type CommandStatus, type ControlAction, type ControlEndpoint } from "../../lib/office-instructions";
+import { sendInstruction, type CommandStatus, type ControlAction, type ControlEndpoint } from "../../lib/futures-instructions";
 import AuthGate from "../../components/AuthGate";
 import { useConfirmation, type Decision } from "../../components/Confirmation";
 import { buildWebSocketUrl, fetchApi, handleWebSocketAuthClose } from "../../lib/api";
@@ -36,6 +36,7 @@ type StatusPayload = {
   trailing_state: TrailingState | null;
   trade_status: UiStatus | null;
   open_trade_info: OpenTradeInfo | null;
+  daily_market?: DailyMarket | null;
   last_update_timestamp: string | null;
   warnings: string[];
 };
@@ -46,8 +47,34 @@ type UiStatus = {
 };
 
 type PositionSide = "long" | "short";
+type Allocation = {label:string; automatic_pct:number; manual_label:string; manual_pct:number; estimated_size?:number; estimated_margin?:number};
+type DailyMarket = {day:number; directions:number[] | null; long:Allocation; short:Allocation};
+type EntryMarket = {label:string; allocation_pct:number; directions:number[] | null};
+function directions(votes: number[] | null) {
+  return votes?.map((v,i) => `${["Trend","Efficiency","Direction"][i]}: ${v>0?"Up":v<0?"Down":"Mixed"}`).join(" · ") ?? "Daily data unavailable";
+}
+
+function MarketIntelligence({market:m}:{market:DailyMarket}) {
+  return <details className="asset-intel">
+    <summary><strong>Market Intelligence</strong>
+      <span className="intel-verdict">{m.long.automatic_pct ? `Long ${m.long.manual_pct}% · Short ${m.short.manual_pct}%` :
+        `${m.long.label} · Automatic entries paused · Manual ${m.long.manual_pct}%`}</span>
+      <span className="treasury-asset-panel-chevron" aria-hidden="true" /></summary>
+    <div className="intel-grid">
+      <section><h4>BTCUSDT Spot · Daily</h4><p>{directions(m.directions)}</p>
+        <p>{m.directions ? `Effective ${new Date(m.day*86400000).toISOString().slice(0,10)} UTC` : "Waiting for a current daily close."}</p></section>
+      {(["long","short"] as const).map(side => <section key={side}>
+        <h4>{side.toUpperCase()}</h4>
+        <p title="Share of the base position size">Automatic <b>{m[side].label} · {m[side].automatic_pct ? `${m[side].automatic_pct}%`:"Paused"}</b></p>
+        <p>Manual <b>{m[side].manual_label} · {m[side].manual_pct}%</b></p>
+      </section>)}
+    </div>
+  </details>;
+}
 
 type OpenTradeInfo = {
+  entry_market?:EntryMarket;
+  trigger?:string;
   side: PositionSide;
   size: number;
   entry: number;
@@ -87,6 +114,7 @@ type TradeSuggestionSide = "buy" | "sell";
 type ControlActionLike = ControlAction | ControlEndpoint;
 
 type TradeHistoryItem = {
+  entry_market?:EntryMarket;
   side: PositionSide;
   size: number | null;
   entry: number | null;
@@ -1196,12 +1224,22 @@ function DashboardContent(): JSX.Element {
   }
 
   async function runSuggestedTrade(side: TradeSuggestionSide): Promise<void> {
+    const direction = side === "buy" ? "long" : "short";
+    const sizing = data?.daily_market?.[direction];
+    const details: [string,string][] = [];
+    if (sizing) {
+      details.push(["Direction",direction.toUpperCase()],["Daily reading",sizing.manual_label],
+        ["Manual allocation",`${sizing.manual_pct}%`],["Leverage",formatLeverage(data?.leverage)]);
+      if (sizing.estimated_size != null) details.push(["Est. position",formatAssetAmount(sizing.estimated_size,data?.symbol)]);
+      if (sizing.estimated_margin != null) details.push(["Est. margin",formatUsd(sizing.estimated_margin)]);
+    }
     await runControlAction("suggest-trade", {
       body: { side },
       decision: {
         title: `Suggest a ${side} on ${data?.symbol ?? "the configured pair"}`,
         action: side === "buy" ? "Suggest Buy" : "Suggest Sell",
-        message: `I may open a real Futures trade.${tradingEnabled ? "" : " This also resumes trading."}`
+        details,
+        message: `I may open a real Futures trade.${tradingEnabled ? "" : " This also resumes trading."}${sizing ? " Size is estimated before exchange adjustments. I will recheck conditions at entry." : ""}`
       }
     });
   }
@@ -1584,6 +1622,7 @@ function DashboardContent(): JSX.Element {
                 {guard.stop_trigger != null && ` @ ${formatPrice(guard.stop_trigger)} (mark)`}
               </p>
             )}
+            {data.daily_market && <MarketIntelligence market={data.daily_market} />}
             <details
               className="position-accordion position-accordion-featured"
               open={hasOpenPosition && positionExpanded}
@@ -1624,6 +1663,10 @@ function DashboardContent(): JSX.Element {
                   <span className="trade-opened-meta-value">{openTime}</span>
                 </p>
 
+                {openTradeInfo?.entry_market && <p className="trade-opened-meta">
+                  Entry: {openTradeInfo.trigger === "manual_suggestion" ? "Manual" : "Automatic"} · {openTradeInfo.entry_market.label} · {openTradeInfo.entry_market.allocation_pct}%
+                  {" · "}{directions(openTradeInfo.entry_market.directions)}
+                </p>}
                 <div className="trade-pulse-grid">
                   <div className="kv-item metric-card">
                     <span className="kv-label">Entry Price</span>
@@ -2085,6 +2128,10 @@ function DashboardContent(): JSX.Element {
                       </summary>
                       <div className="trade-history-body">
                         <p className="dialog-scrooge trade-history-trace-note">{buildTradeNarration(trade, tradeRoiPct)}</p>
+                        {trade.entry_market && <p className="trade-opened-meta">
+                          Entry: {trade.entry_market.label} · {trade.entry_market.allocation_pct}%
+                          {" · "}{directions(trade.entry_market.directions)}
+                        </p>}
                         <div className="trade-history-composite-grid">
                           <section className="trade-history-composite-card">
                             <div className="trade-history-composite-line">

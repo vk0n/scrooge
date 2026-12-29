@@ -78,6 +78,8 @@ def _strategy_reason(reason: dict[str, Any]) -> str:
 
     if action_type == "close":
         close_reason = str(reason.get("close_reason") or "").strip().lower()
+        if close_reason == "peak_buyback":
+            return f"Bought back after a {_number(reason['buyback']['pullback'], decimals=2)}% pullback from the peak."
         if close_reason == "profit_target":
             favorable = _signed_pct(reason.get("favorable_move_pct"))
             target = (

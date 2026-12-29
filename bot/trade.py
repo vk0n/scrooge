@@ -5,6 +5,7 @@ from typing import Any
 from binance.helpers import round_step_size
 import numpy as np
 from bot.event_log import get_technical_logger
+from core.futures_regime import MARGIN_BUFFER, margin_limited_quantity
 
 _client = None
 technical_logger = get_technical_logger()
@@ -88,7 +89,7 @@ def market_quantity(symbol, quantity):
     return rounded
 
 
-def adjust_qty_to_margin(symbol, qty, price, leverage, buffer=0.95, client=None):
+def adjust_qty_to_margin(symbol, qty, price, leverage, buffer=MARGIN_BUFFER, client=None):
     """
     Adjusts position size to fit available margin with a safety buffer.
     """
@@ -96,18 +97,7 @@ def adjust_qty_to_margin(symbol, qty, price, leverage, buffer=0.95, client=None)
         client = _get_client()
     # Get futures account info
     account_info = client.futures_account()
-    available_balance = float(account_info["availableBalance"])  
-
-    # Maximum notional value allowed with available balance
-    max_notional = available_balance * leverage * buffer  
-
-    # Max quantity we can afford
-    max_qty = max_notional / price  
-
-    # Final adjusted quantity
-    final_qty = min(qty, max_qty)
-
-    return final_qty
+    return margin_limited_quantity(qty, float(account_info["availableBalance"]), leverage, price, buffer)
 
 
 def compute_qty(symbol, balance, leverage, price, qty=None, use_full_balance=True, live=False):

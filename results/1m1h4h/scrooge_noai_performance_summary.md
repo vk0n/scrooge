@@ -1,5 +1,9 @@
 # Scrooge Performance & Validation Summary
 
+> Historical Futures v1 research. The parameters and results below describe
+> that experiment only. For current settings see [live.yaml](../../config/live.yaml)
+> and [Futures sizing and reconciliation](../../docs/futures-lifecycle.md).
+
 ## Overview
 Scrooge v1 represents the first stable, validated iteration of a multi-timeframe algorithmic trading bot for Binance Futures. It integrates RSI(11), EMA(50), and adaptive SL/TP multipliers optimized through multi-year backtesting. This document summarizes all validation stages, performance metrics, and Monte Carlo stress testing results.
 

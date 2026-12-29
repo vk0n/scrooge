@@ -8,8 +8,15 @@ from typing import Any
 
 from api.services.portfolio_service import create_strategy_spot_order_intent, load_portfolio_snapshot
 from bot.spot_execution import SpotOrderExecutor, SpotOrderValidationError
+from core.spot_execution_rules import absorb_sell_dust
+from core.spot_buyback import advance, DAY
+from core.spot_ledger import append_treasury_event
+from core.spot_swing import calculate_swing_economics
 from core.runtime_db import (
     attach_spot_intelligence,
+    save_spot_buyback,
+    spot_inventory_recovery,
+    runtime_db_transaction,
     complete_spot_accumulation_ladder_level,
     complete_spot_strategy_campaign_level,
     create_spot_swing,
@@ -127,6 +134,7 @@ class ProgressiveSpotSwingExecutor:
         ] = {}
         self._deferred_candidates: dict[str, dict[str, Any]] = {}
         self._reviews: dict[tuple[str, str, int], dict[str, Any]] = {}
+        self.daily_reading = None
 
     def order_signals_for_execution(self, signals: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Schedule one live snapshot in portfolio-wide action phases."""
@@ -198,8 +206,12 @@ class ProgressiveSpotSwingExecutor:
         reset = campaign.get("active_side") == "sell" and (
             sold >= len(levels) or (capacity is not None and consumed >= capacity)
         )
-        limit = self.cleanup_config.max_open_bargains_per_asset
+        limit = signal.get("daily_market", {}).get("limit", self.cleanup_config.max_open_bargains_per_asset)
         data = {
+            "daily_market": signal.get("daily_market"),
+            "multiplier": signal.get("effect_multiplier"),
+            "adjusted": signal.get("final_tranche_pct"),
+            "trigger_kind": plan.get("trigger_kind"),
             "status": "ready",
             "signal": signal["opportunity"],
             "level": signal["level"],
@@ -359,6 +371,8 @@ class ProgressiveSpotSwingExecutor:
         completed_actions: list[dict[str, Any]] = []
         while True:
             swing_states = self._swing_states(asset, quote)
+            if "daily_market" in signal and swing_states:
+                self._observe_buybacks(signal, swing_states, review, current_price)
             review.update(
                 campaign=campaign, open=len(swing_states), spendable=available_accumulation_quote,
                 sale_block=holding.get("sale_block"), plan={},
@@ -377,6 +391,12 @@ class ProgressiveSpotSwingExecutor:
                 observation=review["plan"],
             )
             review["decision"] = decision
+            if (signal.get("daily_market") and decision and
+                    decision.get("reason",{}).get("hold_reason") == "max_open_bargains_per_asset"):
+                append_treasury_event(code="spot_capacity_reached",
+                    message=f"New {asset} sales paused at the daily Bargain limit. Existing Bargains stay open.",
+                    source_ref=f"spot_capacity:{self.account_key}:{asset}:{quote}:{signal['daily_market']['day']}",
+                    path=self.db_path)
             if decision is None:
                 return self._signal_batch_result(asset, completed_actions)
             if decision["action_type"] == "hold":
@@ -507,7 +527,7 @@ class ProgressiveSpotSwingExecutor:
         deferred_state_key = f"{asset}:{quote}:{action_type}"
         reason = decision.get("reason") if isinstance(decision.get("reason"), dict) else {}
         try:
-            preflight(
+            info = preflight(
                 asset_symbol=asset,
                 quote_symbol=quote,
                 side=str(decision.get("side") or ""),
@@ -522,6 +542,19 @@ class ProgressiveSpotSwingExecutor:
                     "maximum_opening_price_exclusive"
                 ),
             )
+            if action_type == "open" and decision["side"] == "sell" and isinstance(info, dict):
+                price = float(signal["current_price"])
+                quantity, extra = absorb_sell_dust(
+                    info, decision["requested_quantity"], reason["sellable_before"],
+                    reason["campaign_remaining_quantity"], market_price=price,
+                    trading_objective=signal["trading_objective"],
+                    close_profit_pct=self.config.close_profit_pct,
+                    estimated_fee_rate=self.config.estimated_fee_rate,
+                    minimum_opening_price_exclusive=reason.get("minimum_opening_price_exclusive"),
+                )
+                if extra:
+                    decision["requested_quantity"] = quantity
+                    reason["absorbed_quote"] = extra * price
         except SpotOrderValidationError as exc:
             message = str(exc)
             existing = self._deferred_candidates.get(deferred_state_key)
@@ -620,6 +653,7 @@ class ProgressiveSpotSwingExecutor:
                         "rolling_reference_price": signal.get("reference_price"),
                         "signal_price": current_price,
                         "signal_at_ms": signal_at_ms,
+                        "initial_goal": self.config.close_profit_pct,
                         "campaign_id": campaign_id,
                         "signal_level": signal_level,
                     },
@@ -722,6 +756,103 @@ class ProgressiveSpotSwingExecutor:
         if decision is None or decision["action_type"] != "close":
             return None
         return self._persist_close_action(asset, quote, decision)
+
+    def _minute_page(self, symbol, first, end):
+        """One bounded page per asset per cycle. Commit progress only for continuous closes."""
+        last = min(end, first + 999 * 60_000)
+        rows = self.order_executor.client.get_klines(
+            symbol=symbol, interval="1m", startTime=first-60_000, endTime=last-1,
+            limit=(last-first)//60_000 + 1,
+        )
+        minutes = []
+        for row in rows:
+            ts, close = int(row[6])+1, float(row[4])
+            if ts < first:
+                continue
+            if ts != first + len(minutes)*60_000 or ts > last or not 0 < close < math.inf:
+                raise ValueError("Invalid or discontinuous Spot minute history")
+            minutes.append((ts, close))
+        if not minutes or minutes[-1][0] != last:
+            raise ValueError("Incomplete Spot minute history")
+        return minutes
+
+    def _observe_buybacks(self, signal, items, review, price):
+        now = int(signal["current_at_ms"])
+        market = signal["daily_market"]
+        end = (now+1)//60_000*60_000
+        symbol = signal["market_symbol"]
+        gap = spot_inventory_recovery(self.account_key, path=self.db_path).get(
+            (signal["asset_symbol"], signal["quote_symbol"]), {}).get("gap", 0.)
+        changes = []
+        pending = []
+        for item in items:
+            swing = item["swing"]
+            if swing["origin_side"] != "sell":
+                continue
+            ref = swing["reference_state"]
+            opened = min((e["executed_at_ms"] for e in item["executions"] if e["side"] == "sell"),
+                         default=swing["opened_at_ms"])
+            economics = calculate_swing_economics(swing, item["executions"], current_price=price)
+            entry = economics["weighted_opening_price"]
+            if not entry:
+                continue
+            previous = ref.get("buyback")
+            state = previous
+            initial = ref.get("initial_goal", self.config.close_profit_pct)
+            if now < opened + 14*DAY:
+                state = previous or advance(None, opened, entry, initial, market, now, price)
+                item["buyback"] = state
+            else:
+                # Legacy positions without a checkpoint start observing now.
+                boundary = ((opened + 14*DAY + 59_999)//60_000)*60_000
+                first = max(boundary, (previous["as_of"]//60_000+1)*60_000 if previous else end)
+                if previous and previous["as_of"] == end and previous["phase"] != "Static":
+                    item.update(buyback=previous, economics=economics, gap=gap)
+                elif first <= end:
+                    pending.append((first, item, opened, entry, initial, economics, previous))
+                continue
+            item.update(economics=economics, gap=gap)
+            if state is not previous:
+                changes.append((swing["swing_id"],state,(previous or {}).get("phase")))
+
+        if pending and "minutes" not in review:
+            try:
+                review["minutes"] = self._minute_page(symbol, min(p[0] for p in pending), end)
+            except Exception as exc:
+                review["minutes"] = []
+                self.logger.warning("spot_minute_unavailable symbol=%s error=%s", symbol, exc)
+        readings = {market["day"]: market}
+        for first, item, opened, entry, initial, economics, previous in pending:
+            state = previous
+            for ts, close in review["minutes"]:
+                if ts < first:
+                    continue
+                day = ts//DAY
+                if day not in readings and self.daily_reading:
+                    readings[day] = self.daily_reading(symbol, ts-1)
+                reading = readings.get(day)
+                if not reading or (reading["adjustment"] is None and (state or {}).get("phase") != "Armed"):
+                    # A missed Arm would change every later decision. Retry this minute.
+                    break
+                state = advance(state, opened, entry, initial, reading, ts, close)
+            if state and state["as_of"] == end:
+                item.update(buyback=state, economics=economics, gap=gap)
+            if state is not previous:
+                changes.append((item["swing"]["swing_id"],state,(previous or {}).get("phase")))
+        if changes:
+            with runtime_db_transaction(path=self.db_path, write=True) as tx:
+                for sid, state, old_phase in changes:
+                    if not save_spot_buyback(sid, state, path=tx):
+                        raise RuntimeError("Bargain changed during market observation")
+                    if old_phase != state["phase"] and state["phase"] != "Static":
+                        title = f"{signal['asset_symbol']} Bargain #{sid[-8:]}"
+                        if old_phase in (None,"Static"):
+                            append_treasury_event(code="spot_adaptive",message=f"{title} entered the Adaptive phase.",
+                                source_ref=f"spot_adaptive:{sid}",path=tx)
+                        if state["phase"]=="Armed":
+                            append_treasury_event(code="spot_armed",
+                                message=f"{title} armed at ${state['arm_price']:.8g}.",
+                                source_ref=f"spot_armed:{sid}",path=tx)
 
     def _swing_states(self, asset: str, quote: str) -> list[dict[str, Any]]:
         states: list[dict[str, Any]] = []
@@ -843,14 +974,14 @@ class ProgressiveSpotSwingExecutor:
                                 action.get("reason") or {}
                             ).get("maximum_opening_price_exclusive"),
                             "reason_text": (
-                                "Progressive Swing opening tranche."
+                                "Bargain opening sale."
                                 if action["action_type"] == "open"
                                 else "Treasury accumulation from Free Vault Reserve."
                                 if action["action_type"] == "accumulate_asset"
                                 else (
                                     "Automated stale Bargain cleanup."
                                     if is_cleanup_reason((action.get("reason") or {}).get("close_reason"))
-                                    else "Independent Bargain profit close."
+                                    else "Bargain buyback."
                                 )
                             ),
                             "reason": action["reason"],
