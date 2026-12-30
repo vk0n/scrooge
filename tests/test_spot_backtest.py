@@ -240,9 +240,9 @@ class SpotBacktestFrameworkTests(unittest.TestCase):
             d: dict(market_reading({"rv20": rv}, {}, d), rv_rank=rank)
             for d, rv, rank in [(day, 6, 90), (day+1, 1, 10), (day+2, 1, 10)]
         }
-        control = SpotPortfolioBacktester(config, data).run()
+        control = SpotPortfolioBacktester(replace(config, initial_goal_policy="fixed"), data).run()
         self.assertEqual(control.swings[0]["status"], "closed")
-        for policy, goal in [("C", 9), ("D", 10)]:
+        for policy, goal in [(None, 9), ("C", 9), ("D", 10)]:
             replay = SpotPortfolioBacktester(config, data, initial_goal_policy=policy).run()
             first = replay.swings[0]
             self.assertEqual(first["status"], "open")
@@ -2332,7 +2332,11 @@ class SpotBacktestFrameworkTests(unittest.TestCase):
         self.assertEqual(len(template.assets), 10)
         self.assertTrue(all(item.quantity == 0 for item in template.assets))
         self.assertFalse(template.waiter_cleanup.enabled)
-        self.assertEqual(template.progression.close_profit_pct, 10)
+        self.assertEqual(template.progression.close_profit_pct, 5)
+        self.assertEqual(template.initial_goal_policy, "pure_rv")
+        control = load_spot_backtest_scenario("config/spot_backtest.template.yaml", close_profit_pct_override=10)
+        self.assertEqual(control.initial_goal_policy, "fixed")
+        self.assertEqual(control.progression.close_profit_pct, 10)
         self.assertEqual(template.signal.accumulation_levels_pct, (10.0, 15.0, 20.0, 30.0))
         self.assertEqual(template.signal.accumulation_cooldown_hours, 24.0)
         self.assertEqual(template.signal.accumulation_min_price_improvement_pct, 3.0)
@@ -2387,7 +2391,8 @@ class SpotBacktestFrameworkTests(unittest.TestCase):
         self.assertEqual(exported.assets[0].binance_quantity, 750)
         self.assertEqual(exported.assets[0].cold_storage_quantity, 250)
         self.assertFalse(exported.waiter_cleanup.enabled)
-        self.assertEqual(exported.progression.close_profit_pct, 10)
+        self.assertEqual(exported.progression.close_profit_pct, 5)
+        self.assertEqual(exported.initial_goal_policy, "pure_rv")
         self.assertEqual(exported.signal.accumulation_levels_pct, (10.0, 15.0, 20.0, 30.0))
         self.assertEqual(exported.signal.accumulation_cooldown_hours, 24.0)
         self.assertEqual(exported.interval, "1m")

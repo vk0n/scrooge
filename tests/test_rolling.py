@@ -1,4 +1,5 @@
 import csv
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -152,7 +153,10 @@ class RollingTests(unittest.TestCase):
         self.assertEqual(swing["close_reason"], "peak_buyback")
         snapshot = swing["close_context"]["buyback"]
         self.assertEqual(snapshot["peak"], 120)
-        self.assertEqual(snapshot["armed_at"], swing["opened_at_ms"] + 49*DAY)
+        self.assertEqual(snapshot["initial"], 6)
+        self.assertEqual(snapshot["armed_at"], swing["opened_at_ms"] + 56*DAY)
+        control = SpotPortfolioBacktester(replace(cfg, initial_goal_policy="fixed"), history).run().swings[0]
+        self.assertEqual(control["close_context"]["buyback"]["armed_at"], control["opened_at_ms"] + 49*DAY)
         sell, buy = swing["executions"]
         self.assertLessEqual(buy["quote_quantity"] * 1.001, sell["quote_quantity"] * .999)
         state = engine.assets["AAA"]

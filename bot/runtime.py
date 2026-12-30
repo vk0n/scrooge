@@ -790,7 +790,7 @@ if __name__ == "__main__":
                         last_strategy_candle_open_time = None
                         technical_logger.info(
                             "config_restart_applied symbol=%s leverage=%s strategy_mode=%s "
-                            "spot_refresh_seconds=%s spot_close_profit_pct=%s",
+                            "spot_refresh_seconds=%s spot_initial_goal=pure_rv spot_fallback_goal_pct=%s",
                             symbol,
                             lvrg,
                             strategy_mode,

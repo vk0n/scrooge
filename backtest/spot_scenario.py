@@ -116,6 +116,7 @@ class SpotBacktestScenario:
     strong_cash_utilization_pct: float = 80.0
     free_cash_retention_pct: float = 0.0
     metadata: dict[str, Any] = field(default_factory=dict)
+    initial_goal_policy: str = "pure_rv"
 
     @property
     def asset_order(self) -> tuple[str, ...]:
@@ -292,7 +293,13 @@ def load_spot_backtest_scenario(
     if not output_path.is_absolute():
         output_path = (base_dir / output_path).resolve()
     interval = str(payload.get("interval") or "1m").strip().lower()
+    policy = progression_payload.get(
+        "initial_goal_policy", "fixed" if "close_profit_pct" in progression_payload else "pure_rv"
+    )
+    if policy not in ("fixed", "pure_rv", "relative_rv"):
+        raise ValueError("Unknown initial_goal_policy")
     return SpotBacktestScenario(
+        initial_goal_policy="fixed" if close_profit_pct_override is not None else policy,
         name=str(payload.get("name") or scenario_path.stem),
         start=start,
         end=end,
@@ -345,7 +352,7 @@ def load_spot_backtest_scenario(
         ),
         progression=ProgressiveSwingConfig(
             close_profit_pct=(
-                float(progression_payload.get("close_profit_pct", 10))
+                float(progression_payload.get("close_profit_pct", 5))
                 if close_profit_pct_override is None
                 else float(close_profit_pct_override)
             ),
@@ -376,7 +383,7 @@ def load_spot_backtest_scenario(
 def scenario_as_dict(scenario: SpotBacktestScenario) -> dict[str, Any]:
     payload = asdict(scenario)
     # Prevent sweeps from resuming a fixed-tranche run under the new strategy.
-    payload["sell_strategy_revision"] = 3
+    payload["sell_strategy_revision"] = 4
     payload["start"] = scenario.start.isoformat()
     payload["end"] = scenario.end.isoformat()
     payload["data_cache_dir"] = str(scenario.data_cache_dir)
@@ -389,6 +396,7 @@ def scenario_as_dict(scenario: SpotBacktestScenario) -> dict[str, Any]:
     payload["strategy"]["progression"]["free_cash_retention_pct"] = payload.pop(
         "free_cash_retention_pct"
     )
+    payload["strategy"]["progression"]["initial_goal_policy"] = payload.pop("initial_goal_policy")
     payload["assets"] = {
         asset.symbol: {
             "quantity": asset.quantity,
@@ -492,7 +500,8 @@ def export_current_treasury_scenario(
                     "accumulation_rearm_confirmation_hours": 12,
                 },
                 "progression": {
-                    "close_profit_pct": 10,
+                    "initial_goal_policy": "pure_rv",
+                    "close_profit_pct": 5,
                     "estimated_fee_rate": 0.001,
                     "campaign_capacity_pct": 50,
                     "full_deploy_threshold_pct": 25,

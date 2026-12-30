@@ -1277,7 +1277,11 @@ def build_spot_backtest_report(result: SpotBacktestResult) -> dict[str, Any]:
             "interval": result.scenario.interval,
             "asset_order": list(result.scenario.asset_order),
             "data_source": result.data_source,
-            "initial_goal_pct": result.scenario.progression.close_profit_pct,
+            "initial_goal_policy": result.scenario.initial_goal_policy,
+            "initial_goal_pct": (result.scenario.progression.close_profit_pct
+                                 if result.scenario.initial_goal_policy == "fixed" else None),
+            "initial_goal_fallback_pct": (result.scenario.progression.close_profit_pct
+                                          if result.scenario.initial_goal_policy != "fixed" else None),
             "adaptive_buybacks": not result.scenario.waiter_cleanup.enabled,
         },
         "portfolio": {

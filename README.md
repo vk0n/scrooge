@@ -76,7 +76,7 @@ The documented live baseline is:
 - accumulation BUY levels `10% / 15% / 20% / 30%`
 - SELL base stakes `10% / 20% / 30% / 40%` of frozen campaign capacity, adjusted by daily market conditions and eligible dust
 - accumulation tranches `1% / 3% / 5% / 10%` of spendable cash
-- Initial Goal `5%` gross for 14 full days, then weekly deductions and daily market adjustments
+- Pure RV Initial Goal `clamp(1.5 × RV20, 3%, 10%)` (5% fallback) for 14 full days, then weekly deductions and daily market adjustments
 - campaign capacity `50%`, with full deployment at or below `25%` remaining allowance
 - at least `3%` cheaper accumulation entries inside a cycle; deeper levels are not cooldown-limited
 - accumulation rearm after a `10%` recovery from the local low and `12h` with rolling change at or above `-5%`

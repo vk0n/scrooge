@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from bot.spot_regime import SpotDailyCache
 from bot.spot_strategy import ProgressiveSpotSwingExecutor
@@ -36,7 +36,8 @@ class SpotDefaultTests(unittest.TestCase):
         self.assertEqual(cache.multiplier("ETHUSDT", 60*DAY-1), 2)
         self.assertEqual(cache.multiplier("ETHUSDT", 61*DAY-1), 1)
 
-    def test_live_dust_after_preflight(self):
+    @patch("bot.spot_strategy.load_spot_swing", return_value=None)
+    def test_live_dust_after_preflight(self, _load):
         info = {"filters":[dict(filterType="LOT_SIZE", minQty="1", stepSize="1", maxQty="100"),
                            dict(filterType="MIN_NOTIONAL", minNotional="5")]}
         executor = Mock()

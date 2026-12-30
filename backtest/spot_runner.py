@@ -162,7 +162,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--close-profit-pct",
         type=float,
-        help="Override the initial Bargain Goal, in percentage points.",
+        help="Replace Pure RV with a fixed initial Bargain Goal, in percentage points.",
     )
     parser.add_argument(
         "--levels-pct",

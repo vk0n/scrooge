@@ -700,6 +700,7 @@ def _scenario_for_variant(config: SpotSweepConfig, variant: SpotSweepVariant) ->
     return replace(
         config.scenario,
         name=f"{config.name}-{variant.name}",
+        initial_goal_policy="fixed",
         assets=assets,
         signal=signal,
         progression=progression,

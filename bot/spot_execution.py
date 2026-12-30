@@ -127,6 +127,7 @@ class SpotOrderExecutor:
         requested_quantity: float,
         market_price: float,
         trading_objective: str,
+        initial_goal: float | None = None,
         minimum_opening_price_exclusive: float | None = None,
         maximum_opening_price_exclusive: float | None = None,
     ) -> dict[str, Any]:
@@ -155,7 +156,7 @@ class SpotOrderExecutor:
                 minimum_opening_price_exclusive=minimum_opening_price_exclusive,
                 maximum_opening_price_exclusive=maximum_opening_price_exclusive,
                 trading_objective=trading_objective,
-                close_profit_pct=self.strategy_config.close_profit_pct,
+                close_profit_pct=self.strategy_config.close_profit_pct if initial_goal is None else initial_goal,
                 estimated_fee_rate=self.strategy_config.estimated_fee_rate,
             )
         except ValueError as exc:
@@ -323,7 +324,9 @@ class SpotOrderExecutor:
                 if swing is not None
                 else ""
             ),
-            close_profit_pct=self.strategy_config.close_profit_pct,
+            close_profit_pct=((swing or {}).get("reference_state") or {}).get(
+                "initial_goal", self.strategy_config.close_profit_pct
+            ),
             estimated_fee_rate=self.strategy_config.estimated_fee_rate,
         )
         validation_price = float(limit_price) if limit_price is not None else market_price

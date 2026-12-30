@@ -44,7 +44,8 @@ spot_backtest:
       accumulation_rearm_signal_above_pct: -5
       accumulation_rearm_confirmation_hours: 12
     progression:
-      close_profit_pct: 10
+      initial_goal_policy: pure_rv
+      close_profit_pct: 5  # fallback when RV20 is unavailable
       estimated_fee_rate: 0.001
       free_cash_retention_pct: 0
       campaign_capacity_pct: 50

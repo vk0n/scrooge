@@ -1,15 +1,12 @@
 """Experimental initial SELL goals for isolated Treasury replays."""
 from bisect import bisect_right
-import math
+from core.spot_buyback import pure_rv_goal
 
 
 def initial_goal(policy: str, market: dict, fallback: float) -> float:
     """Use only the closed daily observation available at the SELL signal."""
     if policy == "C":
-        rv = market.get("rv")
-        if rv is None or not math.isfinite(rv) or rv < 0:
-            return fallback
-        return min(10.0, max(3.0, 1.5 * rv))
+        return pure_rv_goal(market, fallback)
     if policy == "D":
         rank = market.get("rv_rank")
         if rank is None or not 0 <= rank <= 100:

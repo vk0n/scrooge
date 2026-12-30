@@ -268,12 +268,14 @@ class SpotPortfolioBacktester:
 
     def __init__(self, scenario: SpotBacktestScenario, dataset: SpotHistoricalDataset,
                  *, initial_goal_policy: str | None = None) -> None:
-        if initial_goal_policy is not None and (
-            initial_goal_policy not in ("C", "D") or scenario.waiter_cleanup.enabled
-        ):
-            raise ValueError("Dynamic initial goals require C or D and Adaptive Goal.")
-        self.initial_goal_policy = initial_goal_policy
-        self.scenario = scenario
+        policies = {"fixed": None, "pure_rv": "C", "relative_rv": "D"}
+        policy = "fixed" if scenario.waiter_cleanup.enabled else scenario.initial_goal_policy
+        if initial_goal_policy is not None:
+            if initial_goal_policy not in ("C", "D") or scenario.waiter_cleanup.enabled:
+                raise ValueError("Dynamic initial goals require C or D and Adaptive Goal.")
+            policy = "pure_rv" if initial_goal_policy == "C" else "relative_rv"
+        self.initial_goal_policy = policies[policy]
+        self.scenario = replace(scenario, initial_goal_policy=policy)
         self.dataset = dataset
         self.assets = {
             asset.symbol: SimulatedAssetState.from_scenario(asset)
@@ -882,7 +884,7 @@ class SpotPortfolioBacktester:
         if decision["action_type"] == "open":
             if self.initial_goal_policy and decision["side"] == "sell":
                 action["initial_goal"] = initial_goal(
-                    self.initial_goal_policy, signal["daily_market"], self.scenario.progression.close_profit_pct
+                    self.initial_goal_policy, signal.get("daily_market") or {}, self.scenario.progression.close_profit_pct
                 )
             action["swing_id"] = self._opening_swing_id(symbol, campaign, int(signal["level"]))
         return action

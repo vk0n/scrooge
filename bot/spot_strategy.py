@@ -9,7 +9,7 @@ from typing import Any
 from api.services.portfolio_service import create_strategy_spot_order_intent, load_portfolio_snapshot
 from bot.spot_execution import SpotOrderExecutor, SpotOrderValidationError
 from core.spot_execution_rules import absorb_sell_dust
-from core.spot_buyback import advance, DAY, record_goal
+from core.spot_buyback import advance, DAY, pure_rv_goal, record_goal
 from core.spot_ledger import append_treasury_event
 from core.spot_swing import calculate_swing_economics
 from core.runtime_db import (
@@ -508,10 +508,6 @@ class ProgressiveSpotSwingExecutor:
         campaign: dict[str, Any],
         decision: dict[str, Any],
     ) -> bool:
-        preflight = getattr(self.order_executor, "preflight_strategy_candidate", None)
-        if not callable(preflight):
-            return False
-
         action_type = str(decision["action_type"])
         signal_level = int(decision.get("signal_level") or signal.get("level") or 0)
         campaign_id = str(
@@ -524,6 +520,16 @@ class ProgressiveSpotSwingExecutor:
             else campaign.get("campaign_id") or ""
         )
         candidate_key = f"{action_type}:{campaign_id}:level:{signal_level}"
+        if action_type == "open" and decision["side"] == "sell":
+            # An order may be retried after the daily reading has changed.
+            existing = load_spot_swing(f"swing-{_stable_key(candidate_key)[:24]}", path=self.db_path)
+            decision["initial_goal"] = (
+                existing["reference_state"].get("initial_goal", self.config.close_profit_pct)
+                if existing else pure_rv_goal(signal.get("daily_market"), self.config.close_profit_pct)
+            )
+        preflight = getattr(self.order_executor, "preflight_strategy_candidate", None)
+        if not callable(preflight):
+            return False
         deferred_state_key = f"{asset}:{quote}:{action_type}"
         reason = decision.get("reason") if isinstance(decision.get("reason"), dict) else {}
         try:
@@ -535,6 +541,7 @@ class ProgressiveSpotSwingExecutor:
                 requested_quantity=float(decision["requested_quantity"]),
                 market_price=float(signal.get("current_price") or 0.0),
                 trading_objective=str(signal.get("trading_objective") or ""),
+                initial_goal=decision.get("initial_goal"),
                 minimum_opening_price_exclusive=reason.get(
                     "minimum_opening_price_exclusive"
                 ),
@@ -548,7 +555,7 @@ class ProgressiveSpotSwingExecutor:
                     info, decision["requested_quantity"], reason["sellable_before"],
                     reason["campaign_remaining_quantity"], market_price=price,
                     trading_objective=signal["trading_objective"],
-                    close_profit_pct=self.config.close_profit_pct,
+                    close_profit_pct=decision["initial_goal"],
                     estimated_fee_rate=self.config.estimated_fee_rate,
                     minimum_opening_price_exclusive=reason.get("minimum_opening_price_exclusive"),
                 )
@@ -653,7 +660,7 @@ class ProgressiveSpotSwingExecutor:
                         "rolling_reference_price": signal.get("reference_price"),
                         "signal_price": current_price,
                         "signal_at_ms": signal_at_ms,
-                        "initial_goal": self.config.close_profit_pct,
+                        "initial_goal": decision.get("initial_goal", self.config.close_profit_pct),
                         "campaign_id": campaign_id,
                         "signal_level": signal_level,
                     },

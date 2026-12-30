@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from api.services.portfolio_service import _asset_intelligence
 from bot.spot_execution import SpotOrderValidationError
@@ -2058,6 +2058,23 @@ class ProgressiveSwingPersistenceTests(unittest.TestCase):
 
         self.assertIsNone(result)
         execute.assert_not_called()
+
+    def test_pure_rv_captured_at_sell_and_reused_on_retry(self):
+        orders = Mock()
+        orders.preflight_strategy_candidate.return_value = None
+        executor = RecordingProgressiveExecutor(orders, logger=logging.getLogger(), db_path=self.db_path,
+                                               config=ProgressiveSwingConfig(close_profit_pct=5))
+        signal = dict(self.signal(1, 10), daily_market={"rv": 4.5, "limit": None, "day": 1})
+        with patch("bot.spot_strategy.load_portfolio_snapshot", side_effect=self.portfolio):
+            executor.handle_signal(signal)
+        ref = list_spot_swings(path=self.db_path)[0]["reference_state"]
+        self.assertEqual(ref["initial_goal"], 6.75)
+        self.assertEqual(orders.preflight_strategy_candidate.call_args.kwargs["initial_goal"], 6.75)
+        signal["daily_market"]["rv"] = 1
+        decision = dict(action_type="open", side="sell", signal_level=1, requested_quantity=10)
+        executor._defer_untradeable_candidate(asset="NEAR", quote="USDT", signal=signal,
+                                             campaign=ref, decision=decision)
+        self.assertEqual(orders.preflight_strategy_candidate.call_args.kwargs["initial_goal"], 6.75)
 
     def test_each_new_level_creates_one_independent_swing(self):
         executor = RecordingProgressiveExecutor(

@@ -83,7 +83,7 @@ the live chart. A linked Bargain opens its timeline when a recorded ID is availa
 ## Treasury UX Contract
 
 Both books use Parchment for scoped edits. Saving a revision and reloading
-the bot are separate operations. Treasury exposes the Initial Goal. The
+the bot are separate operations. Treasury exposes the fallback Goal used when RV20 is unavailable. The
 current Goal, Arm, Peak and RV20 trigger are calculated per Bargain.
 
 The overview and per-asset screens are projections of the same API state. The global and per-asset Bargain lists render the same Bargain representation rather than maintaining duplicate frontend models.

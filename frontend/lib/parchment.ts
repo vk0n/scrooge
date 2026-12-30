@@ -77,7 +77,7 @@ export function clauses(scope: Scope, values: object): Clause[] {
     { title: "Campaign stakes", fields: [
       ...series("base_tranches_pct", "Campaign", 100), ...series("accumulation_tranches_pct", "Reserve", 100)
     ] },
-    { title: "Initial goal", fields: [field("progression.close_profit_pct", "Initial Goal", "%", 0)] },
+    { title: "Pure RV · when RV20 is unavailable", fields: [field("progression.close_profit_pct", "Fallback Goal", "%", 0)] },
     { title: "Inventory discipline", fields: [
       field("progression.campaign_capacity_pct", "Campaign capacity", "%", 0, 100),
       field("progression.full_deploy_threshold_pct", "Full deploy threshold", "%", 0, 100)

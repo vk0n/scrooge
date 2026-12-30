@@ -22,7 +22,7 @@ Portfolio entries and exchange balances answer different questions. Settled Trea
 | Accumulation BUY ladder | L1-L4 at rolling drops of `10% / 15% / 20% / 30%` |
 | SELL base stakes | `10% / 20% / 30% / 40%` of frozen campaign capacity before daily sizing |
 | Asset campaign stakes | `1% / 3% / 5% / 10%` of Spendable Vault Reserve |
-| Initial Goal | `5%` gross favorable move for fourteen full days from the sale |
+| Initial Goal | Pure RV: `clamp(1.5 × RV20, 3%, 10%)` gross for fourteen full days from the sale |
 | Campaign capacity | freeze `50%` of current custody-sellable Binance inventory |
 | Full deployment | freeze all remaining custody-sellable inventory when at most `25%` of policy allowance remains |
 | Bargain capacity | pause new sales at five open Bargains when BTC trend and asset direction are both Up; otherwise use sellable inventory |
@@ -91,13 +91,15 @@ Buybacks run before new exposure. A terminal close finalizes restored inventory 
 
 ## Adaptive Goal and peak buyback
 
+At the SELL signal, use the asset's last 20 closed daily log returns (population standard deviation in percentage points, without annualization). If RV20 is unavailable, use `treasury.progression.close_profit_pct` (default 5%). A zero RV20 gives the 3% floor. Save the full-precision Goal with the Bargain and reuse it for retries. Each new level takes its own reading.
+
 After fourteen full days, deduct one percentage point immediately and again every week. Increase the weekly deduction by one point after each eight deductions. Add the latest closed daily market adjustment once: each of BTC trend, asset efficiency and asset direction contributes −1 point for Up, 0 for Mixed or +1 for Down. Cap the result at the initial Goal. Missing direction data pauses adaptive evaluation.
 
 `Goal = min(Initial Goal, Initial Goal − cumulative deductions + current adjustment)`.
 There is no lower bound. The first eight deductions (days 14–63) are one
 point each; days 70–119 deduct two points each week. The daily adjustment
 replaces the previous one. New Bargains retain the Initial Goal captured at
-opening. Legacy Bargains without it use the active setting on first observation.
+opening. Legacy Bargains without a stored Goal or checkpoint use the fallback on first observation.
 
 Reaching a nonnegative Goal allows a direct buyback. Reaching a negative Goal arms the Bargain unless the initial profitable price has already been reached. Once armed, both Goals cease to apply. Persist the highest observed minute close and buy at or below that peak times `(1 − RV20/100)`. Missing volatility pauses Armed execution. The peak has no expiry.
 

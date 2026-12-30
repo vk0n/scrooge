@@ -5,8 +5,11 @@ The Spot research engine replays the production Treasury domain over an isolated
 ## Replay scope
 
 The standard runner uses the [Treasury](spot-trading.md) buyback lifecycle.
-The research template and exports start at a 10% Goal. Use `--close-profit-pct 5`
-to match the live initial Goal. Historical **backtest** scenarios explicitly
+The research template and exports use `strategy.progression.initial_goal_policy: pure_rv`
+with `close_profit_pct: 5` as the fallback. `--close-profit-pct 5` or
+`--close-profit-pct 10` selects a fixed initial Goal control. Numeric Goal sweeps
+and older scenarios specifying only `close_profit_pct` retain fixed initial Goals.
+Historical **backtest** scenarios explicitly
 enabling `waiter_cleanup` retain fixed-Goal planning; pass `--disable-cleanup`
 to replay them with current rules. The live loader ignores validated legacy
 Cleanup settings, including the old six-day threshold.

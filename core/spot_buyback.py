@@ -5,6 +5,14 @@ from core.spot_regime import sell_effects
 DAY = 86_400_000
 
 
+def pure_rv_goal(market: dict | None, fallback: float) -> float:
+    """Gross SELL goal in percentage points, captured once at the opening signal."""
+    rv = (market or {}).get("rv")
+    if not isinstance(rv, (int, float)) or isinstance(rv, bool) or not math.isfinite(rv) or rv < 0:
+        return fallback
+    return min(10.0, max(3.0, 1.5 * rv))
+
+
 def market_reading(asset, btc, day):
     def value(row, key):
         v = row.get(key)

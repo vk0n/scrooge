@@ -124,8 +124,8 @@ export default function BargainMap({id}:{id:string}) {
       <h2>{data.symbol} · {data.active ? data.phase ?? "Open" : "Closed"}</h2>
       <p className="bargain-caption"><span><span className="wide-word">Bargain </span>#{id.slice(-8)}</span>
         <span>{data.closes?.length ? `Spot · ${data.interval} ${candles?"candles":"closes"} · UTC` : "Recorded events"}</span>
-        {data.initial != null && <span>Initial Goal {data.initial}%</span>}
-        {data.arm_goal != null ? <span>Armed at {data.arm_goal}%</span> : data.goal != null && <span>{data.active ? "Current" : "Last"} Goal {data.goal}%</span>}
+        {data.initial != null && <span>Initial Goal {data.initial.toFixed(2)}%</span>}
+        {data.arm_goal != null ? <span>Armed at {data.arm_goal.toFixed(2)}%</span> : data.goal != null && <span>{data.active ? "Current" : "Last"} Goal {data.goal.toFixed(2)}%</span>}
         {data.initial != null && !data.goals?.length && <span>Goal history unavailable</span>}
       </p>
       {!data.closes?.length && <p>{data.history_unavailable ? "Spot price history unavailable." : "No complete candles in this period."}</p>}

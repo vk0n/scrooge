@@ -61,7 +61,7 @@ from core.spot_progression import plan_opening_quantity  # noqa: E402
 from core.spot_strategy import spot_policy_eligibility  # noqa: E402
 from core.spot_swing import calculate_sell_origin_committed_quote, calculate_swing_economics  # noqa: E402
 from core.runtime_db import spot_inventory_recovery
-from core.spot_buyback import portfolio_recovery_pct
+from core.spot_buyback import portfolio_recovery_pct, pure_rv_goal
 from core.spot_effective_cost import replay_treasury_target_costs  # noqa: E402
 from core.spot_strategy_config import TreasuryStrategyConfig  # noqa: E402
 from core.spot_ledger import (  # noqa: E402
@@ -503,7 +503,7 @@ def _strategy_sellable(
         validate_strategy_order_candidate(
             rules, requested_quantity=opening["quantity"], market_price=price,
             side="sell", action_type="open", trading_objective=holding["trading_objective"],
-            close_profit_pct=config.progression.close_profit_pct,
+            close_profit_pct=pure_rv_goal(signal.get("daily_market"), config.progression.close_profit_pct),
             estimated_fee_rate=config.progression.estimated_fee_rate,
         )
         quantity, _ = normalize_market_quantity(rules, raw)
@@ -1759,6 +1759,8 @@ def _project_swing_ledger_entry(
             }
         )
     take_profit_price = None
+    reference = swing.get("reference_state") or {}
+    close_profit_pct = reference.get("initial_goal", close_profit_pct)
     if derived_status != "closed" and economics["weighted_opening_price"] is not None:
         opening_price = float(economics["weighted_opening_price"])
         profit_fraction = float(close_profit_pct) / 100.0
@@ -1767,7 +1769,7 @@ def _project_swing_ledger_entry(
             if swing["origin_side"] == "sell"
             else 1.0 + profit_fraction
         )
-    buyback = (swing.get("reference_state") or {}).get("buyback")
+    buyback = reference.get("buyback")
     if buyback and derived_status != "closed":
         take_profit_price = buyback["trigger"]
         close_profit_pct = buyback["goal"]
@@ -2028,7 +2030,8 @@ def spot_bargain_map(swing_id, *, history=False):
     if history:
         start = result["events"][0]["at"]
         end = int(time.time()*1000) if active else max(e["at"] for e in events if e["label"] in ("SELL", "BUY"))
-        result.update(start=start, end=end, initial=state.get("initial"), goal=state.get("goal"),
+        result.update(start=start, end=end, initial=state.get("initial", swing["reference_state"].get("initial_goal")),
+                      goal=state.get("goal"),
                       adaptive_at=state.get("adaptive_at"), arm_goal=state.get("arm_goal"),
                       goals=state.get("goal_history", []))
         try:
