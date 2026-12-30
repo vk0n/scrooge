@@ -20,6 +20,15 @@ const { sendInstruction } = load("futures-instructions");
 const { spotAllocation } = load("spot_allocation");
 const { dailyWindow, dailySeries, nearestPosition } = load("spot_timeline");
 
+test("Daily Report uses separate Trade and Bargain summaries and omits idle sections", () => {
+  const { dailyActivity } = load("daily_report");
+  assert.equal(dailyActivity("Trade", {closed:0, opened:1}), "I opened 1 Trade.");
+  assert.equal(dailyActivity("Trade", {closed:2, opened:1}), "I closed 2 Trades and opened a new one.");
+  assert.equal(dailyActivity("Bargain", {closed:1, opened:2}), "I closed 1 Bargain and opened 2 new ones.");
+  assert.equal(dailyActivity("Bargain", {closed:4, opened:0}), "I closed 4 Bargains.");
+  assert.equal(dailyActivity("Trade", {closed:0, opened:0}), "");
+});
+
 test("Timeline uses UTC calendar windows and breaks lines at missing dates and readings", () => {
   const points = ["2025-12-25","2025-12-26","2025-12-28","2025-12-29","2026-01-01"]
     .map((snapshot_date,i) => ({snapshot_date,value:[10,20,30,null,40][i]}));
@@ -128,16 +137,23 @@ test("Office and Market Map share one socket until the final subscriber leaves",
 });
 const receipt = (step, status) => ({ command_id: step, action: step.replaceAll("-", "_"), status });
 
-function apiAt(pathname, status) {
+function apiAt(pathname, status, search="") {
   const events = [];
   const navigations = [];
   const window = {
-    location: { pathname, replace: path => navigations.push(path) },
+    location: { pathname, search, replace: path => navigations.push(path) },
     dispatchEvent: event => events.push(event.type),
   };
   const fetch = async () => new Response('{"detail":"Unauthorized"}', { status });
   return { ...load("api", {}, { window, fetch }), events, navigations };
 }
+
+test("Daily Report retains only its date through session expiry", async () => {
+  const api = apiAt("/dashboard",401,"?daily=2026-12-29&next=/logs");
+  await assert.rejects(api.fetchApi("/api/auth/session"));
+  assert.deepEqual(api.navigations,["/login?daily=2026-12-29"]);
+  assert.equal(apiAt("/login",401,"?daily=invalid").dailyQuery(),"");
+});
 
 test("protected 401s clear the view and replace it with login once", async () => {
   const api = apiAt("/treasury", 401);

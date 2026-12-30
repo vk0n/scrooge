@@ -277,7 +277,11 @@ def send_test_push(subscription: dict[str, Any]) -> bool:
     return _send_to_single_subscription(subscription, payload)
 
 
-def _send_to_single_subscription(subscription: dict[str, Any], payload: dict[str, Any]) -> bool:
+def send_daily_push(subscription: dict[str, Any], payload: dict[str, Any]) -> bool:
+    return _send_to_single_subscription(subscription, payload, ttl=3600, timeout=10)
+
+
+def _send_to_single_subscription(subscription: dict[str, Any], payload: dict[str, Any], **options: Any) -> bool:
     config = get_vapid_config()
     private_key_path = config.get("private_key_path")
     public_key = config.get("public_key")
@@ -299,6 +303,7 @@ def _send_to_single_subscription(subscription: dict[str, Any], payload: dict[str
             data=json.dumps(payload),
             vapid_private_key=private_key_path,
             vapid_claims={"sub": str(config.get("subject") or PUSH_SUBJECT)},
+            **options,
         )
         return True
     except WebPushException as exc:

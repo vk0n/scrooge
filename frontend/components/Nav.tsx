@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { endSession, hasActiveSession } from "../lib/auth";
 import { PRIMARY_LINKS } from "../lib/navigation";
 import PushNotificationControl from "./PushNotificationControl";
+import DailyReport from "./DailyReport";
 
 export default function Nav({ desktop = false, children }: { desktop?: boolean; children?: React.ReactNode }): JSX.Element {
   const pathname = usePathname();
@@ -50,20 +51,25 @@ export default function Nav({ desktop = false, children }: { desktop?: boolean; 
           {isAuthed && children}
           {isAuthed ? (
             <div className="nav-actions">
-              {desktop && <PushNotificationControl variant="nav" />}
-              <Link
-                href="/login"
-                className="nav-link"
-                onClick={(event) => {
-                  event.preventDefault();
+              {activeLink && <DailyReport />}
+              <PushNotificationControl variant="nav" />
+              <button
+                type="button"
+                className="nav-service-btn"
+                aria-label="Step Out"
+                title="Step Out"
+                onClick={() => {
                   void endSession().finally(() => {
                     setIsAuthed(false);
                     router.replace("/login");
                   });
                 }}
               >
-                Step Out
-              </Link>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M10 3H4v18h6M9 12h12m-5-5 5 5-5 5" />
+                </svg>
+              </button>
             </div>
           ) : null}
         </div>
@@ -77,7 +83,6 @@ export default function Nav({ desktop = false, children }: { desktop?: boolean; 
                 </Link>
               ))}
             </div>
-            <PushNotificationControl variant="nav" />
           </div>
         ) : null}
       </nav>

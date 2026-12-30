@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import logging
 import os
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -19,13 +21,25 @@ from routes.portfolio import router as portfolio_router
 from routes.status import router as status_router
 from routes.ws import router as ws_router
 from services.auth_service import require_http_auth
+from services.daily_report import daily_worker
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
 )
 
-app = FastAPI(title="Scrooge Control API", version="0.1.0")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    worker = asyncio.create_task(daily_worker())
+    try:
+        yield
+    finally:
+        worker.cancel()
+        with suppress(asyncio.CancelledError):
+            await worker
+
+
+app = FastAPI(title="Scrooge Control API", version="0.1.0", lifespan=lifespan)
 
 _cors_origins_env = os.getenv("SCROOGE_GUI_CORS_ORIGINS", "")
 if _cors_origins_env.strip():

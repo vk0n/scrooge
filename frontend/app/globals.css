@@ -5840,11 +5840,42 @@ body.logs-page-active .logs-page-panel .log-box {
 }
 
 .nav-actions {
-  display: grid;
-  justify-items: end;
-  align-content: start;
+  display: flex;
+  align-items: center;
   gap: 0.34rem;
 }
+
+.nav-actions .nav-service-btn { display:grid; place-items:center; flex:none; width:40px; height:40px; padding:0; cursor:pointer; }
+body:has(.daily-report[open]) { overflow:hidden; }
+.daily-report {
+  margin:auto; width:min(440px,calc(100vw - 20px)); max-width:none; max-height:92dvh;
+  color:var(--text); background:#0e1520; border:1px solid #3b485c; border-radius:16px;
+  padding:0; font-size:14px; font-variant-numeric:tabular-nums; overscroll-behavior:contain;
+  box-shadow:0 18px 60px #0009;
+}
+.daily-report::backdrop { background:#03070dcc; }
+.daily-report article { display:grid; gap:10px; padding:10px clamp(12px,4vw,20px) 16px; }
+.daily-report :is(header,h3,.daily-dates,.daily-line) {
+  display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;
+}
+.daily-report :is(h2,h3,p) { margin:0; }
+.daily-report .daily-intro { display:grid; gap:6px; }
+.daily-report h2 { font-size:18px; }
+.daily-report button {
+  font:inherit; border:0; background:none; min-width:40px; min-height:40px;
+  color:#edca86; font-size:23px; cursor:pointer; border-radius:8px;
+}
+.daily-report button:disabled { color:#54647b; cursor:default; }
+.daily-report button:hover:not(:disabled) { background:#242e3b; }
+.daily-report [role=alert] button { font-size:14px; }
+.daily-dates { background:#161f2b; border-radius:9px; color:#edca86; }
+.daily-report section { border-top:1px solid #293548; padding-top:11px; display:grid; gap:6px; }
+.daily-report h3 { font-size:15px; }
+.daily-report h3 strong { font-size:18px; }
+.daily-report small { font-size:12px; color:#aebbd0; }
+.daily-report .daily-line { font-size:13px; overflow-wrap:anywhere; }
+.daily-report summary { cursor:pointer; color:#f1bf76; padding:9px 0; }
+.daily-report details .daily-line { padding:5px 0; text-transform:capitalize; }
 
 .nav-actions .dialog-user-btn {
   min-height: 2rem;
@@ -5915,10 +5946,6 @@ body.logs-page-active .logs-page-panel .log-box {
 
 .nav-footer {
   margin-top: 0.92rem;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: 0.64rem;
 }
 
 .nav-links {
@@ -6242,8 +6269,7 @@ body.logs-page-active .logs-page-panel .log-box {
   }
 
   .nav-footer {
-    display: flex;
-    margin-top: 0;
+    display: none;
   }
 
   .nav-service-btn {
@@ -7333,7 +7359,7 @@ body.logs-page-active .logs-page-panel .log-box {
     height: 1.8rem;
   }
 
-  .notifications-panel {
+  .notifications-panel:not(.notifications-panel-nav) {
     width: 100%;
     flex: none;
   }

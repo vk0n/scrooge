@@ -27,6 +27,27 @@ Default CORS origins are `http://localhost:3000` and `http://127.0.0.1:3000`. Ov
 Configure `SCROOGE_GUI_USERNAME`, `SCROOGE_GUI_PASSWORD`, and optionally `SCROOGE_CONTROL_TOKEN`.
 Sessions expire after `SCROOGE_SESSION_TTL_SECONDS` (12 hours by default) and are invalidated when the API restarts. Set `SCROOGE_SESSION_COOKIE_SECURE=0` only for local HTTP development.
 
+## Daily Report
+
+`GET /api/notifications/daily` returns the previous completed UTC day. Use
+`?day=YYYY-MM-DD` for an earlier day. The endpoint requires the same login as
+the terminal. It reads a single SQLite snapshot and never requests exchange data.
+Office sums net PnL on trades closed during the day. Treasury compares the last
+recorded valuations on consecutive UTC dates, including capital movements. These
+are snapshot times, not guaranteed midnight prices. The HODL comparison shows
+the change in strategy edge when both marks exclude manual results. Missing
+comparisons remain unavailable. Alerts count recorded warnings and errors,
+including stop losses; they do not indicate outstanding issues.
+
+Compose enables `SCROOGE_DAILY_REPORT_ENABLED=1` on the API. Set it to `0` to
+disable the morning push while retaining report access. Outside Compose it
+defaults to off. At 08:00 Europe/Kyiv the API sends existing Web Push subscribers
+the Treasury percentage, activity counts and alert count only. The notification
+links to `/dashboard?daily=YYYY-MM-DD`. Delivery receipts in `daily_push.sqlite3`
+beside the runtime DB use endpoint hashes. Failed attempts retry at five-minute
+intervals during the 08:00 hour; a restart within that hour can catch up.
+If the API misses that hour, the report remains accessible from the header.
+
 ## Treasury / Spot Safety
 
 Manual Spot execution requires `SCROOGE_SPOT_EXECUTION_ENABLED=1` in both API and bot. The flow is preview, explicit confirmation, Redis delivery, bot-side state/policy/filter revalidation, idempotent Binance submission, confirmed fill, and atomic Treasury settlement. Automatic execution runs in the bot independently of the API flag and the Office pause.

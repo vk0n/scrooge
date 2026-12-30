@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 
-import { SESSION_EXPIRED_EVENT } from "../lib/api";
+import { dailyQuery, SESSION_EXPIRED_EVENT } from "../lib/api";
 import { hasActiveSession } from "../lib/auth";
 
 type AuthGateProps = {
@@ -27,7 +27,7 @@ export default function AuthGate({ children }: AuthGateProps): JSX.Element | nul
       if (cancelled || expired) return;
       setIsAuthed(authed);
       setChecked(true);
-      if (!authed) router.replace("/login");
+      if (!authed) router.replace("/login" + dailyQuery());
     });
     return () => {
       cancelled = true;

@@ -4,6 +4,11 @@ const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
 export const SESSION_EXPIRED_EVENT = "scrooge:session-expired";
 let redirectingToLogin = false;
 
+export function dailyQuery(): string {
+  const day = new URLSearchParams(window.location.search).get("daily");
+  return day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? `?daily=${day}` : "";
+}
+
 type ApiRequestOptions = {
   method?: "GET" | "POST";
   headers?: Record<string, string>;
@@ -15,7 +20,7 @@ function redirectToLogin(): void {
   if (typeof window === "undefined" || redirectingToLogin || /^\/login\/?$/.test(window.location.pathname)) return;
   redirectingToLogin = true;
   window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
-  window.location.replace("/login");
+  window.location.replace("/login" + dailyQuery());
 }
 
 export function handleWebSocketAuthClose(code: number): boolean {

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
 import { startSession } from "../../lib/auth";
+import { dailyQuery } from "../../lib/api";
 import { DESKTOP, readWorkspace } from "../../lib/workspace";
 
 export default function LoginPage(): JSX.Element {
@@ -24,7 +25,8 @@ export default function LoginPage(): JSX.Element {
     try {
       await startSession(username.trim(), password);
       setPassword("");
-      router.replace(window.matchMedia(DESKTOP).matches ? readWorkspace().left : "/dashboard");
+      const daily = dailyQuery();
+      router.replace(daily ? "/dashboard" + daily : window.matchMedia(DESKTOP).matches ? readWorkspace().left : "/dashboard");
       router.refresh();
     } catch (err) {
       const message = err instanceof Error ? err.message : "Login failed";
@@ -52,13 +54,15 @@ export default function LoginPage(): JSX.Element {
           unoptimized
         />
         <p className="auth-greeting dialog-scrooge">
-          I&apos;m Scrooge. Your Vault Key, please.
+          Hello!
+          <br />
+          I am Scrooge...
         </p>
       </div>
       <h1>Enter the Office</h1>
       <form className="auth-form" onSubmit={onSubmit}>
         <label htmlFor="guiUser" className="field-stack dialog-user-field">
-          Your Name
+          Name
           <input
             id="guiUser"
             type="text"

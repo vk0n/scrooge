@@ -86,6 +86,7 @@
   .top-nav .nav-link,.top-nav .nav-service-icon { display:inline-flex; align-items:center; justify-content:center; }
   .top-nav .nav-service-btn { display:grid; place-items:center; border-color:var(--line); color:var(--muted); background:#151d29; }
   .top-nav .nav-service-btn-enabled { color:var(--gold); }
+  .top-nav .nav-bell-notice { right:-44px; }
   .wide-word { display:none; }
   .top-nav :is(.nav-link,.nav-service-btn) {
     min-height:40px; padding:5px 7px; font-size:12px; white-space:nowrap;
