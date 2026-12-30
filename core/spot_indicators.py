@@ -89,7 +89,7 @@ def features(bars: pd.DataFrame, interval: int, *, btc: bool = False) -> pd.Data
     return pd.concat([_segment(frame, btc) for _, frame in bars.groupby(segments)])
 
 
-def daily_readings(rows, *, btc=False):
+def daily_readings(rows, *, btc=False, include_rv_rank=False):
     """Binance klines keyed by the UTC day on which each reading becomes usable."""
     prices = []
     for row in rows:
@@ -105,6 +105,8 @@ def daily_readings(rows, *, btc=False):
     frame = features(bars, DAY, btc=btc)
     frame.index = (frame.index + 1) // DAY
     fields = ["rv20","adx14","er20","return20","efficiency","adx"]
+    if include_rv_rank:
+        fields.append("rv_rank")
     if btc:
         fields += ["ema","distance","close","ema50"]
     return frame[fields].to_dict("index")

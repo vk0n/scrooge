@@ -101,8 +101,6 @@ body.chart-fullscreen-active .desktop-shell .top-nav { z-index: auto; }
 .desktop-shell .desk-tools .desk-search { flex:1 1 170px; }
 .desktop-shell .clause-heading { flex-wrap:wrap; }
 .desktop-shell .desk-tools small { font-size:12px; }
-.desktop-shell .trade-progress-legend-item { align-content:start; }
-.desktop-shell .trade-progress-legend-item small { color:var(--muted); font-size:12px; }
 .desktop-shell .desk-risk:empty { display:none; }
 .desktop-shell .desk-risk .trade-danger-line { margin:0; font-size:inherit; }
 .desktop-shell .position-controls-actions { gap:10px; }

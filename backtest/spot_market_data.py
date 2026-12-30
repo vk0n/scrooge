@@ -213,14 +213,21 @@ class BinanceSpotHistoricalAdapter:
             # Before listing, an empty prefix is legitimate. Cache the returned
             # rows as-is and let the shared indicator calculation reset on gaps.
             rows = self.daily_candles(pair, last)
-            return daily_readings((row.as_binance_kline() for row in rows), btc=pair=="BTCUSDT")
+            daily = daily_readings((row.as_binance_kline() for row in rows),
+                                   btc=pair=="BTCUSDT", include_rv_rank=True)
+            for row in daily.values():
+                if not 0 <= row["rv_rank"] <= 100:
+                    row["rv_rank"] = None
+            return daily
 
         btc = readings("BTCUSDT")
         result = {}
         for asset in scenario.assets:
             local = btc if asset.market_symbol == "BTCUSDT" else readings(asset.market_symbol)
             result[asset.symbol] = {
-                d: market_reading(local.get(d, {}), btc.get(d, {}), d) for d in range(first, last+1)
+                d: dict(market_reading(local.get(d, {}), btc.get(d, {}), d),
+                        rv_rank=local.get(d, {}).get("rv_rank"))
+                for d in range(first, last+1)
             }
         return result
 

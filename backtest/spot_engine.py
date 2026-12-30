@@ -7,6 +7,7 @@ import math
 from typing import Any, Callable
 
 from backtest.spot_market_data import SpotCandle, SpotHistoricalDataset
+from backtest.spot_initial_goal import initial_goal
 from backtest.spot_scenario import SpotBacktestAsset, SpotBacktestScenario
 from core.spot_buyback import DAY, advance, execution_trigger, inventory_settlement, market_reading
 from core.spot_execution_rules import (
@@ -265,7 +266,13 @@ def equal_weight_start(scenario: SpotBacktestScenario, dataset: SpotHistoricalDa
 class SpotPortfolioBacktester:
     """Replay an isolated historical Treasury scenario."""
 
-    def __init__(self, scenario: SpotBacktestScenario, dataset: SpotHistoricalDataset) -> None:
+    def __init__(self, scenario: SpotBacktestScenario, dataset: SpotHistoricalDataset,
+                 *, initial_goal_policy: str | None = None) -> None:
+        if initial_goal_policy is not None and (
+            initial_goal_policy not in ("C", "D") or scenario.waiter_cleanup.enabled
+        ):
+            raise ValueError("Dynamic initial goals require C or D and Adaptive Goal.")
+        self.initial_goal_policy = initial_goal_policy
         self.scenario = scenario
         self.dataset = dataset
         self.assets = {
@@ -748,7 +755,7 @@ class SpotPortfolioBacktester:
                 trading_objective=str(
                     self.assets[symbol].scenario.trading_objective or ""
                 ),
-                close_profit_pct=self.scenario.progression.close_profit_pct,
+                close_profit_pct=action.get("initial_goal", self.scenario.progression.close_profit_pct),
                 estimated_fee_rate=self.scenario.execution.fee_rate,
             )
         except ValueError as exc:
@@ -873,6 +880,10 @@ class SpotPortfolioBacktester:
             "swing_id": decision.get("swing_id"),
         }
         if decision["action_type"] == "open":
+            if self.initial_goal_policy and decision["side"] == "sell":
+                action["initial_goal"] = initial_goal(
+                    self.initial_goal_policy, signal["daily_market"], self.scenario.progression.close_profit_pct
+                )
             action["swing_id"] = self._opening_swing_id(symbol, campaign, int(signal["level"]))
         return action
 
@@ -952,7 +963,8 @@ class SpotPortfolioBacktester:
             if previous is None or now >= opened + 14 * DAY:
                 ref["buyback"] = advance(
                     previous, opened, item["economics"]["weighted_opening_price"],
-                    self.scenario.progression.close_profit_pct, signal["daily_market"], now, price,
+                    ref.get("initial_goal", self.scenario.progression.close_profit_pct),
+                    signal["daily_market"], now, price,
                 )
             item.update(buyback=ref["buyback"], gap=self.assets[symbol].recovery_gap)
         return items
@@ -1143,7 +1155,7 @@ class SpotPortfolioBacktester:
                 self.dataset.symbol_info[symbol], requested,
                 state.immediately_sellable, reason["campaign_remaining_quantity"],
                 market_price=price, trading_objective=state.scenario.trading_objective,
-                close_profit_pct=self.scenario.progression.close_profit_pct,
+                close_profit_pct=action.get("initial_goal", self.scenario.progression.close_profit_pct),
                 estimated_fee_rate=self.scenario.execution.fee_rate,
                 minimum_opening_price_exclusive=reason.get("minimum_opening_price_exclusive"),
             )
@@ -1177,7 +1189,7 @@ class SpotPortfolioBacktester:
                     quantity=quantity_decimal,
                     price=price,
                     trading_objective=state.scenario.trading_objective or "",
-                    close_profit_pct=self.scenario.progression.close_profit_pct,
+                    close_profit_pct=action.get("initial_goal", self.scenario.progression.close_profit_pct),
                     estimated_fee_rate=self.scenario.execution.fee_rate,
                 )
             if action["action_type"] == "accumulate_asset" and side == "buy":
@@ -1356,6 +1368,7 @@ class SpotPortfolioBacktester:
                 "status": "open",
                 "planned_quantity": requested,
                 "reference_state": {
+                    **({"initial_goal": action["initial_goal"]} if "initial_goal" in action else {}),
                     "rolling_reference_price": action.get("reference_price"),
                     "signal_price": action.get("signal", {}).get("current_price"),
                     "signal_at_ms": action.get("decided_at_ms"),

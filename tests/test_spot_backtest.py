@@ -3,12 +3,16 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+import math
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from backtest.spot_bargain_analysis import build_bargain_analysis
 from backtest.spot_engine import SpotPortfolioBacktester
+from backtest.spot_initial_goal import initial_goal
+from core.spot_buyback import market_reading
+from core.spot_indicators import daily_readings
 from backtest.spot_market_data import (
     BinanceSpotHistoricalAdapter,
     SpotCandle,
@@ -215,6 +219,36 @@ def minute_dataset(config: SpotBacktestScenario, price_by_symbol) -> SpotHistori
 
 
 class SpotBacktestFrameworkTests(unittest.TestCase):
+    def test_initial_goal_boundaries_and_warmup(self):
+        self.assertEqual([initial_goal("C", {"rv": v}, 5) for v in (0, 3.5, 9, None, math.nan)],
+                         [3, 5.25, 10, 5, 5])
+        self.assertEqual([initial_goal("D", {"rv_rank": v}, 5)
+                          for v in (0, 19.9, 20, 40, 60, 80, 100, None, math.nan)],
+                         [3, 3, 4, 5, 7, 10, 10, 5, 5])
+        day = 24 * HOUR_MS
+        bars = [[i*day, 100+i, 101+i, 99+i, 100+i, 0, (i+1)*day-1] for i in range(201)]
+        data = daily_readings(bars, include_rv_rank=True)
+        self.assertTrue(math.isnan(data[199]["rv_rank"]))
+        self.assertEqual(data[200]["rv_rank"], daily_readings(bars[:200], include_rv_rank=True)[200]["rv_rank"])
+        self.assertNotIn("rv_rank", daily_readings(bars)[200])
+
+    def test_initial_goal_is_fixed_at_sell_and_changes_execution(self):
+        config = scenario((asset("AAA"),), hours=48)
+        data = dataset(config, lambda _, i: 100 if i < 0 else 110 if i < 24 else 103)
+        day = int(config.start.timestamp()) // 86400
+        data.daily_market["AAA"] = {
+            d: dict(market_reading({"rv20": rv}, {}, d), rv_rank=rank)
+            for d, rv, rank in [(day, 6, 90), (day+1, 1, 10), (day+2, 1, 10)]
+        }
+        control = SpotPortfolioBacktester(config, data).run()
+        self.assertEqual(control.swings[0]["status"], "closed")
+        for policy, goal in [("C", 9), ("D", 10)]:
+            replay = SpotPortfolioBacktester(config, data, initial_goal_policy=policy).run()
+            first = replay.swings[0]
+            self.assertEqual(first["status"], "open")
+            self.assertEqual(first["reference_state"]["buyback"]["initial"], goal)
+            self.assertEqual(first["reference_state"]["initial_goal"], goal)
+
     def test_runner_exposes_cleanup_disabled_control(self):
         args = spot_runner_parser().parse_args(
             ["--config", "scenario.yaml", "--disable-cleanup"]

@@ -3,6 +3,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 
 import Link from "next/link";
+import { TradeProgress } from "./TradeProgress";
+import { computeTradeProgress } from "../../lib/trade-progress";
 import { sendInstruction, type CommandStatus, type ControlAction, type ControlEndpoint } from "../../lib/futures-instructions";
 import { usePanelActive } from "../../components/WorkspaceShell";
 import { SectionLinks, useDesk } from "../../components/Desk";
@@ -410,183 +412,6 @@ function successRateColor(value: number | null): string {
   const normalized = (clamped - 20) / 60;
   const hue = normalized * 120;
   return `hsl(${hue.toFixed(1)} 86% 60%)`;
-}
-
-function buildTradeProgressTrackBackground(entryPercent: number, slPercent: number): string {
-  const entry = clampPercent(entryPercent);
-  const safetyNet = clampPercent(slPercent);
-
-  if (safetyNet >= entry - 0.2) {
-    const warmApproach = clampPercent(Math.max(0, entry - 6));
-    const entryBlend = clampPercent(entry + Math.max(6, (safetyNet - entry) * 0.18));
-    const greenRise = clampPercent(safetyNet + Math.max(8, (100 - safetyNet) * 0.18));
-    const greenMid = clampPercent(safetyNet + (100 - safetyNet) * 0.46);
-    return `linear-gradient(90deg,
-      rgba(104, 100, 74, 0.22) 0%,
-      rgba(128, 122, 84, 0.24) ${warmApproach}%,
-      rgba(212, 179, 98, 0.28) ${entry}%,
-      rgba(167, 172, 111, 0.28) ${entryBlend}%,
-      rgba(94, 152, 108, 0.4) ${safetyNet}%,
-      rgba(78, 173, 121, 0.54) ${greenRise}%,
-      rgba(103, 214, 148, 0.68) ${greenMid}%,
-      rgba(123, 233, 163, 0.74) 100%)`;
-  }
-
-  const leftMid = clampPercent(entry * 0.42);
-  const leftNear = clampPercent(Math.max(0, entry - 11));
-  const rightNear = clampPercent(Math.min(100, entry + 8));
-  const rightMid = clampPercent(entry + (100 - entry) * 0.4);
-  return `linear-gradient(90deg,
-    rgba(177, 61, 76, 0.52) 0%,
-    rgba(173, 71, 83, 0.46) ${leftMid}%,
-    rgba(150, 93, 79, 0.34) ${leftNear}%,
-    rgba(212, 178, 98, 0.26) ${entry}%,
-    rgba(160, 151, 100, 0.24) ${rightNear}%,
-    rgba(91, 145, 105, 0.36) ${rightMid}%,
-    rgba(67, 146, 109, 0.48) 100%)`;
-}
-
-type TradeProgressMarkerKey = "sl" | "entry" | "tp" | "trail" | "peak";
-
-type TradeProgressMarker = {
-  key: TradeProgressMarkerKey;
-  label: string;
-  value: number;
-  percent: number;
-};
-
-type TradeProgressSnapshot = {
-  mode: "normal" | "trail";
-  slPercent: number;
-  entryPercent: number;
-  tpPercent: number;
-  trailPercent: number | null;
-  currentPercent: number | null;
-  currentLabelPercent: number | null;
-  currentTone: "positive" | "negative" | "neutral";
-  currentLabel: string;
-  markers: TradeProgressMarker[];
-};
-
-function computeTradeProgress(
-  sl: number | null,
-  entry: number | null,
-  tp: number | null,
-  current: number | null,
-  options?: {
-    trailPrice?: number | null;
-    trailPeakPrice?: number | null;
-    tailGuardArmed?: boolean;
-    side?: PositionSide | null;
-  }
-): TradeProgressSnapshot | null {
-  const tailGuardArmed = Boolean(options?.tailGuardArmed);
-  const trailPrice = isFiniteNumber(options?.trailPrice) ? options?.trailPrice ?? null : null;
-  const trailPeakPrice = isFiniteNumber(options?.trailPeakPrice) ? options?.trailPeakPrice ?? null : null;
-  const side = options?.side ?? null;
-
-  if (
-    tailGuardArmed &&
-    side &&
-    isFiniteNumber(entry) &&
-    trailPrice !== null &&
-    isFiniteNumber(current) &&
-    trailPeakPrice !== null
-  ) {
-    const isLong = side === "long";
-    const markers = [
-      { key: "entry" as const, label: "Entry", value: entry },
-      { key: "trail" as const, label: "Trail", value: trailPrice },
-      { key: "peak" as const, label: isLong ? "Max" : "Min", value: trailPeakPrice }
-    ].sort((left, right) => (isLong ? left.value - right.value : right.value - left.value));
-
-    const leftValue = markers[0]?.value;
-    const rightValue = markers[markers.length - 1]?.value;
-    const span = rightValue - leftValue;
-    if (!Number.isFinite(span) || span === 0) {
-      return null;
-    }
-
-    const toPercent = (value: number): number => ((value - leftValue) / span) * 100;
-    const normalizedMarkers = markers.map((marker) => ({
-      ...marker,
-      percent: clampPercent(toPercent(marker.value))
-    }));
-    const entryRaw = toPercent(entry);
-    const trailRaw = toPercent(trailPrice);
-    const currentRaw = toPercent(current);
-    const currentPercent = clampPercent(currentRaw);
-    let currentTone: TradeProgressSnapshot["currentTone"] = "neutral";
-    if (currentRaw > trailRaw + 0.2) {
-      currentTone = "positive";
-    } else if (currentRaw < trailRaw - 0.2) {
-      currentTone = "negative";
-    }
-
-    return {
-      mode: "trail",
-      slPercent: clampPercent(trailRaw),
-      entryPercent: clampPercent(entryRaw),
-      tpPercent: clampPercent(toPercent(trailPeakPrice)),
-      trailPercent: clampPercent(trailRaw),
-      currentPercent,
-      currentLabelPercent: Math.max(8, Math.min(92, currentPercent)),
-      currentTone,
-      currentLabel: "Now",
-      markers: normalizedMarkers
-    };
-  }
-
-  if (!isFiniteNumber(sl) || !isFiniteNumber(entry) || !isFiniteNumber(tp) || sl === tp) {
-    return null;
-  }
-
-  const isLong = tp > entry;
-  const markers = [
-    { key: "sl" as const, label: "SN" as const, value: sl },
-    { key: "entry" as const, label: "Entry" as const, value: entry },
-    { key: "tp" as const, label: "TM" as const, value: tp }
-  ].sort((left, right) => (isLong ? left.value - right.value : right.value - left.value));
-
-  const leftValue = markers[0]?.value;
-  const rightValue = markers[markers.length - 1]?.value;
-  const span = rightValue - leftValue;
-  if (!Number.isFinite(span) || span === 0) {
-    return null;
-  }
-
-  const toPercent = (value: number): number => ((value - leftValue) / span) * 100;
-  const normalizedMarkers = markers.map((marker) => ({
-    ...marker,
-    percent: clampPercent(toPercent(marker.value))
-  }));
-  const entryRaw = toPercent(entry);
-  const slRaw = toPercent(sl);
-  const tpRaw = toPercent(tp);
-  const currentRaw = isFiniteNumber(current) ? toPercent(current) : null;
-  const currentPercent = currentRaw === null ? null : clampPercent(currentRaw);
-
-  let currentTone: TradeProgressSnapshot["currentTone"] = "neutral";
-  if (currentRaw !== null) {
-    if (currentRaw > entryRaw + 0.2) {
-      currentTone = "positive";
-    } else if (currentRaw < entryRaw - 0.2) {
-      currentTone = "negative";
-    }
-  }
-
-  return {
-    mode: "normal",
-    slPercent: clampPercent(slRaw),
-    entryPercent: clampPercent(entryRaw),
-    tpPercent: clampPercent(tpRaw),
-    trailPercent: null,
-    currentPercent,
-    currentLabelPercent: currentPercent === null ? null : Math.max(8, Math.min(92, currentPercent)),
-    currentTone,
-    currentLabel: "Now",
-    markers: normalizedMarkers
-  };
 }
 
 function resolveBaseAsset(symbol: string | null | undefined): string | null {
@@ -1383,7 +1208,7 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
     tailGuardArmed && isFiniteNumber(trailGuardPrice) ? trailGuardPrice : sl;
   const tradeProgress = computeTradeProgress(effectiveSafetyNetPrice, entryPrice, tp, lastPrice, {
     trailPrice: trailGuardPrice,
-    trailPeakPrice: trailPeakPrice ?? lastPrice,
+    trailPeakPrice,
     tailGuardArmed,
     side: openTradeSide
   });
@@ -1432,7 +1257,11 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
   const tradeActions = (
     <div className="position-controls-actions">
       {desk && <button type="button" className="dialog-user-btn" aria-expanded={manage} aria-controls="trade-levels"
-        onClick={()=>setManage(!manage)}>{manage?"Hide Controls":"Manage Trade"}</button>}
+        onClick={()=>setManage(!manage)}>
+        {tailGuardArmed
+          ? (manage ? "Hide Details" : "Trade Details")
+          : (manage ? "Hide Controls" : "Manage Trade")}
+      </button>}
       <button
         type="button"
         className={`position-close-btn dialog-user-btn ${desk?"button-danger":closePositionButtonClass(unrealizedPnl)}`}
@@ -1660,96 +1489,7 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
                   </div>
                 </div>
 
-                {tradeProgress ? (
-                  <div className="kv-item trade-progress-card">
-                    <div className="trade-progress-header">
-                      <span className="kv-label">Trade Progress</span>
-                      <span className={`trade-progress-now trade-progress-now-${tradeProgress.currentTone}`}>
-                        Now {formatPrice(lastPrice)}
-                      </span>
-                    </div>
-                    <div className="trade-progress-track-shell">
-                      <div
-                        className="trade-progress-track"
-                        aria-label={
-                          tradeProgress.mode === "trail"
-                            ? "Trade progress from entry to the trail peak with the live price in motion"
-                            : "Trade progress from safety net to treasure mark"
-                        }
-                        style={{
-                          background: buildTradeProgressTrackBackground(
-                            tradeProgress.entryPercent,
-                            tradeProgress.slPercent
-                          )
-                        }}
-                      >
-                        {Math.abs(tradeProgress.slPercent - tradeProgress.entryPercent) > 0.6 ? (
-                          <span
-                            className={`trade-progress-level-marker ${
-                              tradeProgress.mode === "trail"
-                                ? "trade-progress-level-marker-trail"
-                                : "trade-progress-level-marker-sl"
-                            }`}
-                            style={{ left: `${tradeProgress.slPercent}%` }}
-                            aria-hidden="true"
-                          >
-                            <span className="trade-progress-level-dot" />
-                          </span>
-                        ) : null}
-                        {Math.abs(tradeProgress.tpPercent - tradeProgress.entryPercent) > 0.6 ? (
-                          <span
-                            className="trade-progress-level-marker trade-progress-level-marker-tp"
-                            style={{ left: `${tradeProgress.tpPercent}%` }}
-                            aria-hidden="true"
-                          >
-                            <span className="trade-progress-level-dot" />
-                          </span>
-                        ) : null}
-                        <span
-                          className="trade-progress-entry-marker"
-                          style={{ left: `${tradeProgress.entryPercent}%` }}
-                          aria-hidden="true"
-                        >
-                          <span className="trade-progress-entry-dot" />
-                        </span>
-                        {tradeProgress.currentPercent !== null && tradeProgress.currentLabelPercent !== null ? (
-                          <>
-                            <span
-                              className={`trade-progress-current-label trade-progress-current-label-${tradeProgress.currentTone}`}
-                              style={{ left: `${tradeProgress.currentLabelPercent}%` }}
-                            >
-                              Now
-                            </span>
-                            <span
-                              className={`trade-progress-current-marker trade-progress-current-marker-${tradeProgress.currentTone}`}
-                              style={{ left: `${tradeProgress.currentPercent}%` }}
-                              aria-hidden="true"
-                            >
-                              <span className="trade-progress-current-dot" />
-                            </span>
-                          </>
-                        ) : null}
-                      </div>
-                    </div>
-                    <div className="trade-progress-legend">
-                      {tradeProgress.markers.map((marker, index) => (
-                        <div
-                          key={marker.key}
-                          className={`trade-progress-legend-item trade-progress-legend-item-${marker.key} trade-progress-legend-item-${
-                            index === 0 ? "start" : index === tradeProgress.markers.length - 1 ? "end" : "center"
-                          }`}
-                        >
-                          <span className="trade-progress-legend-name">
-                            {desk && marker.key==="sl" ? "Safety Net" : desk && marker.key==="tp" ? "Treasure Mark" : marker.label}
-                          </span>
-                          <span className="trade-progress-legend-value">{formatPrice(marker.value)}</span>
-                          {desk && !!lastPrice && ["sl","tp","trail"].includes(marker.key) &&
-                            <small>{Math.abs((marker.value/lastPrice-1)*100).toFixed(2)}% away</small>}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
+                {tradeProgress && <TradeProgress progress={tradeProgress} formatPrice={formatPrice} />}
 
                 {desk && <div className="desk-risk">
                   {!tradeProgress && <span>Safety Net <b>{formatPrice(effectiveSafetyNetPrice)}</b></span>}

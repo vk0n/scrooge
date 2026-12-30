@@ -19,6 +19,32 @@ function load(name, imports = {}, globals = {}) {
 const { sendInstruction } = load("futures-instructions");
 const { spotAllocation } = load("spot_allocation");
 const { dailyWindow, dailySeries, nearestPosition } = load("spot_timeline");
+const { computeTradeProgress } = load("trade-progress");
+
+test("Trade Progress maps the entry proportionally and gain to the right on both sides", () => {
+  for (const sign of [1, -1]) {
+    const options = { side: sign === 1 ? "long" : "short", tailGuardArmed:false };
+    const at = price => computeTradeProgress(100 - sign * 6, 100, 100 + sign * 2, price, options);
+    assert.equal(at(100).entryPercent, 75);
+    assert.equal(at(100 + sign).currentPercent, 87.5);
+    assert.equal(at(100 + sign).tone, "positive");
+    assert.equal(at(100 - sign).tone, "negative");
+    assert.equal(at(null).currentPercent, null);
+    assert.equal(at(100 + sign * 5).currentPercent, 100);
+    assert.equal(at(100 - sign * 9).currentPercent, 0);
+  }
+});
+
+test("Tail Guard zooms into trail-to-extreme and never invents an unavailable peak", () => {
+  const options = {side:"short", tailGuardArmed:true, trailPrice:90, trailPeakPrice:89};
+  const result = computeTradeProgress(90, 100, 92, 89.75, options);
+  assert.equal(result.currentPercent, 25);
+  assert.equal(result.entryPercent, null);
+  assert.equal(result.endLabel, "Min");
+  for (const trailPeakPrice of [null,90,91]) {
+    assert.equal(computeTradeProgress(90,100,92,89.75,{...options,trailPeakPrice}),null);
+  }
+});
 
 test("Daily Report uses separate Trade and Bargain summaries and omits idle sections", () => {
   const { dailyActivity } = load("daily_report");
