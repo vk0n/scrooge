@@ -6,6 +6,7 @@ import { fetchApi } from "../lib/api";
 import {
   base64UrlToUint8Array,
   ensureServiceWorkerRegistration,
+  listenForBell,
   serializePushSubscription,
   type BrowserPushSubscription
 } from "../lib/push";
@@ -184,6 +185,9 @@ export default function PushNotificationControl({
   }
 
   const status = resolveNotificationStatus(supported, permission, subscribed);
+  useEffect(() => {
+    if (status === "enabled") return listenForBell();
+  }, [status]);
   const navButtonIcon = <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
     strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7" aria-hidden="true">
     <path d="M9.5 20a3 3 0 0 0 5 0M4 17h16l-2-3V9a6 6 0 1 0-12 0v5z"/>

@@ -21,6 +21,49 @@ const { spotAllocation } = load("spot_allocation");
 const { dailyWindow, dailySeries, nearestPosition } = load("spot_timeline");
 const { computeTradeProgress } = load("trade-progress");
 
+test("The bell silences only the system sound after successful foreground playback", async () => {
+  const handlers = {};
+  const alerts = [];
+  let plays = 0, blocked = false, focused = true;
+  const serviceWorker = new EventTarget();
+  const { listenForBell } = load("push", {}, {
+    navigator: { serviceWorker }, window: { setTimeout, clearTimeout },
+    document: { visibilityState: "visible", hasFocus: () => focused },
+    Audio: class {
+      async play() { if (blocked) throw new Error("Autoplay blocked"); plays++; }
+      pause() {}
+    }
+  });
+  const client = {
+    focused: true, visibilityState: "visible",
+    postMessage(data, ports) { serviceWorker.dispatchEvent(new MessageEvent("message", { data, ports })); }
+  };
+  const self = {
+    addEventListener(type, handler) { handlers[type] = handler; },
+    clients: { matchAll: async () => [client, client] },
+    registration: { showNotification(title, options) { alerts.push(options); } }
+  };
+  new Function("self", "Notification", readFileSync(join(__dirname, "../public/sw.js"), "utf8"))(
+    self, { prototype: { silent: false } }
+  );
+  const stop = listenForBell();
+  const push = () => new Promise(resolve => handlers.push({
+    data: { json: () => ({ url: "/dashboard?report=1" }) }, waitUntil: resolve
+  }));
+  await push();
+  blocked = true;
+  await push();
+  blocked = false;
+  focused = false;
+  await push();
+  client.focused = false;
+  await push();
+  stop();
+  assert.equal(plays, 1);
+  assert.deepEqual(alerts.map(a => a.silent), [true, undefined, undefined, undefined]);
+  assert.ok(alerts.every(a => a.data.url === "/dashboard?report=1"));
+});
+
 test("Trade Progress maps the entry proportionally and gain to the right on both sides", () => {
   for (const sign of [1, -1]) {
     const options = { side: sign === 1 ? "long" : "short", tailGuardArmed:false };

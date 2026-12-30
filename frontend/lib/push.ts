@@ -29,6 +29,36 @@ export async function ensureServiceWorkerRegistration(): Promise<ServiceWorkerRe
   return navigator.serviceWorker.ready.then(() => registration);
 }
 
+export function listenForBell(): () => void {
+  const sound = new Audio("/quack_duck_sound.mp3");
+  sound.preload = "auto";
+  async function ring({ data, ports }: MessageEvent) {
+    if (data?.type !== "scrooge:bell" || !ports[0]) return;
+    const reply = ports[0];
+    const remaining = data.expires - Date.now();
+    if (!(remaining > 0) || document.visibilityState !== "visible" || !document.hasFocus()) {
+      reply.postMessage(false);
+      return;
+    }
+    const timer = window.setTimeout(() => sound.pause(), remaining);
+    try {
+      sound.currentTime = 0;
+      await sound.play();
+      reply.postMessage(true);
+    } catch {
+      reply.postMessage(false);
+    } finally {
+      window.clearTimeout(timer);
+      reply.close();
+    }
+  }
+  navigator.serviceWorker.addEventListener("message", ring);
+  return () => {
+    navigator.serviceWorker.removeEventListener("message", ring);
+    sound.pause();
+  };
+}
+
 export function serializePushSubscription(subscription: PushSubscription): BrowserPushSubscription {
   const json = subscription.toJSON();
   const endpoint = json.endpoint ?? subscription.endpoint;
