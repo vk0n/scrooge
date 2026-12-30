@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
 import { startSession } from "../../lib/auth";
+import { DESKTOP, readWorkspace } from "../../lib/workspace";
 
 export default function LoginPage(): JSX.Element {
   const router = useRouter();
@@ -23,7 +24,7 @@ export default function LoginPage(): JSX.Element {
     try {
       await startSession(username.trim(), password);
       setPassword("");
-      router.replace("/dashboard");
+      router.replace(window.matchMedia(DESKTOP).matches ? readWorkspace().left : "/dashboard");
       router.refresh();
     } catch (err) {
       const message = err instanceof Error ? err.message : "Login failed";
@@ -51,9 +52,7 @@ export default function LoginPage(): JSX.Element {
           unoptimized
         />
         <p className="auth-greeting dialog-scrooge">
-          Hello!
-          <br />
-          I am Scrooge...
+          I&apos;m Scrooge. Your Vault Key, please.
         </p>
       </div>
       <h1>Enter the Office</h1>

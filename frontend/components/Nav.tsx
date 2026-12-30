@@ -9,11 +9,24 @@ import { endSession, hasActiveSession } from "../lib/auth";
 import { PRIMARY_LINKS } from "../lib/navigation";
 import PushNotificationControl from "./PushNotificationControl";
 
-export default function Nav(): JSX.Element {
+export default function Nav({ desktop = false, children }: { desktop?: boolean; children?: React.ReactNode }): JSX.Element {
   const pathname = usePathname();
   const router = useRouter();
   const [isAuthed, setIsAuthed] = useState<boolean>(false);
+  const sessionScope = desktop ? "workspace" : pathname;
   const activeLink = PRIMARY_LINKS.find(link => pathname === link.href || pathname.startsWith(`${link.href}/`));
+  const brand = <>
+    <Image
+      src="/brand/png/scrooge-mark-light-64.png"
+      alt=""
+      width={44}
+      height={44}
+      className="nav-brand-mark"
+      priority
+      unoptimized
+    />
+    <span>Scrooge<span className="nav-brand-suffix"> Control</span></span>
+  </>;
 
   useEffect(() => {
     document.title = activeLink ? `Scrooge | ${activeLink.label}` : "Scrooge";
@@ -27,26 +40,17 @@ export default function Nav(): JSX.Element {
     return () => {
       cancelled = true;
     };
-  }, [pathname]);
+  }, [sessionScope]);
 
   return (
     <>
       <nav className="panel top-nav">
         <div className="nav-header">
-          <Link href={isAuthed ? "/dashboard" : "/login"} className="nav-brand">
-            <Image
-              src="/brand/png/scrooge-mark-light-64.png"
-              alt="Scrooge mark"
-              width={44}
-              height={44}
-              className="nav-brand-mark"
-              priority
-              unoptimized
-            />
-            <span>Scrooge<span className="nav-brand-suffix"> Control</span></span>
-          </Link>
+          <Link href={isAuthed ? "/dashboard" : "/login"} className="nav-brand">{brand}</Link>
+          {isAuthed && children}
           {isAuthed ? (
             <div className="nav-actions">
+              {desktop && <PushNotificationControl variant="nav" />}
               <Link
                 href="/login"
                 className="nav-link"
@@ -63,7 +67,7 @@ export default function Nav(): JSX.Element {
             </div>
           ) : null}
         </div>
-        {isAuthed ? (
+        {isAuthed && !desktop ? (
           <div className="nav-footer">
             <div className="nav-links">
               {PRIMARY_LINKS.map((link) => (
@@ -77,7 +81,7 @@ export default function Nav(): JSX.Element {
           </div>
         ) : null}
       </nav>
-      {isAuthed ? (
+      {isAuthed && !desktop ? (
         <nav className="bottom-nav" aria-label="Mobile navigation">
           {PRIMARY_LINKS.map((link) => (
             <Link key={link.href} href={link.href} className={`bottom-nav-link${activeLink === link ? " active" : ""}`}

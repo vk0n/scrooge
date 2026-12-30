@@ -1,6 +1,6 @@
 "use client";
 
-const DISPLAY_TIMEZONE = process.env.NEXT_PUBLIC_DISPLAY_TIMEZONE || "Europe/Kyiv";
+export const DISPLAY_TIMEZONE = process.env.NEXT_PUBLIC_DISPLAY_TIMEZONE || "Europe/Kyiv";
 
 const EU_DATETIME_FORMATTER = new Intl.DateTimeFormat("uk-UA", {
   day: "2-digit",

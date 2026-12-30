@@ -231,6 +231,7 @@ def get_asset_ledger(
 @router.get("/bargains")
 def get_bargain_ledger(
     phase: Literal["All","Static","Adaptive","Armed"] = "All",
+    search: str = "",
     entry_filter: Literal["all", "open", "closed"] = Query(default="all", alias="filter"),
     entry_offset: int = Query(default=0, ge=0),
     sort_by: Literal["date", "pnl","goal","age","distance","armed","committed"] = Query(default="date", alias="sort"),
@@ -239,6 +240,7 @@ def get_bargain_ledger(
     try:
         return load_portfolio_bargain_ledger(
             phase=phase,
+            search=search,
             entry_filter=entry_filter,
             entry_offset=entry_offset,
             sort_by=sort_by,
@@ -251,8 +253,8 @@ def get_bargain_ledger(
 
 
 @router.get("/bargains/{swing_id}/map")
-def get_bargain_map(swing_id: str):
-    result = spot_bargain_map(swing_id)
+def get_bargain_map(swing_id: str, history: bool = False):
+    result = spot_bargain_map(swing_id, history=history)
     if result is None:
         raise HTTPException(status_code=404, detail="Bargain unavailable.")
     return result

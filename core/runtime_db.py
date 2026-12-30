@@ -1739,22 +1739,39 @@ def append_ui_log_entry(
     return cursor.rowcount > 0
 
 
-def list_ledger_entries(
-    *,
-    scope: str = "all",
-    limit: int = 30,
-    before: tuple[int, int] | None = None,
-    path: Path | None = None,
-) -> tuple[list[dict[str, Any]], tuple[int, int] | None]:
+def _ledger_conditions(scope: str, search: str, tone: str):
     normalized_scope = str(scope or "all").strip().lower()
     if normalized_scope not in {"all", "trades", "treasury"}:
         raise ValueError("Ledger scope must be all, trades, or treasury.")
-    resolved_limit = max(1, min(int(limit), 100))
     conditions = ["NOT (entry_id IS NULL AND lower(line_text) LIKE '%manual spot order executed.%')"]
     params: list[Any] = []
     if normalized_scope != "all":
         conditions.append("scope = ?")
         params.append(normalized_scope)
+    if tone:
+        if tone not in {"open", "positive", "negative", "neutral"}:
+            raise ValueError("Unknown Ledger tone.")
+        conditions.append("COALESCE(tone, 'neutral') = ?")
+        params.append(tone)
+    if search.strip():
+        conditions.append("""instr(lower(COALESCE(message_text,'') || ' ' || line_text || ' ' ||
+                          COALESCE(source_ref,'') || ' ' || COALESCE(entry_id,'') || ' ' ||
+                          COALESCE(code,'')), lower(?)) > 0""")
+        params.append(search.strip())
+    return conditions, params
+
+
+def list_ledger_entries(
+    *,
+    scope: str = "all",
+    limit: int = 30,
+    before: tuple[int, int] | None = None,
+    search: str = "",
+    tone: str = "",
+    path: Path | None = None,
+) -> tuple[list[dict[str, Any]], tuple[int, int] | None]:
+    resolved_limit = max(1, min(int(limit), 100))
+    conditions, params = _ledger_conditions(scope, search, tone)
     if before is not None:
         # Give SQLite an index range as well as the exact timestamp/ID cursor.
         conditions.append("COALESCE(sort_ts_ms, created_at_ms) <= ?")
@@ -1826,15 +1843,8 @@ def get_ledger_revision(*, path: Path | None = None) -> int:
         raise RuntimeDbError(f"Failed to read Ledger revision: {exc}") from exc
 
 
-def count_ledger_entries(*, scope: str = "all", path: Path | None = None) -> int:
-    normalized_scope = str(scope or "all").strip().lower()
-    if normalized_scope not in {"all", "trades", "treasury"}:
-        raise ValueError("Ledger scope must be all, trades, or treasury.")
-    conditions = ["NOT (entry_id IS NULL AND lower(line_text) LIKE '%manual spot order executed.%')"]
-    params: list[Any] = []
-    if normalized_scope != "all":
-        conditions.append("scope = ?")
-        params.append(normalized_scope)
+def count_ledger_entries(*, scope: str = "all", search: str = "", tone: str = "", path: Path | None = None) -> int:
+    conditions, params = _ledger_conditions(scope, search, tone)
     with _connection(path) as connection:
         row = connection.execute(
             f"SELECT COUNT(*) AS count FROM ui_log_entries WHERE {' AND '.join(conditions)}",

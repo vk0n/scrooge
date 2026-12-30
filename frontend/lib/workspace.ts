@@ -1,0 +1,40 @@
+export const DESKTOP = "(min-width: 1400px) and (min-height: 720px) and (orientation: landscape)";
+export const STORAGE_KEY = "scrooge.workspace.v1";
+export const DEFAULT_SPLIT = 45;
+export type Side = "left" | "right";
+export type Selection = {left: "/dashboard" | "/treasury"; right: "/chart" | "/logs"};
+
+export function readWorkspace() {
+  let saved;
+  try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}"); } catch { /* Storage may be disabled. */ }
+  const selection: Selection = {
+    left: saved?.left === "/treasury" ? "/treasury" : "/dashboard",
+    right: saved?.right === "/logs" ? "/logs" : "/chart"
+  };
+  const split = Number(saved?.split);
+  return { ...selection, split: split >= 25 && split <= 75 ? split : DEFAULT_SPLIT };
+}
+
+export function selectionFor(path: string, params: URLSearchParams, previous: Selection): Selection {
+  const left = path === "/dashboard" || path === "/treasury" ? path : params.get("left");
+  const right = path === "/chart" || path === "/logs" ? path : params.get("right");
+  return {
+    left: left === "/treasury" || left === "/dashboard" ? left : params.has("bargain") || params.has("asset") ? "/treasury" : previous.left,
+    right: right === "/logs" || right === "/chart" ? right : previous.right
+  };
+}
+
+export function panelUrl(path: string, selection: Selection, bargain: string | null, asset: string | null = null, at:string|null=null) {
+  const params = new URLSearchParams();
+  if (path === "/dashboard" || path === "/treasury") params.set("right", selection.right);
+  else params.set("left", selection.left);
+  if (bargain) params.set("bargain", bargain);
+  else if (asset) params.set("asset", asset);
+  else if (at) params.set("at",at);
+  return `${path}?${params}`;
+}
+
+export function splitBounds(width: number) {
+  const min = Math.min(49, Math.max(25, Math.ceil(60000 / width)));
+  return { min, max: 100 - min };
+}

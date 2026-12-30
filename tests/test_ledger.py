@@ -31,6 +31,19 @@ from core.spot_ledger import (
 
 
 class LedgerProjectionTests(unittest.TestCase):
+    def test_filtered_cursor_and_count_match(self):
+        for i, message in enumerate(["Opened SOL", "Opened ETH", "Closed SOL", "Opened SOL"]):
+            append_ui_log_entry(f"2026-01-01 00:00:0{i}", message, self.db_path,
+                                entry_id=f"test:{i}", scope="treasury", message=message,
+                                tone="positive" if "Closed" in message else "open")
+        filters = dict(scope="treasury", search="sol", tone="open", path=self.db_path)
+        self.assertEqual(count_ledger_entries(**filters), 2)
+        rows, cursor = list_ledger_entries(**filters, limit=1)
+        self.assertEqual(rows[0]["entry_id"], "test:3")
+        rows, cursor = list_ledger_entries(**filters, limit=1, before=cursor)
+        self.assertEqual(rows[0]["entry_id"], "test:0")
+        self.assertIsNone(cursor)
+
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.db_path = Path(self.tmp.name) / "runtime.sqlite3"

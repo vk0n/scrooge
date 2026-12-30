@@ -246,6 +246,8 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         self.assertEqual(ledger["closed_count"], 1)
         self.assertEqual(ledger["total_count"], 2)
         self.assertEqual(ledger["entry_count"], 2)
+        self.assertEqual(portfolio_service.load_portfolio_bargain_ledger(search="#closed-eth")["entry_count"], 1)
+        self.assertEqual(portfolio_service.load_portfolio_bargain_ledger(search="ETH",entry_filter="open")["entry_count"], 0)
         self.assertEqual(
             {entry["swing"]["asset_symbol"] for entry in ledger["entries"]},
             {"BTC", "ETH"},

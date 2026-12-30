@@ -56,7 +56,7 @@ An `uncertain` or `accounting_error` intent must be reconciled by Binance client
 - `GET /api/status` - includes directional estimates for realtime BTCUSDT; live margin and lot checks determine the final quantity.
 - `GET /api/history/trades`
 - `GET /api/history/summary`
-- `GET /api/ledger`
+- `GET /api/ledger` - optional `search` (literal substring) and `tone` (`open`, `neutral`, `positive`, `negative`) apply before cursor pagination and counting.
 - `GET /api/chart` (Futures Market Map for the symbol configured in the bot)
 
 ### Treasury / Spot
@@ -68,8 +68,8 @@ An `uncertain` or `accounting_error` intent must be reconciled by Binance client
 - `POST /api/portfolio/assets/{asset_symbol}/policy` - Target, Minimum Holding, and objective.
 - `GET /api/portfolio/assets/{asset_symbol}/transactions` - accounting entries for one asset.
 - `GET /api/portfolio/assets/{asset_symbol}/ledger` - unified transactions and Bargains for one asset.
-- `GET /api/portfolio/bargains` - the same Bargain objects across the full Treasury.
-- `GET /api/portfolio/bargains/{swing_id}/map` - Spot Market Map for one Bargain; returns 404 when unavailable.
+- `GET /api/portfolio/bargains` - the same Bargain objects across the full Treasury. Optional `search` matches an asset or Bargain ID before pagination.
+- `GET /api/portfolio/bargains/{swing_id}/map` - Spot Market Map for one Bargain; returns 404 when unavailable. `?history=true` adds observed Goal changes and Binance Spot candle closes from the first execution through the final fill or now. A failed history request sets `history_unavailable` and retains recorded events.
 - `POST /api/portfolio/bargains/{swing_id}/close-preview` - preview a manual Bargain close.
 - `POST /api/portfolio/cash-policy` - set future profitable-cash retention percentage.
 - `POST /api/portfolio/cash-policy/release` - release Protected Cash.

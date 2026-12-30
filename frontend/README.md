@@ -24,6 +24,62 @@ Compose uses `INTERNAL_API_BASE_URL=http://api:8000`.
 - **Market Map** (`/chart`) - Futures candles, engine-recorded indicators, trades and equity, or the selected Spot Bargain's price history and lifecycle.
 - **Ledger** (`/logs`) - role-styled Office and Treasury events with filters and pagination.
 
+## Mobile terminal
+
+On phones, use the bottom tabs to switch books. Tap **Scrooge** or the logo in
+the header to return to Office. The section bar stays visible while
+scrolling through a book. **Bargains** also opens the list if it is collapsed.
+
+Office shows the open position immediately. **Manage Trade** reveals editing
+controls. On the Treasury page, search and sort Holdings or filter the Bargains
+Ledger. A holding, Bargain or trade link opens its own Market Map page. The
+Futures chart supports swipe and pinch; Spot charts have range buttons and
+fullscreen. The timestamps on Spot maps use UTC.
+
+## Desktop workspace
+
+Landscape windows at least 1400 × 720 CSS pixels show Office or Treasury on
+the left and Market Map or Ledger on the right. Each side scrolls independently.
+Switching tabs preserves drafts, filters and scroll positions within the desktop
+session. The browser remembers the last tab pair and divider position for the
+next sign-in. Direct URLs select the requested view. Smaller windows retain the
+single-page layout and mobile navigation.
+
+Drag the divider or focus it and use the arrow keys. Double-click or press
+Enter to restore the 45/55 split. Expand either side with its corner button;
+Escape restores the split. Chart fullscreen has its own Escape action.
+
+The header shows both systems and the age of the last received report. Open
+**Review** for warnings and use the system names to return to the relevant book.
+Reports older than two minutes and quotes older than three minutes are flagged.
+These are display thresholds only. Office and Market Map share one status socket.
+Hidden panel subscriptions pause. The header refreshes hidden reports once a
+minute, and a visible holding chart continues to use the Treasury snapshot.
+
+Office opens the active trade with editing under **Manage Trade**. Closing a
+trade and closing the floor have different effects on future entries. Always
+check the confirmation. A processed instruction does not establish a fill.
+
+**Treasury Timeline** shows daily vault value or the difference from HODL
+over 7 days, 30 days or the available history. Missing daily observations
+break the line. **Bargain Flow** shows daily counts for the last week or
+weekly counts for all available history. The gold line tracks active Bargains
+at each period's end; the latest period may be incomplete. Tap or hover to
+inspect a date, or focus a plot and use the arrow keys. End returns to the
+latest reading. Dates use UTC.
+
+From a holding, compare daily value, quantity and price. **Vault vs HODL** is
+portfolio-wide. Older snapshots may lack quantity and price. Bargain links
+show Spot closes or candles, recorded fills, phase boundaries, the current
+trigger and observed Goal changes up to arming. Older checkpoints may have no
+Goal series. Phase filters only apply under **Open** and reset on status changes.
+**Futures Map** returns to the configured Futures symbol.
+
+Ledger search and tone filters cover all pages. Filtered results refresh over
+HTTP once a minute; the unfiltered first page uses the live feed. Trade links
+open a historical window around the event time. **Return to live** restores
+the live chart. A linked Bargain opens its timeline when a recorded ID is available.
+
 ## Treasury UX Contract
 
 Both books use Parchment for scoped edits. Saving a revision and reloading

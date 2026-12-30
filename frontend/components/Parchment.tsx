@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { fetchApi } from "../lib/api";
 import { changes, clauseDraft, clauses, confirmedReload, valueAt, type Scope, type Sheet } from "../lib/parchment";
 import { useConfirmation } from "./Confirmation";
+import { useDesk } from "./Desk";
 
 function describeError(error: unknown) {
   const message = error instanceof Error ? error.message : "I couldn't read the configuration.";
@@ -18,6 +19,9 @@ export function Parchment<T extends object>({ scope, children, disabled = false 
   scope: Scope; children: (values: T) => ReactNode; disabled?: boolean;
 }) {
   const treasury = scope === "treasury";
+  const desk=useDesk();
+  const [verified,setVerified]=useState("");
+  const [dirty,setDirty]=useState(false);
   const path = treasury ? "/api/config/treasury-rules" : "/api/config/raw";
   const key = treasury ? "rules" : "editable";
   const name = treasury ? "Treasury Rules" : "Futures Contract";
@@ -25,7 +29,7 @@ export function Parchment<T extends object>({ scope, children, disabled = false 
   const [draft, setDraft] = useState<Sheet>();
   const [advanced, setAdvanced] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [busy, setBusy] = useState("Reading " + name + "...");
+  const [busy, setBusy] = useState(`I'm reading the ${name}.`);
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [unconfirmed, setUnconfirmed] = useState(false);
@@ -35,7 +39,7 @@ export function Parchment<T extends object>({ scope, children, disabled = false 
 
   useEffect(() => {
     let active = true;
-    setBusy("Reading " + name + "...");
+    setBusy(`I'm reading the ${name}.`);
     setError("");
     fetchApi<Sheet>(path, { signal: AbortSignal.timeout(10000) })
       .then(sheet => { if (active) setBase(sheet); })
@@ -56,7 +60,7 @@ export function Parchment<T extends object>({ scope, children, disabled = false 
         if (!form.current.reportValidity()) return;
         const entries = new FormData(form.current);
         const source = advanced ? { raw_text: entries.get("yaml") } : { values: clauseDraft(draft[key]!, entries) };
-        setBusy("Checking the draft...");
+        setBusy("I'm checking your draft.");
         next = await fetchApi<Sheet>(path, {
           method: "POST", signal: AbortSignal.timeout(10000),
           body: { ...source, revision: base.revision, preview: true }
@@ -69,15 +73,15 @@ export function Parchment<T extends object>({ scope, children, disabled = false 
       }
       const details = changes(scope, base[key]!, next[key]!);
       if (!details.length && !unconfirmed) {
-        setInfo("No changes to seal.");
+        setInfo("I found no changes to seal.");
         return;
       }
-      setBusy("Review the changes.");
+      setBusy("I'm waiting for your decision.");
       const accepted = await ask({
         title: details.length ? name : "Reload saved configuration",
         action: details.length ? "Seal and Restart" : "Restart",
         message: (details.length ? (treasury
-          ? "I'll change only Treasury rules. Open Bargains will be reassessed."
+          ? "I'll apply these Treasury rules to open Bargains too."
           : "I'll change only the Futures contract.") : "I'll reload the saved file.") +
           " Reloading won't pause or resume Futures trading.",
         details, danger: true
@@ -85,7 +89,7 @@ export function Parchment<T extends object>({ scope, children, disabled = false 
       if (!accepted) return;
       let sheet = base;
       if (details.length) {
-        setBusy("Sealing " + name + "...");
+        setBusy(`I'm sealing the ${name}.`);
         writing = true;
         sheet = await fetchApi<Sheet>(path, {
           method: "POST", signal: AbortSignal.timeout(10000),
@@ -100,16 +104,17 @@ export function Parchment<T extends object>({ scope, children, disabled = false 
         if (current.revision !== base.revision) throw new Error("The saved configuration changed. Reload the page before restarting.");
       }
       saved = true;
-      setBusy("Saved. Waiting for the bot to reload...");
+      setBusy("I'm checking which rules are active.");
       const latest = await confirmedReload(path, sheet.revision);
       setBase(latest);
+      setVerified(new Date().toISOString().slice(0,19).replace("T"," ")+" UTC");
       setDraft(undefined);
       setUnconfirmed(false);
-      setInfo(name + " loaded and verified.");
+      setInfo(desk ? "" : `I've verified the active ${name}.`);
     } catch (err) {
       const message = describeError(err);
-      setError(saved ? "Saved, but active rules are unconfirmed. " + message
-        : writing && !/^API 4/.test(String((err as Error).message)) ? "Save unconfirmed. Check the file before retrying. " + message : message);
+      setError(saved ? "I couldn't verify the active rules. " + message
+        : writing && !/^API 4/.test(String((err as Error).message)) ? "I couldn't verify the save. Check the file before retrying. " + message : message);
     } finally {
       setBusy("");
     }
@@ -117,12 +122,23 @@ export function Parchment<T extends object>({ scope, children, disabled = false 
 
   const locked = disabled || !!busy;
   return (
-    <section className={"section-block" + (treasury ? " treasury-rules-section" : "")}>
+    <section className={"section-block page-bottom-section" + (treasury ? " treasury-rules-section" : "")}>
       {dialog}
+      {desk && base && <div className="sheet-state">
+        <strong>{name}</strong>
+        <span>{draft ? dirty?"Unsaved changes":"Editing draft" : unconfirmed?"Saved · activation unconfirmed":
+          verified?`Reload verified · ${verified}`:"Saved copy"}</span>
+      </div>}
       {draft ? (
-        <form className="contract-editor" ref={form} onSubmit={event => { event.preventDefault(); void review(false); }}>
+        <form className="contract-editor" ref={form} onChange={()=>setDirty(true)} onSubmit={event => { event.preventDefault(); void review(false); }}>
           <div className="clause-heading">
-            <strong>{name}</strong>
+            {desk && !advanced ? <select aria-label="Jump to clause" value="" onChange={e=>{
+              const section=form.current?.querySelectorAll("fieldset")[Number(e.target.value)];
+              section?.scrollIntoView({block:"center"});
+              section?.querySelector<HTMLElement>("input,select")?.focus({preventScroll:true});
+            }}><option value="" disabled>Jump to clause…</option>
+              {clauses(scope,draft[key]!).map(({title},i)=><option key={title} value={i}>{i+1}. {title}</option>)}
+            </select>:<strong>{name}</strong>}
             <button type="button" onClick={() => void review(true)} disabled={locked}>
               {advanced ? "Edit Clauses" : "Advanced Editor"}
             </button>
@@ -172,11 +188,8 @@ export function Parchment<T extends object>({ scope, children, disabled = false 
             <button type="button" className="contract-scroll-toggle" onClick={() => setExpanded(!expanded)}
               aria-expanded={expanded} aria-controls={scope + "-clauses"}>
               <span className="contract-scroll-toggle-copy">
-                <span className="contract-scroll-toggle-label">{expanded ? "Roll the parchment back up" : "Unroll the parchment"}</span>
-                <span className="contract-scroll-toggle-teaser">
-                  {unconfirmed ? "Saved copy. Active rules unconfirmed." : expanded ? "7 clauses are open for inspection."
-                    : (treasury ? "My rules are sealed." : "The contract is sealed.") + " 7 clauses await inspection."}
-                </span>
+                <span className="contract-scroll-toggle-label">{expanded ? "Roll Up" : "Unroll"} {desk ? "Parchment" : name}</span>
+                {!desk && unconfirmed && <span className="contract-scroll-toggle-teaser">Saved · activation unconfirmed</span>}
               </span>
               <span className="contract-scroll-toggle-icon" aria-hidden="true">&#9662;</span>
             </button>
@@ -188,7 +201,7 @@ export function Parchment<T extends object>({ scope, children, disabled = false 
           </div>
           <div className="toolbar config-toolbar config-toolbar-centered">
             <button type="button" className="dialog-user-btn config-action-btn config-action-btn-centered" disabled={locked}
-              onClick={() => { setDraft(base); setAdvanced(false); setError(""); setInfo(""); }}>
+              onClick={() => { setDirty(false); setDraft(base); setAdvanced(false); setError(""); setInfo(""); }}>
               {treasury ? "Revise Rules" : "Update Contract"}
             </button>
             {unconfirmed && <button type="button" disabled={locked} onClick={() => void review(false)}>Review Restart</button>}

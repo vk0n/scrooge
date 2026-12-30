@@ -1537,6 +1537,8 @@ def _portfolio_timeline(
                     {
                         "asset_symbol": holding["asset_symbol"],
                         "market_value": holding["market_value"],
+                        "market_price": holding.get("market_price"),
+                        "quantity": holding.get("quantity"),
                         "allocation_pct": holding["allocation_pct"],
                     }
                     for holding in holdings
@@ -1984,7 +1986,27 @@ def load_portfolio_asset_ledger(
     }
 
 
-def spot_bargain_map(swing_id):
+def _spot_closes(symbol, start, end):
+    # One bounded request. Exclude any candle closing after the last execution.
+    intervals = [(1, "1m"), (3, "3m"), (5, "5m"), (15, "15m"), (30, "30m"),
+                 (60, "1h"), (120, "2h"), (240, "4h"), (480, "8h"),
+                 (720, "12h"), (1440, "1d"), (4320, "3d"), (10080, "1w")]
+    interval = next(label for minutes, label in intervals if end-start <= 998 * minutes * 60000)
+    query = urllib.parse.urlencode(dict(symbol=symbol, interval=interval, startTime=start,
+                                        endTime=end, limit=1000))
+    with urllib.request.urlopen("https://api.binance.com/api/v3/klines?" + query, timeout=4) as response:
+        rows = json.load(response)
+    closes = []
+    for row in rows:
+        at, price = int(row[6]), float(row[4])
+        if start <= at <= end and math.isfinite(price) and price > 0:
+            ohl = [float(row[i]) for i in (1,2,3)]
+            if all(math.isfinite(v) and v > 0 for v in ohl):
+                closes.append(dict(at=at, price=price, open=ohl[0], high=ohl[1], low=ohl[2]))
+    return dict(interval=interval, closes=closes)
+
+
+def spot_bargain_map(swing_id, *, history=False):
     swing = load_spot_swing(swing_id)
     if not swing or swing["account_key"] != DEFAULT_ACCOUNT_KEY:
         return None
@@ -1999,15 +2021,27 @@ def spot_bargain_map(swing_id):
     active = swing["status"] != "closed"
     if active and state.get("phase") in ("Adaptive","Armed"):
         events.append(dict(label="Last close",at=state["as_of"],price=state["observed"]))
-    return dict(symbol=swing["asset_symbol"]+swing["quote_symbol"],
+    result = dict(symbol=swing["asset_symbol"]+swing["quote_symbol"],
                 events=sorted(events,key=lambda e:e["at"]), active=active,
                 phase=state.get("phase"), trigger=state.get("trigger") if active else None,
                 trigger_label="Arm at" if (state.get("goal") or 0)<0 else "Buyback at")
+    if history:
+        start = result["events"][0]["at"]
+        end = int(time.time()*1000) if active else max(e["at"] for e in events if e["label"] in ("SELL", "BUY"))
+        result.update(start=start, end=end, initial=state.get("initial"), goal=state.get("goal"),
+                      adaptive_at=state.get("adaptive_at"), arm_goal=state.get("arm_goal"),
+                      goals=state.get("goal_history", []))
+        try:
+            result.update(_spot_closes(result["symbol"], start, end))
+        except (OSError, ValueError, TypeError, IndexError, KeyError, StopIteration):
+            result.update(closes=[], history_unavailable=True)
+    return result
 
 
 def load_portfolio_bargain_ledger(
     *,
     phase: str = "All",
+    search: str = "",
     entry_filter: str = "all",
     entry_offset: int = 0,
     sort_by: str = "date",
@@ -2059,6 +2093,8 @@ def load_portfolio_bargain_ledger(
             closed_count += 1
         else:
             open_count += 1
+        if search and search.strip().lstrip("#").casefold() not in f"{asset_symbol} {swing['swing_id']}".casefold():
+            continue
         if phase != "All" and (entry["swing"]["buyback"] or {}).get("phase") != phase:
             continue
         if normalized_filter == "open" and derived_status == "closed":

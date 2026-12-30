@@ -272,7 +272,7 @@ def process_pending_commands(
                     raise ValueError("Resolve the Futures discrepancy before restarting")
                 state["futures_review"] = None
                 state["trading_enabled"] = True
-                message = "Trading resumed." if not was_enabled else "Trading is already running."
+                message = "I've reopened the floor." if not was_enabled else "I already have the floor open."
                 if not was_enabled:
                     emit_event(
                         code="bot_started",
@@ -284,7 +284,7 @@ def process_pending_commands(
             elif action == "stop":
                 state["trading_enabled"] = False
                 state["manual_trade_suggestion"] = None
-                message = "Trading paused." if was_enabled else "Trading is already paused."
+                message = "I've paused new Futures trades." if was_enabled else "I've already paused new Futures trades."
                 if was_enabled:
                     emit_event(
                         code="bot_stopped",
@@ -295,7 +295,7 @@ def process_pending_commands(
                     )
             elif action == "restart":
                 restart_requested = True
-                message = "Config reload requested."
+                message = "I'm reloading my rules."
                 save_state_fn(state)
                 emit_event(
                     code="bot_restarted",
@@ -337,16 +337,10 @@ def process_pending_commands(
                     "requested_at": _now_iso(),
                     "requested_by": str(payload.get("requested_by", "unknown")).strip() or "unknown",
                 }
-                if resumed_for_suggestion:
-                    message = (
-                        f"{requested_side.capitalize()} suggestion recorded. "
-                        "The office has reopened, and Scrooge will try it on the next live tick."
-                    )
-                else:
-                    message = (
-                        f"{requested_side.capitalize()} suggestion recorded. "
-                        f"Scrooge will try it on the next live tick and manage it by the usual rules."
-                    )
+                message = (
+                    ("I've reopened the floor. " if resumed_for_suggestion else "")
+                    + f"I'll check your {requested_side.upper()} against my risk limits on the next tick."
+                )
                 emit_event(
                     code="manual_trade_suggested",
                     category="command",
@@ -364,7 +358,7 @@ def process_pending_commands(
                     raise ValueError("Wait for Futures reconciliation before changing levels")
                 position = state.get("position")
                 if not isinstance(position, dict):
-                    message = "Skipped: no open position in state."
+                    message = "I have no open position on my books. I left the levels unchanged."
                 else:
                     new_value = _as_float(command_payload.get("value"))
                     if new_value is None or new_value <= 0:
@@ -377,7 +371,8 @@ def process_pending_commands(
                     state["position"] = position
                     save_state_fn(state)
                     message = (
-                        f"Updated {field_name.upper()} from {old_value if old_value is not None else 'n/a'} "
+                        f"I moved the {'Safety Net' if field_name == 'sl' else 'Treasure Mark'} "
+                        f"from {old_value if old_value is not None else 'n/a'} "
                         f"to {new_value}."
                     )
                     emit_event(
@@ -394,7 +389,7 @@ def process_pending_commands(
             elif action == "close_position":
                 if not futures.submit_exit(state, symbol):
                     raise ValueError(state.get("futures_issue") or "Exit not confirmed; check Office")
-                message = "Manual close submitted; awaiting exchange confirmation."
+                message = "I placed the closing order. I'm waiting for Binance to confirm the fill."
             elif action in {"spot_order", FUEL_COMMAND}:
                 if execute_spot_order_fn is None:
                     raise ValueError("Spot-order executor is not configured")

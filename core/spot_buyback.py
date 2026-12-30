@@ -53,6 +53,24 @@ def advance(previous, opened, entry, initial, market, now, price):
     return state
 
 
+def record_goal(previous, state):
+    """Keep observed Goal changes in the existing live checkpoint, never backfill gaps."""
+    def point(snapshot, goal):
+        entry = dict(at=snapshot["as_of"], goal=goal)
+        if snapshot["phase"] != "Armed" and snapshot.get("trigger") is not None:
+            entry["trigger"] = snapshot["trigger"]
+        return entry
+
+    history = (previous or {}).get("goal_history", [])
+    if not history and previous and previous["phase"] != "Armed":
+        history = [point(previous, previous["goal"])]
+    if not previous or previous["phase"] != "Armed":
+        goal = state.get("arm_goal", state["goal"])
+        if not history or history[-1]["goal"] != goal:
+            history = [*history, point(state, goal)]
+    return dict(state, goal_history=history)
+
+
 def portfolio_recovery_pct(rows):
     """Weight each asset by marked Target value, using the same priced assets on both sides."""
     deficit = target = 0.

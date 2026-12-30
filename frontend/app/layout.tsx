@@ -1,8 +1,11 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
-import Nav from "../components/Nav";
+import WorkspaceShell from "../components/WorkspaceShell";
 import "./globals.css";
+import "./workspace.css";
+import "./terminal.css";
+import "./mobile.css";
 
 export const metadata: Metadata = {
   title: "Scrooge",
@@ -17,10 +20,7 @@ export default function RootLayout({ children }: RootLayoutProps): JSX.Element {
   return (
     <html lang="en">
       <body>
-        <main className="app-shell">
-          <Nav />
-          {children}
-        </main>
+        <WorkspaceShell>{children}</WorkspaceShell>
       </body>
     </html>
   );

@@ -13,6 +13,8 @@
   --accent-soft: rgba(110, 131, 170, 0.22);
   --danger: #ff5d72;
   --ok: #6fd3a2;
+  --bargain-opened: #ef8979;
+  --bargain-closed: var(--ok);
   --warn: #ffb36b;
   --value-positive: #0ecb81;
   --value-negative: #f6465d;
@@ -716,13 +718,26 @@ pre {
 
 .office-idle-actions {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 0.55rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: min(100%, 32rem);
+  margin-inline: auto;
 }
 
+.office-idle-actions .trade-suggest-toolbar,
 .office-idle-actions .office-runtime-toolbar {
-  justify-content: flex-end;
+  display: contents;
+}
+
+.office-idle-actions .office-runtime-toolbar:only-child > button {
+  grid-column: 1 / -1;
+}
+
+.office-panel .office-idle-actions .dialog-user-btn {
+  width: 100%;
+  min-width: 0;
+  text-align: center;
+  white-space: normal;
 }
 
 .instruction-overlay {
@@ -949,17 +964,12 @@ pre {
   }
 }
 
-.trade-suggest-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.42rem;
-}
-
 .trade-suggest-actions {
   display: grid;
-  grid-template-columns: repeat(2, minmax(6.2rem, 1fr));
-  gap: 0.42rem;
+  grid-column: 1 / -1;
+  grid-row: 2;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
 }
 
 .trade-suggest-toggle,
@@ -2996,415 +3006,125 @@ button.treasury-summary-card-swings:focus-visible,
   white-space: nowrap;
 }
 
+.treasury-allocation-card {
+  container-type: inline-size;
+  display: grid;
+  grid-template-rows: auto 1fr;
+}
+
 .treasury-allocation-content {
   display: grid;
-  grid-template-columns: minmax(8.8rem, 0.72fr) minmax(10rem, 1fr);
+  grid-template-columns: minmax(0, 44fr) minmax(0, 56fr);
   align-items: center;
-  gap: 0.86rem;
+  gap: clamp(10px, 6cqi, 36px);
+  width: min(100%, 640px);
+  margin: auto;
 }
 
 .treasury-allocation-donut {
   position: relative;
-  width: min(100%, 10.5rem);
-  aspect-ratio: 1;
+  width: min(100%, 172px);
   justify-self: center;
-  border-radius: 50%;
-  box-shadow:
-    0 0 0 1px rgba(225, 184, 79, 0.16),
-    0 0 26px rgba(213, 171, 66, 0.08);
 }
 
-.treasury-allocation-donut::after {
-  content: "";
-  position: absolute;
-  inset: 20%;
-  border: 1px solid rgba(94, 108, 130, 0.36);
-  border-radius: 50%;
-  background: #0d121a;
-  box-shadow: inset 0 0 18px rgba(0, 0, 0, 0.4);
-}
-
+.treasury-allocation-donut svg { display:block; width:100%; }
 .treasury-allocation-donut > div {
   position: absolute;
-  z-index: 1;
-  inset: 28%;
+  inset: 18%;
   display: grid;
   place-content: center;
   text-align: center;
+  line-height: 1.25;
 }
 
-.treasury-allocation-donut strong {
-  color: #efd08a;
-  font-size: 0.96rem;
-}
-
-.treasury-allocation-donut span {
-  color: #8f9cb0;
-  font-size: 0.68rem;
+.treasury-allocation-donut strong { font-size:clamp(20px, 7cqi, 28px); }
+.treasury-allocation-donut span,.treasury-allocation-empty {
+  margin:0;
+  color:#aebbcf;
+  font-size:12px;
 }
 
 .treasury-allocation-legend {
-  box-sizing: border-box;
-  max-height: 11.4rem;
-  margin: 0;
-  padding: 0.5rem 0.42rem 0.35rem 0.65rem;
-  list-style: none;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-color: rgba(123, 143, 173, 0.68) rgba(23, 30, 41, 0.7);
-  scrollbar-gutter: stable;
-  scrollbar-width: thin;
-  -webkit-overflow-scrolling: touch;
-}
-
-.treasury-allocation-empty {
-  margin: 0;
-  color: #8794a8;
-  font-size: 0.76rem;
-  text-align: center;
+  display:grid;
+  gap:clamp(7px, 2.4cqi, 12px);
+  margin:0;
+  padding:0;
+  list-style:none;
+  font-size:clamp(12px, 3.9cqi, 14px);
+  line-height:1.25;
 }
 
 .treasury-allocation-legend li {
-  display: grid;
-  grid-template-columns: auto minmax(3.2rem, 1fr) auto;
-  align-items: center;
-  gap: 0.38rem;
-  border-bottom: 1px solid rgba(104, 120, 145, 0.14);
-  padding: 0.29rem 0;
+  display:grid;
+  grid-template-columns:auto minmax(0,1fr) auto;
+  align-items:center;
+  gap:clamp(4px, 2cqi, 9px);
 }
 
-.treasury-allocation-legend li:last-child {
-  border-bottom: 0;
-}
+.treasury-allocation-legend i { width:9px; height:9px; border-radius:3px; }
+.treasury-allocation-legend strong { font-weight:500; overflow-wrap:anywhere; }
+.treasury-allocation-legend span { color:#c4cfe0; font-variant-numeric:tabular-nums; }
 
-.treasury-allocation-swatch {
-  width: 0.56rem;
-  height: 0.56rem;
-  border-radius: 50%;
-  box-shadow: 0 0 8px currentColor;
-}
-
-.treasury-allocation-legend strong {
-  color: #edf2fa;
-  font-size: 0.78rem;
-}
-
-.treasury-allocation-legend > li > span:not(.treasury-allocation-swatch) {
-  color: #d9bd76;
-  font-size: 0.76rem;
-  text-align: right;
-}
-
-.treasury-allocation-legend small {
-  grid-column: 2 / -1;
-  color: #8794a8;
-  font-size: 0.68rem;
-  text-align: right;
-}
-
-.treasury-allocation-foot {
-  display: flex;
-  justify-content: space-between;
-  gap: 0.7rem;
-  margin-top: 0.72rem;
-  border-top: 1px solid rgba(104, 120, 145, 0.18);
-  padding-top: 0.58rem;
-  color: #909caf;
-  font-size: 0.72rem;
-}
-
-.treasury-allocation-foot strong {
-  color: #e5ebf4;
-  font-weight: 600;
-}
-
-.treasury-timeline-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.62rem;
-}
-
-.treasury-timeline-series {
-  min-width: 0;
-  border: 1px solid rgba(85, 100, 123, 0.34);
-  border-radius: 11px;
-  padding: 0.58rem;
-  background: rgba(8, 12, 18, 0.58);
-}
-
-.treasury-timeline-series > header,
-.treasury-timeline-series > footer {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0.48rem;
-}
-
-.treasury-timeline-series > header span,
-.treasury-timeline-series > footer {
-  color: #8f9caf;
-  font-size: 0.7rem;
-}
-
-.treasury-timeline-series > header strong {
-  color: currentColor;
-  font-size: 0.82rem;
-  white-space: nowrap;
-}
-
-.treasury-timeline-series-gold {
-  color: #dcb449;
-}
-
-.treasury-timeline-series-positive {
-  color: var(--value-positive-surface);
-}
-
-.treasury-timeline-series-negative {
-  color: var(--value-negative-surface);
-}
-
-.treasury-timeline-series-neutral {
-  color: #aeb9ca;
-}
-
-.treasury-timeline-flip {
-  display: grid;
-  min-width: 0;
-  border-radius: 11px;
-  outline: none;
-  perspective: 900px;
-  cursor: pointer;
-}
-
-.treasury-timeline-flip:focus-visible {
-  box-shadow: 0 0 0 2px rgba(126, 169, 224, 0.8);
-}
-
-.treasury-timeline-flip-inner {
-  display: grid;
-  transform-style: preserve-3d;
-  transition: transform 340ms cubic-bezier(0.2, 0.72, 0.2, 1);
-}
-
-.treasury-timeline-flip-hodl .treasury-timeline-flip-inner {
-  transform: rotateY(180deg);
-}
-
-.treasury-timeline-flip-all .treasury-timeline-flip-inner {
-  transform: rotateY(180deg);
-}
-
-.treasury-timeline-flip-face {
-  display: grid;
-  grid-area: 1 / 1;
-  min-width: 0;
-  border-radius: 11px;
-  background: #090e15;
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
-}
-
-.treasury-timeline-flip-back {
-  transform: rotateY(180deg);
-}
-
-.treasury-timeline-flip:hover .treasury-timeline-series {
-  border-color: rgba(103, 128, 164, 0.58);
-}
-
-.treasury-timeline-chart {
-  display: grid;
-  place-items: center;
-  min-height: 7.4rem;
-  margin: 0.42rem 0 0.22rem;
-  border-block: 1px solid rgba(92, 108, 132, 0.14);
-  color: #758196;
-  font-size: 0.72rem;
-  background: linear-gradient(rgba(91, 108, 133, 0.08) 1px, transparent 1px) 0 0 / 100% 33.333%;
-}
-
-.treasury-timeline-chart svg {
-  width: 100%;
-  height: 7.4rem;
-  overflow: visible;
-}
-
-.treasury-timeline-gridline {
-  stroke: rgba(128, 143, 166, 0.16);
-  stroke-dasharray: 5 6;
-}
-
-.treasury-timeline-month-guide {
-  stroke: rgba(128, 143, 166, 0.24);
-  vector-effect: non-scaling-stroke;
-}
-
-.treasury-timeline-months {
-  display: flex;
-  min-height: 0.9rem;
-  margin-bottom: 0.25rem;
-  color: #8f9caf;
-  font-size: 0.625rem;
-  line-height: 0.9rem;
-  text-align: center;
-}
-
-.treasury-timeline-months > div {
-  min-width: 0;
-  overflow: hidden;
-  container-type: inline-size;
-}
-
-@container (width < 2.5ch) {
-  .treasury-timeline-months span {
-    visibility: hidden;
+@container (min-width: 500px) {
+  .treasury-allocation-content { grid-template-columns:150px minmax(0,1fr); }
+  .treasury-allocation-legend:has(li:nth-child(4)) {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:18px 32px;
   }
 }
 
-@container (width < 4.5ch) {
-  .treasury-timeline-months span[data-wide="true"] {
-    visibility: hidden;
-  }
+.treasury-timeline-card { container-type:inline-size; scroll-margin-top:calc(var(--jump, 0px) + 6px); }
+.asset-reading { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 14px; color:#aebdd1; font-size:12px; }
+.asset-reading strong { color:#edca86; font-size:19px; overflow-wrap:anywhere; }
+.treasury-timeline-card .treasury-insight-head { align-items:center; margin-bottom:6px; }
+.treasury-timeline-card small,.trend-dates,.trend-reading,.trend p { color:#99aabe; font-size:12px; }
+.treasury-timeline-grid { display:grid; gap:16px; grid-template-columns:minmax(0,1fr); }
+.trend { min-width:0; font-variant-numeric:tabular-nums; }
+.trend + .trend { border-top:1px solid #293548; padding-top:10px; }
+.trend :is(header,footer,.trend-reading,.trend-dates) {
+  display:flex; align-items:center; justify-content:space-between; gap:4px; flex-wrap:wrap;
 }
-
-.treasury-timeline-chart-hodl {
-  color: inherit;
+.trend header { font-size:14px; }
+.trend header div { display:flex; gap:2px; }
+.trend header button {
+  padding:4px 8px; min-height:36px; min-width:36px; font:inherit; font-size:13px;
+  color:#a9b9ce; background:transparent; border:0; border-radius:6px; cursor:pointer;
 }
-
-.treasury-timeline-hodl-baseline {
-  stroke: rgba(155, 170, 194, 0.55);
-  stroke-dasharray: 5 6;
-  vector-effect: non-scaling-stroke;
+.trend header button[aria-pressed=true] { background:#342b1e; color:#ffda8e; }
+.trend-reading { min-height:32px; }
+.trend-reading strong { font-size:18px; color:#e9eff9; }
+.trend-reading strong.value-positive { color:var(--value-positive); }
+.trend-reading strong.value-negative { color:var(--value-negative); }
+.trend-plot {
+  color:#e6bd72; margin:5px 3px 10px; position:relative; cursor:crosshair; touch-action:pan-y;
+  height:clamp(112px, 34cqi, 148px); user-select:none; outline-offset:4px;
+  background:linear-gradient(#8298b21c 1px,transparent 1px) 0 0 / 100% 25%;
+  border-bottom:1px solid #8298b21c;
 }
-
-.treasury-timeline-area {
-  fill: currentColor;
-  opacity: 0.1;
+.trend-plot svg { display:block; width:100%; height:100%; overflow:visible; }
+.trend-plot svg :is(line,polyline) { vector-effect:non-scaling-stroke; }
+.trend-plot i { position:absolute; top:0; bottom:0; width:1px; background:#c3d3ec4d; }
+.trend-plot b {
+  position:absolute; width:9px; height:9px; border:2px solid #101722; border-radius:50%;
+  background:currentColor; transform:translate(-50%,-50%);
 }
-
-.treasury-timeline-line {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 3;
-  vector-effect: non-scaling-stroke;
+.trend footer { color:#ccd8e7; font-size:12px; }
+.trend-dates { margin-top:7px; font-size:11px; }
+.flow-plot + footer span:first-child { color:var(--bargain-opened); }
+.flow-plot + footer span:nth-child(2) { color:var(--bargain-closed); }
+.flow-plot + footer span:last-child { color:#e6bd72; }
+@container (min-width: 620px) {
+  .treasury-timeline-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:28px; }
+  .trend + .trend { padding-top:0; border:0; }
 }
-
-.treasury-timeline-chart circle {
-  fill: #0b1017;
-  stroke: currentColor;
-  stroke-width: 3;
-  vector-effect: non-scaling-stroke;
+@container (max-width: 310px) {
+  .trend header button { padding-inline:5px; font-size:12px; }
+  .trend footer,.trend-reading { font-size:11px; }
 }
-
-.treasury-bargain-flow-series {
-  color: #dcb449;
-}
-
-.treasury-bargain-flow-chart {
-  background: linear-gradient(90deg, rgba(91, 108, 133, 0.06) 1px, transparent 1px) 0 0 / 25% 100%;
-}
-
-.treasury-bargain-axis {
-  fill: #8f9caf;
-  font-size: 12px;
-  pointer-events: none;
-}
-
-.treasury-bargain-opened-bar {
-  fill: rgb(var(--ledger-negative-rgb));
-}
-
-.treasury-bargain-closed-bar {
-  fill: rgb(var(--ledger-positive-rgb));
-}
-
-.treasury-bargain-bucket-hit {
-  fill: transparent;
-}
-
-.treasury-bargain-bucket:hover .treasury-bargain-bucket-hit {
-  fill: rgba(128, 143, 166, 0.12);
-}
-
-.treasury-bargain-active-line {
-  fill: none;
-  stroke: #dcb449;
-  stroke-width: 1.75;
-  stroke-linejoin: round;
-  vector-effect: non-scaling-stroke;
-  pointer-events: none;
-}
-
-.treasury-bargain-flow-chart .treasury-bargain-active-point {
-  fill: #dcb449;
-  stroke: none;
-  pointer-events: none;
-}
-
-.treasury-timeline-series > footer.treasury-bargain-flow-legend {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-rows: minmax(0.9rem, auto) auto;
-  align-items: center;
-  gap: 0.25rem 0.55rem;
-}
-
-.treasury-bargain-legend-active-item {
-  grid-area: 1 / 2 / span 2;
-  justify-self: end;
-}
-
-.treasury-bargain-flow-legend span {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.34rem;
-}
-
-.treasury-bargain-flow-legend i {
-  display: inline-block;
-  width: 0.72rem;
-  height: 0.42rem;
-  border-radius: 999px;
-}
-
-.treasury-bargain-legend-opened {
-  background: rgb(var(--ledger-negative-rgb));
-}
-
-.treasury-bargain-legend-closed {
-  background: rgb(var(--ledger-positive-rgb));
-}
-
-.treasury-bargain-legend-active {
-  height: 2px !important;
-  background: #dcb449;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .treasury-timeline-flip-inner,
   .treasury-summary-card-flip-inner {
     transition: none;
   }
-}
-
-.treasury-timeline-range {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  gap: 0.55rem;
-  margin-top: 0.58rem;
-  color: #808da1;
-  font-size: 0.68rem;
-}
-
-.treasury-timeline-range span:nth-child(2) {
-  color: #b0bbcb;
-  text-align: center;
-}
-
-.treasury-timeline-range span:last-child {
-  text-align: right;
 }
 
 .treasury-form-toggle {
@@ -3842,7 +3562,7 @@ button.treasury-summary-card-swings:focus-visible,
 .treasury-bargain-ledger .phase-filter { display:flex; flex-wrap:wrap; gap:.35rem; margin:.65rem 0; }
 .treasury-bargain-sort select { background:#101825; color:#d9e2f0; border:1px solid #344056; border-radius:.5rem; padding:.4rem; }
 .market-map-workspace[aria-label="Bargain Timeline"] { padding:1rem; gap:.8rem; line-height:1.7; }
-.market-map-workspace[aria-label="Bargain Timeline"] svg { max-height:45vh; }
+.market-map-workspace[aria-label="Bargain Timeline"] > svg { max-height:45vh; }
 .intel-grid h4 b { color: #eec05b; }
 .intel-levels { height: 1.3rem; margin: 0.45rem 0; }
 .intel-capacity { height: 0.3rem; border-radius: 1rem; background: #1b2636; margin: 0.95rem 0; }
@@ -3871,18 +3591,15 @@ button.treasury-summary-card-swings:focus-visible,
   .asset-intel summary > time + .treasury-asset-panel-chevron { margin-left: auto; }
 }
 
-.treasury-gain-composition {
-  display: grid;
-  gap: 0.48rem;
-  min-width: 0;
+.daily-sizing, .fill-record[open] > :not(summary), .treasury-asset-gain-breakdown {
+  padding: .5rem .75rem;
 }
-
-.treasury-gain-composition h3 {
-  margin: 0;
-  color: #d4dceb;
-  font-size: 0.8rem;
-  font-weight: 600;
-}
+.daily-sizing p { margin: 0 0 .4rem; color: var(--muted); }
+.daily-sizing table { width: 100%; border-collapse: collapse; font: inherit; }
+.daily-sizing :is(th,td) { text-align: right; padding: .22rem 0 .22rem .4rem; }
+.daily-sizing th:first-child { text-align: left; padding-left: 0; }
+.daily-sizing tbody tr { border-top: 1px solid var(--border); }
+.fill-record .intel-verdict { overflow-wrap: anywhere; }
 
 .treasury-asset-gain-breakdown {
   display: grid;
@@ -5146,7 +4863,6 @@ button.treasury-summary-card-swings:focus-visible,
 }
 
 .treasury-swing-metrics small,
-.treasury-swing-execution-head small,
 .treasury-swing-footer {
   color: #8492a7;
   font-size: 0.68rem;
@@ -5165,16 +4881,6 @@ button.treasury-summary-card-swings:focus-visible,
   padding: 0.2rem 0.58rem;
   color: #c6b27d;
   font-size: 0.72rem;
-}
-
-.treasury-swing-execution-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  color: #dce4f1;
-  font-size: 0.76rem;
-  font-weight: 600;
 }
 
 .treasury-swing-executions {
@@ -6025,6 +5731,9 @@ body.logs-page-active .logs-page-panel .log-box {
   color: #ffc2c7;
 }
 
+.app-shell .log-line[data-bargain-action="open"] { border-left-color:var(--bargain-opened); }
+.app-shell .log-line[data-bargain-action="close"] { border-left-color:var(--bargain-closed); }
+
 .log-box-newest-first {
   border-top-color: rgba(57, 151, 113, 0.44);
   box-shadow:
@@ -6478,27 +6187,6 @@ body.logs-page-active .logs-page-panel .log-box {
     padding: 0.62rem;
   }
 
-  .office-idle-actions {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .trade-suggest-toolbar {
-    display: grid;
-  }
-
-  .trade-suggest-actions {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .office-panel .trade-suggest-toggle,
-  .office-panel .office-idle-actions .office-runtime-toolbar > .dialog-user-btn {
-    width: 100%;
-    min-width: 0;
-    min-height: 2.5rem;
-    text-align: center;
-    white-space: normal;
-  }
-
   .instruction-overlay {
     padding: 0.85rem;
   }
@@ -6585,10 +6273,6 @@ body.logs-page-active .logs-page-panel .log-box {
 
   .treasury-summary-card-hero {
     grid-column: auto;
-  }
-
-  .treasury-timeline-grid {
-    grid-template-columns: 1fr;
   }
 
   .treasury-form {
@@ -7400,19 +7084,6 @@ body.logs-page-active .logs-page-panel .log-box {
 
   .treasury-spot-execute-btn {
     width: 100%;
-  }
-
-  .treasury-allocation-content {
-    grid-template-columns: 1fr;
-  }
-
-  .treasury-allocation-donut {
-    width: min(72vw, 11rem);
-  }
-
-  .treasury-allocation-foot {
-    display: grid;
-    gap: 0.3rem;
   }
 
   .treasury-summary-card-hero {

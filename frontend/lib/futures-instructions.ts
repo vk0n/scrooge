@@ -44,12 +44,12 @@ export async function sendInstruction(endpoint: ControlEndpoint, closeFloor: boo
       queued = await client.submit(step);
       if (!queued.command_id || queued.action !== step.replaceAll("-", "_")) throw new Error("Invalid receipt");
     } catch {
-      const skipped = closeFloor && step === "close-position" ? " I didn't send the pause instruction." : "";
+      const skipped = closeFloor && step === "close-position" ? " The pause was not sent. New entries may still be enabled." : "";
       client.report({
         command_id: `unconfirmed-${step}-${Date.now()}`,
         action: step.replaceAll("-", "_") as ControlAction,
         status: "unknown",
-        message: `I couldn't confirm delivery.${skipped} Check the Ledger before retrying.`,
+        message: `I can't verify whether your instruction went through.${skipped} Check the Ledger before retrying.`,
       });
       break;
     }

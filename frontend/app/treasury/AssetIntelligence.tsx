@@ -53,17 +53,17 @@ const unavailable = {
 };
 const messages: Record<string, string> = {
   balance_unverified: "I’m waiting for a verified Binance balance.",
-  trading_unavailable: "Trading is unavailable on Binance.",
+  trading_unavailable: "I can’t trade on Binance right now.",
   rules_pending: "I’m checking the exchange limits for this pair.",
-  sale_minimum: "The coins above your floor are below the exchange minimum for a sale.",
-  awaiting_close: "I have a close to review on the next pass.",
+  sale_minimum: "I can’t meet Binance’s minimum sale without crossing your floor.",
+  awaiting_close: "I’ll check whether I can close this Bargain on the next pass.",
   max_open_bargains_per_asset: "I passed on this sale. All Bargain slots are taken.",
   slots_full: "All Bargain slots are taken. I’m watching for a close.",
   accumulate_asset: "I bought more coins with spendable cash.",
   close: "I closed a Bargain on this check.",
   open: "I opened a Bargain on this check.",
   await_rearm: "I’ve used every dip level. I’m waiting for a recovery.",
-  buy_reset: "A BUY signal resets my sale campaign. It doesn’t open a Bargain.",
+  buy_reset: "I reset my sale campaign on BUY. I don’t open a Bargain on that signal.",
   await_reset: "I’ve used this campaign. A BUY signal resets it.",
   fully_protected: "Your floor protects the entire target. I won’t open new Bargains.",
   trading_objective_unset: "I need a trading objective before opening a Bargain.",
@@ -100,7 +100,8 @@ function verdict(r: Assessment): string {
     case "watch_dip":
       return !next ? unavailable.evaluating : `I’m watching for a ${next.dip_pct}% dip to add more coins.`;
     case "watch_sale":
-      return `I’m watching for ${triggerLabel(r.next_trigger)}${r.buyback_price ? " or a price trigger" : ""}.`;
+      return r.next_trigger ? `I’m watching for ${triggerLabel(r.next_trigger)}${r.buyback_price ? " or a buyback" : ""}.`
+        : r.buyback_price ? "I’m watching for a buyback." : "I’ve paused new sales.";
     default:
       return messages[r.verdict] ?? unavailable.evaluating;
   }
@@ -137,7 +138,7 @@ export function AssetIntelligence({ asset, reading, sellable, enabled }: {
     return (
       <div className="asset-intel intel-muted">
         <strong>Treasury Intelligence</strong>
-        <span>{unavailable[status]}</span>
+        <span className="intel-verdict dialog-scrooge">{unavailable[status]}</span>
       </div>
     );
   }

@@ -100,7 +100,7 @@ export default function PushNotificationControl({
   async function enableNotifications(): Promise<void> {
     setCheckFailed(false);
     if (!supported) {
-      setError("This browser does not support push notifications.");
+      setError("I can't send alerts through this browser.");
       return;
     }
 
@@ -120,7 +120,7 @@ export default function PushNotificationControl({
       setPermission(currentPermission);
       if (currentPermission !== "granted") {
         setError(currentPermission === "denied"
-          ? "Allow notifications in your browser's site settings."
+          ? "I need permission to send alerts. Allow notifications in your browser's site settings."
           : "I need your permission to send alerts.");
         return;
       }
@@ -148,7 +148,7 @@ export default function PushNotificationControl({
       else setError("Alerts are on, but I couldn't confirm the test.");
     } catch {
       setError(Notification.permission === "denied"
-        ? "Allow notifications in your browser's site settings."
+        ? "I need permission to send alerts. Allow notifications in your browser's site settings."
         : "I couldn't enable alerts on this device.");
     } finally {
       setBusy(false);
@@ -184,7 +184,11 @@ export default function PushNotificationControl({
   }
 
   const status = resolveNotificationStatus(supported, permission, subscribed);
-  const navButtonIcon = status === "enabled" ? "🔔" : "🔕";
+  const navButtonIcon = <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7" aria-hidden="true">
+    <path d="M9.5 20a3 3 0 0 0 5 0M4 17h16l-2-3V9a6 6 0 1 0-12 0v5z"/>
+    {status!=="enabled" && <path d="M3 3l18 18"/>}
+  </svg>;
   const navButtonLabel = checkFailed ? "Couldn't verify alerts. Enable notifications" : status === "enabled" ? "Mute notifications"
     : status === "blocked" ? "Notifications blocked" : status === "unsupported" ? "Notifications unavailable" : "Enable notifications";
   const statusLabel =
@@ -265,7 +269,7 @@ export default function PushNotificationControl({
             Mute the Bell
           </button>
         )}
-        {busy ? <span className="dialog-scrooge dialog-scrooge-compact">Wiring the bell...</span> : null}
+        {busy ? <span className="dialog-scrooge dialog-scrooge-compact">I&apos;m updating your alerts.</span> : null}
       </div>
       <div className="notification-meta">
         <p className="notification-status">{statusLabel}</p>

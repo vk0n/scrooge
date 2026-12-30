@@ -17,8 +17,115 @@ function load(name, imports = {}, globals = {}) {
 }
 
 const { sendInstruction } = load("futures-instructions");
+const { spotAllocation } = load("spot_allocation");
+const { dailyWindow, dailySeries, nearestPosition } = load("spot_timeline");
+
+test("Timeline uses UTC calendar windows and breaks lines at missing dates and readings", () => {
+  const points = ["2025-12-25","2025-12-26","2025-12-28","2025-12-29","2026-01-01"]
+    .map((snapshot_date,i) => ({snapshot_date,value:[10,20,30,null,40][i]}));
+  assert.deepEqual(dailyWindow(points,7),points.slice(1));
+  assert.deepEqual(dailyWindow(points,0),points);
+  const chart = dailySeries(points,false);
+  assert.deepEqual(chart.segments.map(s=>s.length),[2,1,1]);
+  assert.deepEqual(chart.positions,[0,1/7,3/7,4/7,1]);
+  assert.equal(nearestPosition(chart.positions,0.69),3);
+  assert.equal(nearestPosition(chart.positions,1.1),4);
+  assert.equal(nearestPosition(chart.positions,-1),0);
+});
+
+test("HODL keeps the zero baseline, isolated marks and unavailable data distinct", () => {
+  const point = {snapshot_date:"2026-01-01",value:0};
+  assert.equal(dailySeries([],true),null);
+  assert.equal(dailySeries([{...point,value:null}],true),null);
+  const flat=dailySeries([point],true);
+  assert.equal(flat.base,50);
+  assert.deepEqual(flat.segments,[[{x:50,y:50}]]);
+  for(const value of [-32,32]){
+    const chart=dailySeries([{...point,value}],true);
+    assert.equal(chart.base,chart.y(0));
+    assert.equal(chart.y(value)<chart.base,value>0);
+  }
+});
+
+test("Treasury Map counts reserve once and groups only smaller positions", () => {
+  const assets = [5, 20, 15, 10, 12, 18].map((allocation_pct, i) => ({
+    asset_symbol: `A${i}`, allocation_pct, is_dry_powder: false
+  }));
+  const { count, segments } = spotAllocation([
+    ...assets, { asset_symbol:"USDT", is_dry_powder:true, allocation_pct:18 },
+    { asset_symbol:"UNKNOWN", allocation_pct:null }
+  ], 20);
+  assert.equal(count, 6);
+  assert.deepEqual(segments.map(s => [s.label, s.pct]), [
+    ["A1",20], ["A5",18], ["A2",15], ["A4",12], ["Other",15], ["Reserve",20]
+  ]);
+  assert.equal(segments.at(-1).start, 80);
+});
+
+test("Treasury Map handles empty, reserve-only and small allocations", () => {
+  assert.deepEqual(spotAllocation([], 0).segments, []);
+  assert.equal(spotAllocation([], 100).segments[0].length, 100);
+  const small = spotAllocation([{ asset_symbol:"BTC", allocation_pct:0.001 }], 99.999);
+  assert.ok(small.segments[0].length > 0);
+  assert.equal(small.count, 1);
+});
 const { vaultReserve } = load("vault-reserve");
 const { confirmedFill, transferMatches } = load("spot-receipts");
+const { selectionFor, panelUrl, splitBounds, readWorkspace } = load("workspace");
+
+test("desktop ledger history keeps one map subject and preserves the timestamp", () => {
+  const at = "2026-11-18T09:00:00+02:00";
+  const query = (order, asset) => new URL(panelUrl("/logs",readWorkspace(),order,asset,at),"https://localhost").searchParams;
+  assert.equal(query(null,null).get("at"),at);
+  assert.equal(query("1",null).has("at"),false);
+  assert.equal(query(null,"SOL").has("at"),false);
+});
+
+test("desktop navigation keeps the opposite panel and selected Bargain", () => {
+  const start = { left: "/treasury", right: "/chart" };
+  const ledger = new URL(panelUrl("/logs", start, "order + 5"), "http://localhost");
+  assert.equal(ledger.searchParams.get("bargain"), "order + 5");
+  assert.deepEqual(selectionFor(ledger.pathname, ledger.searchParams, readWorkspace()),
+    { left: "/treasury", right: "/logs" });
+  assert.deepEqual(selectionFor("/chart", new URLSearchParams("bargain=1"), readWorkspace()), start);
+  assert.deepEqual(selectionFor("/chart", new URLSearchParams("asset=SOL"), readWorkspace()), start);
+  assert.deepEqual(selectionFor("/dashboard", new URLSearchParams("right=/login"), start),
+    { left: "/dashboard", right: "/chart" });
+});
+
+test("workspace preferences are bounded and optional", () => {
+  const localStorage = {getItem: () => '{"split":999,"left":"external","right":"/logs"}'};
+  assert.deepEqual(load("workspace", {}, {localStorage}).readWorkspace(), {left:"/dashboard",right:"/logs",split:45});
+  assert.equal(readWorkspace().split, 45);
+  for (const width of [1352, 1392, 1872, 2512, 3392]) {
+    const { min, max } = splitBounds(width);
+    assert.ok(min <= 45 && max >= 55 && width * min / 100 >= 600 && width * (100-max) / 100 >= 600);
+  }
+});
+
+test("Office and Market Map share one socket until the final subscriber leaves", () => {
+  const sockets = [];
+  class Socket {
+    static OPEN = 1;
+    constructor() { sockets.push(this); }
+    close() { this.closed = true; }
+  }
+  const { subscribeStatus } = load("status-stream", {"./api": {buildWebSocketUrl: () => "ws://localhost/ws/status"}},
+    {WebSocket: Socket, window: {clearTimeout}});
+  const messages = [];
+  const first = subscribeStatus(() => {}, () => messages.push("office"));
+  const second = subscribeStatus(() => {}, () => messages.push("map"));
+  assert.equal(sockets.length, 1);
+  const send = () => sockets[0].onmessage({data: '{"type":"status","data":{}}'});
+  send();
+  first();
+  assert.ok(!sockets[0].closed);
+  send();
+  second();
+  assert.ok(sockets[0].closed);
+  send();
+  assert.deepEqual(messages, ["office", "map", "map"]);
+});
 const receipt = (step, status) => ({ command_id: step, action: step.replaceAll("-", "_"), status });
 
 function apiAt(pathname, status) {
@@ -169,7 +276,7 @@ test("lost POST replies are not retried and do not erase the other receipt", asy
     const unknown = client.reports.find(r => r.status === "unknown");
     assert.equal(unknown.action, receipt(lost).action);
     if (lost === "stop") assert.ok(client.reports.some(r => r.action === "close_position" && r.status === "completed"));
-    else assert.match(unknown.message, /didn't send the pause/);
+    else assert.match(unknown.message, /pause was not sent.*New entries may still be enabled/);
   }
 });
 

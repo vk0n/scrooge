@@ -55,6 +55,7 @@ def _decode_cursor(cursor: str | None) -> tuple[int, int] | None:
 
 def load_ledger(
     *, scope: str = "all", limit: int = 30, cursor: str | None = None, recover: bool = True,
+    search: str = "", tone: str = "",
 ) -> dict[str, Any]:
     before = _decode_cursor(cursor)
     if recover:
@@ -63,13 +64,14 @@ def load_ledger(
         scope=scope,
         limit=limit,
         before=before,
+        search=search, tone=tone,
     )
     return {
         "path": str(runtime_db_path()),
         "scope": scope,
         "entries": entries,
         "returned_entries": len(entries),
-        "total_entries": count_ledger_entries(scope=scope),
+        "total_entries": count_ledger_entries(scope=scope, search=search, tone=tone),
         "has_earlier": next_key is not None,
         "next_cursor": _encode_cursor(next_key),
         "warnings": [],

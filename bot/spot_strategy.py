@@ -9,7 +9,7 @@ from typing import Any
 from api.services.portfolio_service import create_strategy_spot_order_intent, load_portfolio_snapshot
 from bot.spot_execution import SpotOrderExecutor, SpotOrderValidationError
 from core.spot_execution_rules import absorb_sell_dust
-from core.spot_buyback import advance, DAY
+from core.spot_buyback import advance, DAY, record_goal
 from core.spot_ledger import append_treasury_event
 from core.spot_swing import calculate_swing_economics
 from core.runtime_db import (
@@ -800,7 +800,7 @@ class ProgressiveSpotSwingExecutor:
             state = previous
             initial = ref.get("initial_goal", self.config.close_profit_pct)
             if now < opened + 14*DAY:
-                state = previous or advance(None, opened, entry, initial, market, now, price)
+                state = previous or record_goal(None, advance(None, opened, entry, initial, market, now, price))
                 item["buyback"] = state
             else:
                 # Legacy positions without a checkpoint start observing now.
@@ -834,7 +834,7 @@ class ProgressiveSpotSwingExecutor:
                 if not reading or (reading["adjustment"] is None and (state or {}).get("phase") != "Armed"):
                     # A missed Arm would change every later decision. Retry this minute.
                     break
-                state = advance(state, opened, entry, initial, reading, ts, close)
+                state = record_goal(state, advance(state, opened, entry, initial, reading, ts, close))
             if state and state["as_of"] == end:
                 item.update(buyback=state, economics=economics, gap=gap)
             if state is not previous:
