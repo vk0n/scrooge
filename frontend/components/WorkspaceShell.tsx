@@ -25,6 +25,7 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
     query.addEventListener("change", update);
     return () => query.removeEventListener("change", update);
   }, []);
+  if (path === "/login") return <main className="login-shell">{children}</main>;
   const primary = PRIMARY_LINKS.some(link => link.href === path);
   const desktop = primary && wide === true;
   return (
