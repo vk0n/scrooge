@@ -163,7 +163,6 @@
   .treasury-cash-action-bar button { flex: 1 1 auto; }
   .treasury-policy-form, .treasury-custody-form, .treasury-custody-boundary-form { grid-template-columns: repeat(2, minmax(0,1fr)); }
   .treasury-spot-order-preview > div { flex-wrap: wrap; }
-  .status-strip { grid-template-columns: minmax(0, 1fr); }
   .status-chip { white-space: normal; }
   .status-chip-value { flex-wrap: wrap; }
   .kv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

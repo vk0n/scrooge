@@ -122,15 +122,13 @@
   }
   .decision { max-height:90dvh; overflow-y:auto; padding:14px; border-radius:14px; }
   .decision footer { position:sticky; bottom:-14px; padding:10px 0 14px; margin:0 0 -14px; background:var(--panel); }
-  .office-panel .status-strip { grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
+  .office-panel .status-strip { gap:6px; }
   .office-panel .status-chip {
     display:grid; gap:5px; padding:8px; align-content:center; justify-content:start; background:#141e2b;
     border:0; box-shadow:none; min-width:0; border-radius:8px; overflow-wrap:anywhere;
   }
-  .office-panel .status-chip:has(.vault-value) { order:-2; }
-  .office-panel .desk-pnl { order:-1; }
   .office-panel .status-strip:has(.desk-pnl) .status-chip:has(.status-chip-value) {
-    grid-column:1/-1; display:flex; align-items:center; gap:8px; padding:0 4px; background:none;
+    display:flex; align-items:center; gap:8px; padding:0 4px; background:none;
   }
   .office-panel .status-chip:is(.desk-pnl,:has(.vault-value)) > span:last-child {
     font-size:clamp(17px,5.1vw,23px); line-height:1.2; font-weight:bold;
@@ -306,8 +304,4 @@
   .app-shell:not(.desktop-shell) .market-map-workspace-fullscreen :is(ol,.bargain-caption) { display:none; }
   .app-shell:not(.desktop-shell) .market-map-workspace-fullscreen .market-map-header { padding:4px; }
   .app-shell:not(.desktop-shell) .market-map-workspace-fullscreen .market-map-utilities { display:flex; flex-wrap:wrap; }
-}
-@media (min-width:761px) and (max-width:960px) {
-  .office-panel .status-strip { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  .office-panel .status-chip:has(.status-chip-value) { grid-column:1/-1; }
 }

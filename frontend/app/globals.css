@@ -541,10 +541,16 @@ pre {
   transition: color 180ms ease;
 }
 
-.status-strip {
+.office-panel .status-strip {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.45rem;
+}
+
+.office-panel .status-chip:has(.vault-value) { order: -1; }
+.office-panel .status-strip:has(.desk-pnl) .status-chip:has(.status-chip-value) {
+  order: -2;
+  grid-column: 1 / -1;
 }
 
 .status-chip {
@@ -6288,10 +6294,6 @@ main.login-shell {
   .kv-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.48rem;
-  }
-
-  .status-strip {
-    grid-template-columns: 1fr;
   }
 
   .status-performance-head {

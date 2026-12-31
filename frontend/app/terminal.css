@@ -70,15 +70,13 @@ body.chart-fullscreen-active .desktop-shell .top-nav { z-index: auto; }
   background:var(--paper); border-color:var(--line); box-shadow:none;
 }
 .desktop-shell .trade-history-empty-sheet,.desktop-shell .position-summary-phrase { color:var(--muted); }
-.desktop-shell .status-strip { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.desktop-shell .status-strip { gap:8px; }
 .desktop-shell .status-chip {
   display:grid; align-content:center; justify-content:start; gap:6px; padding:12px;
   border:0; border-radius:8px; background:#141e2b; box-shadow:none;
 }
-.desktop-shell .status-chip:has(.vault-value) { order:-2; }
-.desktop-shell .desk-pnl { order:-1; }
-.desktop-shell .status-strip:has(.desk-pnl) .status-chip:nth-child(2) {
-  grid-column:1/-1; display:flex; justify-content:start; padding:0 6px; background:transparent;
+.desktop-shell .status-strip:has(.desk-pnl) .status-chip:has(.status-chip-value) {
+  display:flex; justify-content:start; padding:0 6px; background:transparent;
 }
 .desktop-shell .status-chip .vault-value,.desktop-shell .desk-pnl > span:last-child,
 .desktop-shell .treasury-summary-card-hero .treasury-total-value { font-size:clamp(23px,3.4cqw,32px); letter-spacing:-.035em; }

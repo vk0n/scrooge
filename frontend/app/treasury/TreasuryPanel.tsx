@@ -3689,7 +3689,6 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
                 <p>Close <b>{formatCurrency(summary.daily_market.btc_close)}</b></p>
                 <p>EMA50 <b>{formatCurrency(summary.daily_market.ema)}</b></p>
                 <p>Distance <b>{formatSignedPercent(summary.daily_market.distance)}</b></p>
-                <p>Effective <b>{utc(summary.daily_market.day*86400000)}</b></p>
               </section>}
               {Object.keys(summary.phases ?? {}).length>0 && <section><h4>Open Bargains <b>Committed</b></h4>
                 {Object.entries(summary.phases ?? {}).map(([name,p])=><p key={name}>{name} · {p.count}<b>{formatCurrency(p.committed)}</b></p>)}
