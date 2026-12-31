@@ -13,11 +13,11 @@
 .desktop-shell .nav-service-btn-enabled { color:var(--gold); }
 .desktop-shell .nav-service-icon { display:grid; place-items:center; }
 body.chart-fullscreen-active .desktop-shell .top-nav { z-index: auto; }
-.autopilot,.autopilot > button,.desk-tools,.sheet-state,.desk-risk,.section-links {
+.autopilot,.autopilot > button,.desk-tools,.sheet-state,.desk-risk {
   display: flex; align-items: center; gap: 12px; min-width: 0;
 }
 .autopilot { font-size: 13px; }
-.autopilot > button,.red-flags summary,.section-links button {
+.autopilot > button,.red-flags summary {
   font: inherit; color: var(--muted); background: transparent; cursor: pointer;
   border: 1px solid transparent; border-radius: 7px; padding: 8px 12px;
 }
@@ -37,14 +37,7 @@ body.chart-fullscreen-active .desktop-shell .top-nav { z-index: auto; }
   padding:16px; border:1px solid #715235; border-radius:12px; box-shadow:0 16px 40px #0009; background:#141b26;
 }
 .red-flags button { display:grid; gap:6px; padding:12px; margin-top:12px; text-align:left; line-height:1.45; width:100%; overflow-wrap:anywhere; }
-.desktop-shell .section-links {
-  position: sticky; top: 0; z-index: 9; background: #0e141ff7;
-  padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 13px;
-  gap: 4px; margin-top: -8px; flex-wrap: wrap;
-}
-.section-links button { padding: 6px 11px; font-weight: bold; }
-.section-links button:hover,.autopilot > button:hover { color: var(--gold); background: #1d2635; }
-.desktop-shell .workspace-view { scroll-padding-top: 55px; }
+.autopilot > button:hover { color: var(--gold); background: #1d2635; }
 .desktop-shell .workspace-view :is(.panel,.treasury-overview,.section-block,.position-accordion-body) { gap: 12px; }
 .desktop-shell .workspace-view > .panel:not(.chart-page-shell) { padding: 12px 16px 16px; }
 .desktop-shell .dialog-scrooge,body:has(.desktop-shell) .decision .dialog-scrooge {
@@ -66,7 +59,7 @@ body.chart-fullscreen-active .desktop-shell .top-nav { z-index: auto; }
 .desktop-shell :is(.kv-label,.status-chip-label,.treasury-summary-label,.trade-opened-meta,.treasury-swing-metrics small,.treasury-holding-lines > span > span:first-child) {
   color: var(--muted); font-size: 12px;
 }
-.desktop-shell :is(.trade-history-empty-sheet,.position-summary-phrase,.metric-card,.treasury-insight-card,.asset-intel,.trade-progress-card,.treasury-swing-row,.treasury-holding-card) {
+.desktop-shell :is(.trade-history-empty-sheet,.position-summary-phrase,.metric-card,.treasury-insight-card,.asset-intel,.trade-progress-card,.treasury-swing-row,.treasury-holding-card-neutral) {
   background:var(--paper); border-color:var(--line); box-shadow:none;
 }
 .desktop-shell .trade-history-empty-sheet,.desktop-shell .position-summary-phrase { color:var(--muted); }
@@ -80,7 +73,6 @@ body.chart-fullscreen-active .desktop-shell .top-nav { z-index: auto; }
 }
 .desktop-shell .status-chip .vault-value,.desktop-shell .desk-pnl > span:last-child,
 .desktop-shell .treasury-summary-card-hero .treasury-total-value { font-size:clamp(23px,3.4cqw,32px); letter-spacing:-.035em; }
-.desktop-shell .vault-detail { padding:10px; border-bottom:1px solid var(--line); }
 .map-tools > div { display:flex; flex-wrap:wrap; gap:4px; }
 .map-tools > div:first-child { margin-right:auto; }
 .desktop-shell .map-tools .market-map-tool[aria-pressed=true] { color:var(--gold); background:#382f20; border-color:#725a30; }

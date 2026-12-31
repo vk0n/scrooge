@@ -7,16 +7,8 @@
   --line:#293548;
   --paper:#101722;
   --muted:#adbbcd;
-  --section-bar-height:48px;
-  --jump:var(--section-bar-height);
+  --jump:0px;
   font-variant-numeric:tabular-nums;
-}
-.app-shell:not(.desktop-shell) .section-links {
-  display:flex; position:sticky; top:0; z-index:15; gap:2px; min-height:var(--section-bar-height);
-  background:#0d141f; border-bottom:1px solid var(--line); overflow-x:auto;
-}
-.app-shell:not(.desktop-shell) .section-links button {
-  color:var(--gold); flex:1; padding:5px; font-size:13px; white-space:nowrap;
 }
 .app-shell:not(.desktop-shell) .page-shell :is(.status-strip,.asset-intel,.status-performance-strip,.page-bottom-section,
   .treasury-role-divider,.treasury-visibility-grid,.treasury-mode-banner,.treasury-bargain-ledger,.treasury-overview,
@@ -101,8 +93,6 @@
   .app-shell:not(.desktop-shell) .nav-link {
     display:flex; align-items:center; min-height:40px; padding:6px 10px; border-radius:9px; font-size:14px;
   }
-  .app-shell:not(.desktop-shell) .section-links { position:static; min-height:42px; }
-  .app-shell:not(.desktop-shell) .section-links button { font-size:14px; }
   .app-shell:not(.desktop-shell) :is(.nav-link.active,.ledger-scope-button[aria-pressed=true],
     .market-map-timeframe[aria-pressed=true],.market-map-tool[aria-pressed=true],
     .status-performance-window-btn[aria-pressed=true],.treasury-ledger-filter button[aria-pressed=true]) {
@@ -125,7 +115,7 @@
     min-height:42px; min-width:0; font-size:16px;
   }
   .app-shell:not(.desktop-shell) :is(.position-accordion-featured,.trade-history-empty-sheet,.contract-scroll-toggle,
-    .asset-intel,.treasury-insight-card,.treasury-swing-row,.treasury-holding-card) {
+    .asset-intel,.treasury-insight-card,.treasury-swing-row,.treasury-holding-card-neutral) {
     background:var(--paper); border-color:var(--line); box-shadow:none;
   }
   .app-shell:not(.desktop-shell) .position-accordion-featured { padding:12px; border-color:#59492f; }
@@ -240,7 +230,6 @@
     color:#ffda8e; background:#302719; border-color:#846937;
   }
   .app-shell .page-shell { padding:8px; gap:9px; border-radius:11px; }
-  .app-shell .section-links { margin:-6px -3px 0; }
   .app-shell .section-block,.app-shell .treasury-overview { gap:9px; }
   .app-shell .dialog-scrooge { padding:8px 10px; font-size:14px; line-height:1.4; }
   .app-shell .dialog-scrooge a { color:#ffdc9a; }
@@ -358,12 +347,12 @@
   .treasury-swing-toggle .treasury-swing-status { grid-column:1/-1; grid-row:auto; }
   .treasury-bargain-ledger:has(.phase-filter) .treasury-swing-status-open { display:none; }
   .treasury-swing-details .treasury-swing-metrics :is(small,strong) { white-space:normal; overflow-wrap:anywhere; font-size:12px; }
-  .app-shell:not(.desktop-shell) .page-shell .treasury-swing-row { overflow:clip; scroll-margin-top:54px; }
+  .app-shell:not(.desktop-shell) .page-shell .treasury-swing-row { overflow:clip; }
   .treasury-page-shell .treasury-role-divider { display:grid; grid-template-columns:minmax(0,1fr) auto; }
   .treasury-role-divider a { grid-row:1; grid-column:2; color:var(--gold); }
   .app-shell:not(.desktop-shell) .treasury-role-divider .desk-search { width:100%; }
   .treasury-role-divider select { max-width:49vw; }
-  .treasury-page-shell .treasury-holding-card { background:#101722; box-shadow:none; }
+  .treasury-page-shell .treasury-holding-card-neutral { background:#101722; box-shadow:none; }
   .treasury-page-shell .treasury-holding-head { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
   .treasury-page-shell .treasury-rolling-change { margin-left:auto; }
   .treasury-page-shell .treasury-rolling-change::before { content:"24h "; font-size:11px; color:var(--muted); }
@@ -407,9 +396,6 @@
   .app-shell .bargain-map .map-tools,.app-shell .bargain-map .map-tools > div { gap:2px; }
   .app-shell .bargain-map .map-tools button { padding-inline:4px; font-size:clamp(11px,3vw,13px); }
   .app-shell .market-map-workspace-fullscreen .bargain-plot { min-height:160px; flex-basis:160px; }
-  .app-shell:not(.desktop-shell) .section-links button { font-size:clamp(11px,3.3vw,14px); padding-inline:3px; }
-  .app-shell:not(.desktop-shell) .section-links { scrollbar-width:none; }
-  .office-panel .position-accordion,.treasury-page-shell .treasury-swing-toggle,.contract-editor { scroll-margin-top:54px; }
   .app-shell .clause-sheet .contract-term { background:none; border:0; color:var(--gold); box-shadow:none; }
   .office-panel .trade-history-summary { gap:6px; padding:10px 7px; flex-wrap:wrap; }
   .office-panel .trade-history-pnl { min-width:0; }

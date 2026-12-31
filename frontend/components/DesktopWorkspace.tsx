@@ -11,12 +11,12 @@ import { Autopilot, Desk } from "./Desk";
 import type { StatusPayload } from "../app/dashboard/OfficePanel";
 import type { PortfolioPayload } from "../app/treasury/TreasuryPanel";
 
-const Office = dynamic(() => import("../app/dashboard/OfficePanel"));
-const Treasury = dynamic(() => import("../app/treasury/TreasuryPanel"));
+const Office = memo(dynamic(() => import("../app/dashboard/OfficePanel")));
+const Treasury = memo(dynamic(() => import("../app/treasury/TreasuryPanel")));
 const AssetMap = memo(dynamic(() => import("../app/treasury/TreasuryPanel").then(module => module.AssetMap)));
-const MarketMap = dynamic(() => import("../app/chart/MarketMapPanel"));
+const MarketMap = memo(dynamic(() => import("../app/chart/MarketMapPanel")));
 const BargainMap = memo(dynamic(() => import("../app/chart/BargainMap")));
-const Ledger = dynamic(() => import("../app/logs/LedgerPanel"));
+const Ledger = memo(dynamic(() => import("../app/logs/LedgerPanel")));
 
 // Mount on first visit. Keep each scroll container and its local form state alive.
 function View({ selected, active, preload = false, children }: { selected: boolean; active: boolean; preload?: boolean; children: ReactNode }) {

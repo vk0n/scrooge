@@ -10,32 +10,18 @@ import { vaultReserve } from "../lib/vault-reserve";
 export const Desk = createContext<{asset:string|null; bargain:string|null; map:boolean}|null>(null);
 export const useDesk = () => useContext(Desk);
 
-export function SectionLinks({items}: {items:[string,string, (()=>void)?][]}) {
-  return <nav className="section-links" aria-label="Jump to section">
-    {items.map(([name,selector,prepare])=><button type="button" key={name} onClick={event=>{
-      const view = event.currentTarget.closest(".workspace-view");
-      const root = view ?? event.currentTarget.closest(".page-shell");
-      prepare?.();
-      requestAnimationFrame(()=>{
-        const node = root?.querySelector<HTMLElement>(selector);
-        if (!node) return;
-        if (node instanceof HTMLDetailsElement) node.open = true;
-        if (view) view.scrollTop += node.getBoundingClientRect().top - view.getBoundingClientRect().top - 48;
-        else node.scrollIntoView({block:"start"});
-        if (!node.matches("button, input, a")) node.tabIndex = -1;
-        node.focus({preventScroll:true});
-      });
-    }}>{name}</button>)}
-  </nav>;
-}
-
 // The visible panel supplies the header. When hidden, refresh just the report,
 // without mounting editors, history or other per-panel subscriptions.
 export function useReport<T>(path:string, visible:boolean, current:T|null) {
   const [report,setReport] = useState<{data:T;at:number}>();
+  const lastReceived = useRef(0);
   const [failed,setFailed] = useState(false);
   useEffect(()=>{
-    if (current) { setReport({data:current,at:Date.now()}); setFailed(false); }
+    if (current) {
+      lastReceived.current = Date.now();
+      setReport({data:current,at:lastReceived.current});
+      setFailed(false);
+    }
   },[current]);
   useEffect(()=>{
     if (visible) return;
@@ -45,12 +31,16 @@ export function useReport<T>(path:string, visible:boolean, current:T|null) {
       try {
         const data = await fetchApi<T>(path,{signal:controller.signal});
         if (controller.signal.aborted) return;
-        setReport({data,at:Date.now()});
+        lastReceived.current = Date.now();
+        setReport({data,at:lastReceived.current});
         setFailed(false);
       } catch { if (!controller.signal.aborted) setFailed(true); }
       if (!controller.signal.aborted) timer = window.setTimeout(poll,60000);
     }
-    void poll();
+    // Switching panes should not fetch the same snapshot twice in a row.
+    const remaining = 60000 - (Date.now() - lastReceived.current);
+    if (remaining > 0) timer = window.setTimeout(poll, remaining);
+    else void poll();
     return ()=>{controller.abort(); window.clearTimeout(timer);};
   },[path,visible]);
   return {report,failed};

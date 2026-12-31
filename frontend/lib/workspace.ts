@@ -1,4 +1,5 @@
-export const DESKTOP = "(min-width: 1400px) and (min-height: 720px) and (orientation: landscape)";
+// Landscape tablets share the workspace. Keep short phone screens single-panel.
+export const DESKTOP = "(min-width: 960px) and (min-height: 540px) and (orientation: landscape)";
 export const STORAGE_KEY = "scrooge.workspace.v1";
 export const DEFAULT_SPLIT = 45;
 export type Side = "left" | "right";
@@ -35,6 +36,8 @@ export function panelUrl(path: string, selection: Selection, bargain: string | n
 }
 
 export function splitBounds(width: number) {
-  const min = Math.min(49, Math.max(25, Math.ceil(60000 / width)));
+  // Width excludes shell padding and the divider. Leave room to drag on tablets.
+  const minPane = width < 1352 ? 440 : 600;
+  const min = Math.min(49, Math.max(25, Math.ceil(minPane * 100 / width)));
   return { min, max: 100 - min };
 }

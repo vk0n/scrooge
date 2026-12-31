@@ -1,7 +1,8 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
-import { SectionLinks, useDesk } from "../../components/Desk";
+import { FormEvent, memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { formatDecimal } from "../../lib/decimal-format";
+import { useDesk } from "../../components/Desk";
 import { SpotPlot, plotAxis, useMapFullscreen } from "../chart/SpotPlot";
 
 import { Parchment } from "../../components/Parchment";
@@ -586,10 +587,7 @@ function formatNumber(value: number | null | undefined, maximumFractionDigits = 
   if (typeof value !== "number" || !Number.isFinite(value)) {
     return "Awaiting Price";
   }
-  return new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: 0,
-    maximumFractionDigits,
-  }).format(value);
+  return formatDecimal(value, 0, maximumFractionDigits);
 }
 
 function formatStackQuantity(value: number, assetSymbol: string): string {
@@ -599,10 +597,7 @@ function formatStackQuantity(value: number, assetSymbol: string): string {
   if (!Number.isFinite(value)) {
     return "Awaiting Price";
   }
-  return new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(value);
+  return formatDecimal(value, 2, 2);
 }
 
 function formatCurrency(value: number | null | undefined, maximumFractionDigits = 2): string {
@@ -879,10 +874,10 @@ function VaultTrend({ timeline }: {timeline:PortfolioTimelinePoint[]}) {
   const [hodl,setHodl] = useState(false);
   const [days,setDays] = useState(0);
   const id = useId();
-  const points = dailyWindow(timeline,days).map(p => ({
+  const points = useMemo(() => dailyWindow(timeline,days).map(p => ({
     snapshot_date:p.snapshot_date, value:hodl ? p.strategy_vs_hodl : p.total_value
-  }));
-  const series = dailySeries(points,hodl);
+  })), [timeline,days,hodl]);
+  const series = useMemo(() => dailySeries(points,hodl), [points,hodl]);
   const cursor = useChartCursor(series?.positions ?? []);
   const point = points[cursor.index];
   const money = hodl ? formatSignedCurrency : formatCurrency;
@@ -2440,7 +2435,9 @@ function PortfolioBargainLedger({
     const timer=window.setTimeout(()=>setSearch(query.trim()),300);
     return ()=>window.clearTimeout(timer);
   },[query]);
-  const requestNumber = useRef(0);
+  const active = usePanelActive();
+  const requestRef = useRef<AbortController | null>(null);
+  const offsetRef = useRef(0);
   const [filter, setFilter] = useState<AssetLedgerFilter>("open");
   const [sortBy, setSortBy] = useState<BargainLedgerSort>("pnl");
   const [sortDirection, setSortDirection] = useState<BargainLedgerDirection>("desc");
@@ -2448,25 +2445,42 @@ function PortfolioBargainLedger({
   const [error, setError] = useState<string | null>(null);
 
   const loadEntries = useCallback(async (offset: number): Promise<void> => {
-    const request = ++requestNumber.current;
+    requestRef.current?.abort();
+    const request = new AbortController();
+    requestRef.current = request;
+    offsetRef.current = offset;
     setLoading(true);
     setError(null);
     try {
       const payload = await fetchApi<BargainLedgerPayload>(
-        `/api/portfolio/bargains?phase=${phase}&filter=${encodeURIComponent(filter)}&sort=${encodeURIComponent(sortBy)}&direction=${encodeURIComponent(sortDirection)}&entry_offset=${offset}&search=${encodeURIComponent(search)}`
+        `/api/portfolio/bargains?phase=${phase}&filter=${encodeURIComponent(filter)}&sort=${encodeURIComponent(sortBy)}&direction=${encodeURIComponent(sortDirection)}&entry_offset=${offset}&search=${encodeURIComponent(search)}`,
+        {signal: request.signal}
       );
-      if (request === requestNumber.current) setLedger(payload);
+      if (request.signal.aborted) return;
+      if (offset > 0 && offset >= payload.entry_count) {
+        await loadEntries(Math.max(0, Math.floor((payload.entry_count - 1) / payload.entry_limit) * payload.entry_limit));
+        return;
+      }
+      offsetRef.current = payload.entry_offset;
+      setLedger(payload);
     } catch (loadError) {
-      if (request !== requestNumber.current) return;
+      if (request.signal.aborted) return;
       setError(loadError instanceof Error ? loadError.message : "Could not load the Bargains Ledger.");
     } finally {
-      if (request === requestNumber.current) setLoading(false);
+      if (!request.signal.aborted) setLoading(false);
     }
   }, [filter, phase, sortBy, sortDirection, search]);
 
   useEffect(() => {
-    void loadEntries(0);
-  }, [loadEntries, refreshKey]);
+    offsetRef.current = 0;
+    setLedger(null);
+  }, [loadEntries]);
+
+  useEffect(() => {
+    if (!active) return;
+    void loadEntries(offsetRef.current);
+    return () => requestRef.current?.abort();
+  }, [active, loadEntries, refreshKey]);
 
   function changeFilter(nextFilter: AssetLedgerFilter): void {
     if (nextFilter === filter) return;
@@ -2617,6 +2631,7 @@ function AssetLedger({
   onReload: () => Promise<void>;
 }): JSX.Element {
   const [ledger, setLedger] = useState<AssetLedgerPayload | null>(null);
+  const active = usePanelActive();
   const [filter, setFilter] = useState<AssetLedgerFilter>(holding.is_dry_powder ? "all" : "open");
   const [sortBy, setSortBy] = useState<BargainLedgerSort>("date");
   const [sortDirection, setSortDirection] = useState<BargainLedgerDirection>("desc");
@@ -2661,10 +2676,10 @@ function AssetLedger({
   }, [filter, holding.asset_symbol, holding.quote_symbol, sortBy, sortDirection]);
 
   useEffect(() => {
-    if (!expanded) return;
+    if (!active || !expanded) return;
     void loadEntries(offsetRef.current);
     return () => requestRef.current?.abort();
-  }, [expanded, loadEntries, refreshKey]);
+  }, [active, expanded, loadEntries, refreshKey]);
 
   function resetLedgerPage(): void {
     requestRef.current?.abort();
@@ -2740,7 +2755,7 @@ function AssetLedger({
           <span>{cashReserve ? "Cash Activity" : "Activity"}</span>
           <span>
             {filter === "open"
-              ? `${ledger?.entry_count ?? holding.open_bargain_count} open`
+              ? `${ledger?.entry_count ?? holding.open_bargain_count ?? "—"} open`
               : ledger
               ? `${count} ${count === 1 ? "entry" : "entries"}`
               : holding.is_dry_powder ? "History" : "Activity"}
@@ -3274,6 +3289,11 @@ function HoldingCard({
   );
 }
 
+const AssetCard = memo(HoldingCard);
+const ReserveCard = memo(UsdtReserveCard);
+const VaultTimeline = memo(VaultTrend);
+const BargainTimeline = memo(BargainTrend);
+
 export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
   showingAsset?: boolean; onPortfolio?: (portfolio: PortfolioPayload) => void;
 }): JSX.Element {
@@ -3283,6 +3303,13 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
   const [order,setOrder]=useState<"market_value"|"total_gain"|"open_bargain_count"|"target_delta_pct">("market_value");
   const { ask, dialog } = useConfirmation();
   const [portfolio, setPortfolio] = useState<PortfolioPayload | null>(null);
+  const refreshRequest = useRef<AbortController | null>(null);
+  const updatePortfolio = useCallback<HoldingCardProps["onPortfolioUpdated"]>((response) => {
+    refreshRequest.current?.abort();
+    refreshRequest.current = null;
+    setLoading(false);
+    setPortfolio(mergePortfolioPayload(response.portfolio, response.warnings));
+  }, []);
   useEffect(() => { if (portfolio) onPortfolio?.(portfolio); }, [portfolio, onPortfolio]);
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
@@ -3293,16 +3320,15 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
   const [buyAssetSymbol, setBuyAssetSymbol] = useState<string>("");
   const [bargainsExpanded, setBargainsExpanded] = useState<boolean>(false);
   const [reserveFocusRequest, setReserveFocusRequest] = useState<number>(0);
-  const refreshInFlight = useRef<boolean>(false);
   const initialLoadSettled = useRef<boolean>(false);
   const hasConfirmedData = useRef(false);
   const backgroundFailureCount = useRef<number>(0);
 
   const loadPortfolio = useCallback(async (background = false): Promise<void> => {
-    if (refreshInFlight.current) {
-      return;
-    }
-    refreshInFlight.current = true;
+    if (background && refreshRequest.current) return;
+    refreshRequest.current?.abort();
+    const request = new AbortController();
+    refreshRequest.current = request;
     if (!background) {
       setLoading(true);
     }
@@ -3314,18 +3340,21 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
     try {
       for (let attempt = 0; ; attempt += 1) {
         try {
-          const payload = await fetchApi<PortfolioPayload>("/api/portfolio");
+          const payload = await fetchApi<PortfolioPayload>("/api/portfolio", {signal: request.signal});
+          if (request.signal.aborted) return;
           hasConfirmedData.current = true;
           setPortfolio(payload);
           backgroundFailureCount.current = 0;
           setError(null);
           break;
         } catch (loadError) {
+          if (request.signal.aborted) return;
           const retryDelay = retryDelays[attempt];
           if (retryDelay === undefined || !isRetryablePortfolioLoad(loadError)) {
             throw loadError;
           }
           await waitForRetry(retryDelay);
+          if (request.signal.aborted) return;
         }
       }
     } catch (loadError) {
@@ -3340,11 +3369,9 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
         setError(portfolioLoadErrorMessage(loadError));
       }
     } finally {
-      if (!background) {
+      if (!request.signal.aborted) {
         initialLoadSettled.current = true;
-      }
-      refreshInFlight.current = false;
-      if (!background) {
+        refreshRequest.current = null;
         setLoading(false);
       }
     }
@@ -3356,7 +3383,11 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
     const refreshTimer = window.setInterval(() => {
       void loadPortfolio(true);
     }, TREASURY_REFRESH_MS);
-    return () => window.clearInterval(refreshTimer);
+    return () => {
+      window.clearInterval(refreshTimer);
+      refreshRequest.current?.abort();
+      refreshRequest.current = null;
+    };
   }, [active, loadPortfolio]);
 
   async function submitTransaction(event: FormEvent<HTMLFormElement>): Promise<void> {
@@ -3381,7 +3412,7 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
           custody_location: form.custody_location,
         },
       });
-      setPortfolio(mergePortfolioPayload(response.portfolio, response.warnings));
+      updatePortfolio(response);
       setForm(EMPTY_INTAKE_FORM);
       setFormExpanded(false);
     } catch (saveError) {
@@ -3454,11 +3485,6 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
     <>
       <section className="panel page-shell treasury-page-shell">
         {dialog}
-        {desk && <SectionLinks items={[
-          ["Overview",".treasury-mode-banner, .treasury-overview"],["Holdings",".treasury-role-divider"],
-          ["Bargains","#treasury-bargain-ledger",()=>setBargainsExpanded(true)],
-          ["Timeline",".treasury-timeline-card"],["Rules",".page-bottom-section"]
-        ]}/>}
         {reserveIssues ? (
           <p className="dialog-scrooge dialog-scrooge-warning treasury-mode-banner" role="alert">
             {reserveIssues} {reserveHolding ? (
@@ -3673,11 +3699,6 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
             </button>
           </div>
 
-          {desk && <div className="desk-risk vault-detail">
-            <span>vs HODL <b>{formatSignedCurrency(summary.strategy_vs_hodl??null)}</b></span>
-            <span>Available <b>{formatCurrency(summary.vault_reserve_available)}</b></span>
-            <span>Committed <b>{formatCurrency(summary.vault_reserve_committed)}</b></span>
-          </div>}
           {(summary.daily_market || Object.keys(summary.phases ?? {}).length>0) && <details className="asset-intel">
             <summary><strong>Market Intelligence</strong>
               <span className="intel-verdict">BTC trend · {trend(summary.daily_market?.directions[0] ?? null)} · Recovery gap {formatPercent(summary.recovery_pct ?? null)}</span>
@@ -3745,8 +3766,8 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
                 <small>UTC</small>
               </header>
               <div className="treasury-timeline-grid">
-                <VaultTrend timeline={timeline} />
-                <BargainTrend flow={portfolio?.bargain_flow} />
+                <VaultTimeline timeline={timeline} />
+                <BargainTimeline flow={portfolio?.bargain_flow} />
               </div>
             </article>
           </div>
@@ -3934,7 +3955,7 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
           ) : (
             <div className="treasury-holdings-grid treasury-holdings-list">
               {displayedHoldings.map((holding) => {
-                const Card = holding === reserveHolding ? UsdtReserveCard : HoldingCard;
+                const Card = holding === reserveHolding ? ReserveCard : AssetCard;
                 return (
                   <div key={`${holding.asset_symbol}-${holding.quote_symbol}`} hidden={!matches(holding.asset_symbol)} style={{display:matches(holding.asset_symbol)?"contents":"none"}}>
                   <Card
@@ -3942,9 +3963,7 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
                     exchange={exchange}
                     summary={summary!}
                     focusRequest={reserveFocusRequest}
-                    onPortfolioUpdated={(response) => {
-                      setPortfolio(mergePortfolioPayload(response.portfolio, response.warnings));
-                    }}
+                    onPortfolioUpdated={updatePortfolio}
                     onReload={loadPortfolio}
                   />
                   </div>

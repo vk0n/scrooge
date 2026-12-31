@@ -83,6 +83,7 @@ export default function LedgerPanel(): JSX.Element {
   const [wsConnected, setWsConnected] = useState<boolean>(false);
   const [cursorHistory, setCursorHistory] = useState<Array<string | null>>([null]);
   const [pageIndex, setPageIndex] = useState<number>(0);
+  const displayedPage = useRef(0);
   const logBoxRef = useRef<HTMLDivElement | null>(null);
   const pendingScrollTargetRef = useRef<"top" | "bottom" | null>(null);
   const liveUpdatesRef = useRef(0);
@@ -91,6 +92,7 @@ export default function LedgerPanel(): JSX.Element {
   firstId.current=data?.entries[0]?.entry_id;
   function resetPages() {
     setPageIndex(0);
+    displayedPage.current = 0;
     setCursorHistory([null]);
     setNewer(null);
     setData(null);
@@ -102,11 +104,11 @@ export default function LedgerPanel(): JSX.Element {
     return ()=>window.clearTimeout(timer);
   },[query,search]);
   const show = useCallback((payload:LedgerPayload)=>{
-    if (desktop && !currentCursor && (logBoxRef.current?.scrollTop??0)>40 && firstId.current &&
+    if (desktop && !currentCursor && !pendingScrollTargetRef.current && (logBoxRef.current?.scrollTop??0)>40 && firstId.current &&
       payload.entries[0]?.entry_id!==firstId.current) {
       setNewer(payload);
-    } else {setNewer(null);setData(payload);}
-  },[desktop,currentCursor]);
+    } else {setNewer(null);setData(payload);displayedPage.current = pageIndex;}
+  },[desktop,currentCursor,pageIndex]);
 
   const loadLedger = useCallback(async (cursor: string | null, signal: AbortSignal, silent = false): Promise<void> => {
     if (!silent) setLoading(true);
@@ -122,7 +124,11 @@ export default function LedgerPanel(): JSX.Element {
       show(payload);
       setError(null);
     } catch (err) {
-      if (!superseded()) setError(err instanceof Error ? err.message : "Failed to load the Ledger");
+      if (!superseded()) {
+        setError(err instanceof Error ? err.message : "Failed to load the Ledger");
+        pendingScrollTargetRef.current = null;
+        setPageIndex(displayedPage.current);
+      }
     } finally {
       if (!silent && !superseded()) setLoading(false);
     }
@@ -248,7 +254,7 @@ export default function LedgerPanel(): JSX.Element {
         </select>
         {desk.asset && <button type="button" onClick={()=>setQuery(desk.asset!)}>{desk.asset}</button>}
         <small>{DISPLAY_TIMEZONE}</small>
-        {newer && <button type="button" onClick={()=>{pendingScrollTargetRef.current="top";setData(newer);setNewer(null);}}>↑ New entries</button>}
+        {newer && !loading && !pageIndex && <button type="button" onClick={()=>{pendingScrollTargetRef.current="top";setData(newer);setNewer(null);}}>↑ New entries</button>}
       </div>}
       {data?.warnings?.length ? (
         <ul className="warning-list">
@@ -304,7 +310,7 @@ export default function LedgerPanel(): JSX.Element {
                   pendingScrollTargetRef.current = "bottom";
                   setPageIndex((current) => Math.max(0, current - 1));
                 }}
-                disabled={!hasNewerEntries}
+                disabled={loading || !hasNewerEntries}
               >
                 Later
               </button>
@@ -312,6 +318,7 @@ export default function LedgerPanel(): JSX.Element {
                 <button
                   type="button"
                   className="dialog-user-btn trade-history-nav-button logs-history-nav-button logs-history-nav-button-latest"
+                  disabled={loading}
                   onClick={() => {
                     pendingScrollTargetRef.current = "top";
                     setPageIndex(0);
@@ -321,8 +328,8 @@ export default function LedgerPanel(): JSX.Element {
                 </button>
               ) : <span className="logs-history-center-spacer" aria-hidden="true" />}
               <span className="logs-history-indicator">
-                Showing {pageIndex * LEDGER_PAGE_SIZE + 1}-
-                {pageIndex * LEDGER_PAGE_SIZE + data.returned_entries} of {data.total_entries}
+                Showing {displayedPage.current * LEDGER_PAGE_SIZE + 1}-
+                {displayedPage.current * LEDGER_PAGE_SIZE + data.returned_entries} of {data.total_entries}
               </span>
               <button
                 type="button"
@@ -333,7 +340,7 @@ export default function LedgerPanel(): JSX.Element {
                   setCursorHistory((current) => [...current.slice(0, pageIndex + 1), data.next_cursor]);
                   setPageIndex((current) => current + 1);
                 }}
-                disabled={!hasOlderEntries}
+                disabled={loading || !hasOlderEntries}
               >
                 Earlier
               </button>

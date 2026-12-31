@@ -132,6 +132,21 @@
 .workspace-divider:is(:hover, :focus-visible, :active)::before { background: var(--gold); }
 .workspace:has(.workspace-divider:active) { user-select: none; }
 
+@media (max-width: 1399px), (max-height: 719px) {
+  .desktop-shell { padding: 6px 8px 8px; gap: 6px; }
+  .desktop-shell .top-nav { padding: 4px 10px; }
+  .desktop-shell .nav-brand-suffix { display: none; }
+  .desktop-shell .nav-actions, .desktop-shell .autopilot { gap: 6px; }
+  .desktop-shell .autopilot > button { gap: 5px; padding: 6px 8px; min-height: 40px; }
+  .desktop-shell .autopilot > button small { white-space: nowrap; }
+  .desktop-shell .workspace-tabs a { min-height: 42px; }
+}
+
+@media (pointer: coarse) {
+  .workspace-divider { position: relative; }
+  .workspace-divider::after { content: ""; position: absolute; inset: 0 -4px; }
+}
+
 @container view (max-width: 1080px) {
   .treasury-page-shell .treasury-holdings-grid,
   .treasury-page-shell .treasury-holdings-grid .treasury-holding-card,
@@ -152,7 +167,14 @@
     grid-column: 2;
     grid-row: 1 / 3;
   }
-  .treasury-holding-lines > span { border-left: 0; border-top: 1px solid var(--border); padding: 0.4rem 0 0; }
+  .treasury-holding-lines > span {
+    grid-template-columns: minmax(0, 1fr);
+    border-left: 0;
+    border-top: 1px solid var(--border);
+    padding: 0.4rem 0 0;
+  }
+  .treasury-holding-lines :is(span, strong) { white-space: normal; overflow-wrap: anywhere; }
+  .treasury-holding-lines .treasury-open-bargains-summary { flex-wrap: wrap; }
   .treasury-summary-grid, .treasury-form, .treasury-policy-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .treasury-visibility-grid, .treasury-binance-intake { grid-template-columns: minmax(0, 1fr); }
   .treasury-form-wide, .treasury-submit-btn { grid-column: 1 / -1; }
@@ -184,4 +206,27 @@
   .market-map-viewport-tools { gap: 0.25rem; }
   .treasury-swing-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .treasury-swing-toggle { grid-template-columns: minmax(0, 1fr) auto auto; }
+}
+
+@container view (max-width: 600px) {
+  .desktop-shell .workspace-view > .panel:not(.chart-page-shell) { padding: 10px; }
+  .treasury-summary-breakdown > span, .treasury-summary-bargains-total-row,
+  .treasury-summary-card-footer { flex-wrap: wrap; gap: 2px 6px; }
+  .treasury-swing-summary span { white-space: normal; overflow-wrap: anywhere; }
+  .treasury-bargain-ledger .phase-filter { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); }
+  .treasury-bargain-ledger .phase-filter button { min-width: 0; padding-inline: 2px; white-space: normal; }
+  .phase-count { display: block; }
+  .trade-history-toolbar, .logs-history-toolbar {
+    grid-template-columns: repeat(3, minmax(0,1fr));
+    grid-template-areas: "indicator indicator indicator" "later latest earlier";
+    gap: 6px;
+  }
+  .logs-history-indicator { grid-area: indicator; }
+  .logs-history-nav-button-later { grid-area: later; }
+  .logs-history-nav-button-earlier { grid-area: earlier; }
+  .logs-history-nav-button-latest { grid-area: latest; }
+  .logs-history-center-spacer { display: none; }
+  .desktop-shell :is(.trade-history-nav-button,.trade-history-latest-button) {
+    min-width: 0; width: 100%; padding-inline: 4px;
+  }
 }

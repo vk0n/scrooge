@@ -7262,33 +7262,33 @@ main.login-shell {
 
 /* Keep document scrolling available for native mobile pull-to-refresh. */
 @media (max-width: 960px) {
-  body.logs-page-active {
+  body.logs-page-active:where(:not(:has(.desktop-shell))) {
     overflow: auto;
     padding-bottom: calc(5.35rem + env(safe-area-inset-bottom, 0px));
   }
 
-  body.logs-page-active main.app-shell {
+  body.logs-page-active main.app-shell:not(.desktop-shell) {
     overflow: visible;
   }
 
-  body.logs-page-active .logs-page-panel {
+  body.logs-page-active .app-shell:not(.desktop-shell) .logs-page-panel {
     min-height: 0;
     overflow: visible;
   }
 }
 
 @media (max-width: 960px) and (max-height: 560px) and (orientation: landscape) {
-  body.logs-page-active main.app-shell {
+  body.logs-page-active main.app-shell:not(.desktop-shell) {
     height: auto;
     min-height: 100dvh;
   }
 
-  body.logs-page-active .logs-page-panel {
+  body.logs-page-active .app-shell:not(.desktop-shell) .logs-page-panel {
     height: auto;
     min-height: auto;
   }
 
-  body.logs-page-active .logs-page-panel .log-box {
+  body.logs-page-active .app-shell:not(.desktop-shell) .logs-page-panel .log-box {
     flex: none;
     height: auto;
     max-height: min(58vh, 22rem);

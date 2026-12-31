@@ -1,9 +1,12 @@
+import io
+import json
 import os
 import sqlite3
 import sys
 import tempfile
 import time
 import unittest
+import urllib.parse
 from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -29,6 +32,69 @@ from core.spot_progression import ProgressiveSwingConfig, initialize_sell_campai
 from core.spot_signal import SpotSignalConfig
 
 
+class PortfolioPriceTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(portfolio_service._PRICE_CACHE, clear=True))
+        self.enterContext(patch.object(portfolio_service, "PRICE_ENDPOINTS", [portfolio_service.SPOT_TICKER]))
+        self.enterContext(patch.object(portfolio_service, "PRICE_CACHE_SECONDS", 30))
+        self.state = self.enterContext(patch.object(portfolio_service, "load_runtime_state_snapshot", return_value={}))
+        self.request = self.enterContext(patch.object(portfolio_service.urllib.request, "urlopen"))
+
+    def test_batch_skips_stables_state_and_cached_prices(self):
+        self.state.return_value = {"symbol": "BTCUSDT", "last_price": 50000, "last_price_updated_at": "now"}
+        portfolio_service._PRICE_CACHE["ETHUSDT"] = (time.monotonic(), 2000, "cached")
+        pairs = [(a, "USDT") for a in ("BTC", "USDT", "ETH", "XRP", "ATOM", "XRP")]
+        self.request.return_value = io.BytesIO(b'[{"symbol":"ATOMUSDT","price":"7"},{"symbol":"XRPUSDT","price":"2"}]')
+        prices = portfolio_service._fetch_market_prices(pairs)
+        self.state.assert_called_once()
+        self.assertEqual([result[0] for result in prices.values()], [50000, 1, 2000, 2, 7])
+        self.assertEqual(prices[pairs[2]][2], "cached")
+        query = urllib.parse.urlsplit(self.request.call_args.args[0]).query
+        self.assertEqual(json.loads(urllib.parse.parse_qs(query)["symbols"][0]), ["XRPUSDT", "ATOMUSDT"])
+        portfolio_service._fetch_market_prices(pairs)
+        self.request.assert_called_once()
+
+    def test_partial_batch_retries_only_unresolved_symbols(self):
+        self.request.side_effect = [
+            io.BytesIO(b'[{"symbol":"XRPUSDT","price":"2"},{"symbol":"BTCUSDT","price":"0"},'
+                       b'{"symbol":"FOREIGN","price":"400"}]'),
+            io.BytesIO(b'{"symbol":"BTCUSDT","price":"50000"}'),
+        ]
+        prices = portfolio_service._fetch_market_prices([("XRP","USDT"),("BTC","USDT")])
+        self.assertEqual(prices["BTC","USDT"][0], 50000)
+        self.assertNotIn("FOREIGN", portfolio_service._PRICE_CACHE)
+        self.assertTrue(self.request.call_args.args[0].endswith("?symbol=BTCUSDT"))
+
+    def test_failed_batch_preserves_missing_quotes_and_custom_endpoint_order(self):
+        pairs = [("XRP","USDT"),("ATOM","USDT")]
+        self.request.side_effect = OSError("offline")
+        prices = portfolio_service._fetch_market_prices(pairs)
+        self.assertEqual(self.request.call_count, 3)
+        for price, warning, at in prices.values():
+            self.assertIsNone(price)
+            self.assertIn("offline", warning)
+            self.assertIsNone(at)
+        self.request.reset_mock()
+        with patch.object(portfolio_service,"PRICE_ENDPOINTS",["https://example.invalid/ticker"]):
+            portfolio_service._fetch_market_prices(pairs)
+        self.assertEqual(self.request.call_count, 2)
+        self.assertTrue(all("?symbol=" in call.args[0] for call in self.request.call_args_list))
+
+    def test_timeline_boundaries_match_direct_count(self):
+        swings = [{"opened_at_ms": start, "closed_at_ms": end}
+                  for start,end in [(1,7),(1,None),(8,8),(12,10),(13,None)]]
+        times = [13,0,1,7,8,9,12,11]
+        points = [{"snapshot_date":"unknown","captured_at_ms":ts} for ts in times]
+        results = portfolio_service._attach_bargain_timeline_counts(points, swings, now_ms=12)
+        for row, ts in zip(results, times):
+            cutoff = min(ts or 12, 12)
+            visible = [s for s in swings if s["opened_at_ms"] <= cutoff]
+            closed = sum(s["closed_at_ms"] is not None and s["closed_at_ms"] <= cutoff for s in visible)
+            self.assertEqual(row["total_bargain_count"], len(visible))
+            self.assertEqual(row["closed_bargain_count"], closed)
+            self.assertEqual(row["open_bargain_count"], len(visible)-closed)
+
+
 class PortfolioPhaseOneTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -42,6 +108,7 @@ class PortfolioPhaseOneTests(unittest.TestCase):
         )
         self.env.start()
         self.addCleanup(self.env.stop)
+        self.enterContext(patch.object(portfolio_service, "PRICE_ENDPOINTS", []))
         self.prices = patch.object(
             portfolio_service,
             "_fetch_market_price",

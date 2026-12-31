@@ -21,6 +21,16 @@ const { spotAllocation } = load("spot_allocation");
 const { dailyWindow, dailySeries, nearestPosition } = load("spot_timeline");
 const { computeTradeProgress } = load("trade-progress");
 
+test("reusing decimal formats preserves precision across panels and new prices", () => {
+  const { formatDecimal } = load("decimal-format");
+  for (const [min,max] of [[0,2],[2,2],[0,8],[2,6],[0,2]]) {
+    const reference = new Intl.NumberFormat("en-US", { minimumFractionDigits:min, maximumFractionDigits:max });
+    for (const value of [0,1.2,-0.00000123,123456.78912345]) {
+      assert.equal(formatDecimal(value,min,max),reference.format(value));
+    }
+  }
+});
+
 test("The bell silences only the system sound after successful foreground playback", async () => {
   const handlers = {};
   const alerts = [];
@@ -175,6 +185,11 @@ test("workspace preferences are bounded and optional", () => {
   const localStorage = {getItem: () => '{"split":999,"left":"external","right":"/logs"}'};
   assert.deepEqual(load("workspace", {}, {localStorage}).readWorkspace(), {left:"/dashboard",right:"/logs",split:45});
   assert.equal(readWorkspace().split, 45);
+  for (const width of [928, 992, 1068, 1148, 1248, 1334]) {
+    const { min, max } = splitBounds(width);
+    assert.ok(min < max && min + max === 100);
+    assert.ok(width * min / 100 >= 440);
+  }
   for (const width of [1352, 1392, 1872, 2512, 3392]) {
     const { min, max } = splitBounds(width);
     assert.ok(min <= 45 && max >= 55 && width * min / 100 >= 600 && width * (100-max) / 100 >= 600);

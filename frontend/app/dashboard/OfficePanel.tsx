@@ -1,13 +1,14 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import Link from "next/link";
 import { TradeProgress } from "./TradeProgress";
 import { computeTradeProgress } from "../../lib/trade-progress";
 import { sendInstruction, type CommandStatus, type ControlAction, type ControlEndpoint } from "../../lib/futures-instructions";
 import { usePanelActive } from "../../components/WorkspaceShell";
-import { SectionLinks, useDesk } from "../../components/Desk";
+import { useDesk } from "../../components/Desk";
+import { formatDecimal } from "../../lib/decimal-format";
 import { useConfirmation, type Decision } from "../../components/Confirmation";
 import { fetchApi } from "../../lib/api";
 import { subscribeStatus } from "../../lib/status-stream";
@@ -203,10 +204,7 @@ function formatNumberValue(
   if (typeof value !== "number" || !Number.isFinite(value)) {
     return "N/A";
   }
-  return new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: options.minimumFractionDigits ?? 0,
-    maximumFractionDigits: options.maximumFractionDigits ?? 2
-  }).format(value);
+  return formatDecimal(value, options.minimumFractionDigits ?? 0, options.maximumFractionDigits ?? 2);
 }
 
 function displayValue(value: unknown): string {
@@ -861,6 +859,20 @@ function officeGreeting(data: StatusPayload): string {
   return data.bot_status ? `I'm watching ${symbol} for an opportunity.` : "Here's my latest report.";
 }
 
+function pollHistory(load: (signal: AbortSignal, silent: boolean) => Promise<void>) {
+  const controller = new AbortController();
+  let timer: number | undefined;
+  async function refresh(silent: boolean) {
+    await load(controller.signal, silent);
+    if (!controller.signal.aborted) timer = window.setTimeout(() => void refresh(true), POLL_MS);
+  }
+  void refresh(false);
+  return () => {
+    controller.abort();
+    window.clearTimeout(timer);
+  };
+}
+
 export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)=>void}): JSX.Element {
   const desk = useDesk();
   const [manage,setManage] = useState(false);
@@ -892,18 +904,24 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
   const [performanceSummaryError, setPerformanceSummaryError] = useState<string | null>(null);
   const [performanceSummaryLoading, setPerformanceSummaryLoading] = useState<boolean>(true);
 
+  const statusRequest = useRef<AbortController | null>(null);
   async function loadStatus(silent = false): Promise<void> {
+    statusRequest.current?.abort();
+    const request = new AbortController();
+    statusRequest.current = request;
     if (!silent) {
       setLoading(true);
     }
     try {
-      const payload = await fetchApi<StatusPayload>("/api/status");
+      const payload = await fetchApi<StatusPayload>("/api/status", {signal: request.signal});
+      if (request.signal.aborted) return;
       setData(payload);
       setError(null);
     } catch {
-      setError("I couldn't refresh the Office.");
+      if (!request.signal.aborted) setError("I couldn't refresh the Office.");
     } finally {
-      if (!silent) {
+      if (!request.signal.aborted) {
+        statusRequest.current = null;
         setLoading(false);
       }
     }
@@ -912,6 +930,7 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
   async function loadTradeHistory(
     windowKey: PerformanceWindowKey,
     page: number,
+    signal: AbortSignal,
     silent = false
   ): Promise<void> {
     if (!silent) {
@@ -926,35 +945,37 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
       searchParams.set("lookback_days", String(selectedWindow.lookbackDays));
     }
     try {
-      const payload = await fetchApi<TradeHistoryResponse>(`/api/history/trades?${searchParams.toString()}`);
+      const payload = await fetchApi<TradeHistoryResponse>(`/api/history/trades?${searchParams.toString()}`, {signal});
+      if (signal.aborted) return;
       setTradeHistory(payload.trades);
       setTradeHistoryTotal(payload.total_trades);
       setTradeHistoryPageCount(payload.total_pages);
       setTradeHistoryPage(payload.page);
       setTradeHistoryError(null);
     } catch {
-      setTradeHistoryError("I couldn't retrieve my trade history.");
+      if (!signal.aborted) setTradeHistoryError("I couldn't retrieve my trade history.");
     } finally {
-      if (!silent) {
+      if (!silent && !signal.aborted) {
         setTradeHistoryLoading(false);
       }
     }
   }
 
-  async function loadPerformanceSummary(windowKey: PerformanceWindowKey, silent = false): Promise<void> {
+  async function loadPerformanceSummary(windowKey: PerformanceWindowKey, signal: AbortSignal, silent = false): Promise<void> {
     if (!silent) {
       setPerformanceSummaryLoading(true);
     }
     const selectedWindow = PERFORMANCE_WINDOWS.find((windowOption) => windowOption.key === windowKey) ?? PERFORMANCE_WINDOWS[0];
     const query = selectedWindow.lookbackDays === null ? "" : `?lookback_days=${selectedWindow.lookbackDays}`;
     try {
-      const payload = await fetchApi<TradePerformanceSummaryResponse>(`/api/history/summary${query}`);
+      const payload = await fetchApi<TradePerformanceSummaryResponse>(`/api/history/summary${query}`, {signal});
+      if (signal.aborted) return;
       setPerformanceSummary(payload);
       setPerformanceSummaryError(null);
     } catch (err) {
-      setPerformanceSummaryError(err instanceof Error ? err.message : "Failed to load performance");
+      if (!signal.aborted) setPerformanceSummaryError(err instanceof Error ? err.message : "Failed to load performance");
     } finally {
-      if (!silent) {
+      if (!silent && !signal.aborted) {
         setPerformanceSummaryLoading(false);
       }
     }
@@ -1074,6 +1095,7 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
       setWsConnected(online);
       setWsFallbackActive(!online);
     }, status => {
+      statusRequest.current?.abort();
       setData(status);
       setError(null);
       setLoading(false);
@@ -1082,34 +1104,22 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
 
   useEffect(() => {
     if (!active) return;
-    void loadTradeHistory(performanceWindow, tradeHistoryPage, false);
-    const intervalId = window.setInterval(() => {
-      void loadTradeHistory(performanceWindow, tradeHistoryPage, true);
-    }, POLL_MS);
-
-    return () => {
-      window.clearInterval(intervalId);
-    };
+    return pollHistory((signal, silent) => loadTradeHistory(performanceWindow, tradeHistoryPage, signal, silent));
   }, [active, performanceWindow, tradeHistoryPage]);
 
   useEffect(() => {
     if (!active) return;
-    void loadPerformanceSummary(performanceWindow, false);
-    const intervalId = window.setInterval(() => {
-      void loadPerformanceSummary(performanceWindow, true);
-    }, POLL_MS);
-
-    return () => {
-      window.clearInterval(intervalId);
-    };
+    return pollHistory((signal, silent) => loadPerformanceSummary(performanceWindow, signal, silent));
   }, [active, performanceWindow]);
 
   useEffect(() => {
     if (!active) return;
     void loadStatus(false);
-    if (wsConnected) {
-      return () => undefined;
-    }
+    return () => statusRequest.current?.abort();
+  }, [active]);
+
+  useEffect(() => {
+    if (!active || wsConnected) return;
     const intervalId = window.setInterval(() => {
       void loadStatus(true);
     }, POLL_MS);
@@ -1364,10 +1374,6 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
       {error ? <p className="dialog-scrooge dialog-scrooge-error" role="alert">{error}{data && " Here's my last report."}</p> : null}
       {data ? (
         <>
-          {desk && <SectionLinks items={[
-            ["Trade",".status-strip"],...(data.daily_market ? [["Intelligence",".asset-intel"] as [string,string]] : []),
-            ["History",".status-performance-strip"],["Contract",".page-bottom-section"]
-          ]}/>}
           {!error && <p className="dialog-scrooge">
             {guardNotice ? "I've blocked new entries while I check the position with Binance." : desk && !data.warnings.length && tradingEnabled && openTradeInfo
               ? `I'm managing a ${openTradeInfo.side.toUpperCase()} on ${data.symbol}.${tailGuardArmed?" The Tail Guard is armed.":""}`
@@ -1703,13 +1709,18 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
             <div className="status-performance-strip" aria-live="polite">
               <div className="status-performance-head">
                 <span className="status-performance-title">Performance</span>
-                <div className="status-performance-window-toggle" role="tablist" aria-label="Performance window">
+                <div className="status-performance-window-toggle" role="group" aria-label="Performance window">
                   {PERFORMANCE_WINDOWS.map((windowOption) => (
                     <button
                       key={windowOption.key}
                       type="button"
                       className={`status-performance-window-btn${performanceWindow === windowOption.key ? " active" : ""}`}
                       onClick={() => {
+                        if (performanceWindow !== windowOption.key) {
+                          setPerformanceSummary(null);
+                          setPerformanceSummaryError(null);
+                          setPerformanceSummaryLoading(true);
+                        }
                         setTradeHistoryPage(0);
                         setPerformanceWindow(windowOption.key);
                       }}

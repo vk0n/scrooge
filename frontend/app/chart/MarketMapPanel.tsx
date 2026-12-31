@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { usePanelActive } from "../../components/WorkspaceShell";
 import { fetchApi } from "../../lib/api";
+import { formatDecimal } from "../../lib/decimal-format";
 import { subscribeStatus } from "../../lib/status-stream";
 import {
   constrainChartRange, liveChartRange, mergeChartSeries, panChartRange, visibleRsiRange, zoomChartRange, type ChartRange,
@@ -371,10 +372,7 @@ function formatSignedUsd(value: number | null | undefined): string {
     return "PnL N/A";
   }
   const absValue = Math.abs(value);
-  const formatted = new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(absValue);
+  const formatted = HOVER_VALUE_FORMAT.format(absValue);
   const sign = value > 0 ? "+" : value < 0 ? "-" : "";
   return `PnL ${sign}$${formatted}`;
 }
@@ -384,10 +382,7 @@ function formatSignedPercent(value: number | null | undefined): string | null {
     return null;
   }
   const absValue = Math.abs(value);
-  const formatted = new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(absValue);
+  const formatted = HOVER_VALUE_FORMAT.format(absValue);
   const sign = value > 0 ? "+" : value < 0 ? "-" : "";
   return `${sign}${formatted}%`;
 }
@@ -403,10 +398,7 @@ function formatChartDecimal(
   if (typeof value !== "number" || !Number.isFinite(value)) {
     return null;
   }
-  const formatted = new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: options?.minimumFractionDigits ?? 2,
-    maximumFractionDigits: options?.maximumFractionDigits ?? 2,
-  }).format(value);
+  const formatted = formatDecimal(value, options?.minimumFractionDigits ?? 2, options?.maximumFractionDigits ?? 2);
   return `${options?.prefix ?? ""}${formatted}`;
 }
 
@@ -1052,12 +1044,17 @@ export default function MarketMapPanel({eventTime}:{eventTime?:string|null}): JS
     const refresh = (): void => {
       if (document.visibilityState === "visible") void loadChart(true);
     };
+    setHistoryMessage(message => message === "Loading older candles…" ? "" : message);
     void loadChart(!!latestDataRef.current);
     const intervalId = window.setInterval(refresh, POLL_MS);
     document.addEventListener("visibilitychange", refresh);
     return () => {
       window.clearInterval(intervalId);
       document.removeEventListener("visibilitychange", refresh);
+      chartRequestRef.current?.abort();
+      chartRequestRef.current = null;
+      historyRequestRef.current?.abort();
+      historyRequestRef.current = null;
     };
   }, [active, loadChart]);
 
@@ -1101,11 +1098,13 @@ export default function MarketMapPanel({eventTime}:{eventTime?:string|null}): JS
   }, []);
 
   useEffect(() => {
-    document.body.classList.toggle("chart-fullscreen-active", chartsExpanded);
+    if (!active) setChartsExpanded(false);
+    if (!active || !chartsExpanded) return;
+    document.body.classList.add("chart-fullscreen-active");
     return () => {
       document.body.classList.remove("chart-fullscreen-active");
     };
-  }, [chartsExpanded]);
+  }, [active, chartsExpanded]);
 
   useEffect(() => {
     if (!chartsExpanded) {
@@ -1123,6 +1122,7 @@ export default function MarketMapPanel({eventTime}:{eventTime?:string|null}): JS
   }, [chartsExpanded]);
 
   useEffect(() => {
+    if (!active) return;
     const figure = priceChartRef.current as PlotlyEventTarget | null;
     if (!figure || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
@@ -1132,7 +1132,7 @@ export default function MarketMapPanel({eventTime}:{eventTime?:string|null}): JS
     });
     observer.observe(figure);
     return () => observer.disconnect();
-  }, []);
+  }, [active]);
 
   useEffect(() => {
     const layer = touchLayerRef.current;
@@ -1240,6 +1240,7 @@ export default function MarketMapPanel({eventTime}:{eventTime?:string|null}): JS
   };
 
   useEffect(() => {
+    if (!active) return;
     let cancelled = false;
 
     const renderCharts = async (): Promise<void> => {
@@ -1664,9 +1665,10 @@ export default function MarketMapPanel({eventTime}:{eventTime?:string|null}): JS
       cancelled = true;
       viewportRef.current = null;
     };
-  }, [compactChartUi, data, includeIndicators, period, windowMs, hasRsi, rsiTitle, rsiCaption, ensurePlotly, loadEarlier,archived]);
+  }, [active, compactChartUi, data, includeIndicators, period, windowMs, hasRsi, rsiTitle, rsiCaption, ensurePlotly, loadEarlier,archived]);
 
   useEffect(() => {
+    if (!active) return;
     let cancelled = false;
 
     const applyLiveOverlay = async (): Promise<void> => {
@@ -1722,7 +1724,7 @@ export default function MarketMapPanel({eventTime}:{eventTime?:string|null}): JS
     return () => {
       cancelled = true;
     };
-  }, [compactChartUi, data, chartLiveStatus, isHistorical, rsiCaption, ensurePlotly]);
+  }, [active, compactChartUi, data, chartLiveStatus, isHistorical, rsiCaption, ensurePlotly]);
 
   return (
     <section className="panel page-shell chart-page-shell">

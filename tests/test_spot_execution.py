@@ -152,6 +152,7 @@ class SpotExecutionTests(unittest.TestCase):
         )
         self.env.start()
         self.addCleanup(self.env.stop)
+        self.enterContext(patch.object(portfolio_service, "PRICE_ENDPOINTS", []))
         self.prices = patch.object(
             portfolio_service,
             "_fetch_market_price",

@@ -9,6 +9,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from bisect import bisect_right
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
@@ -83,12 +84,13 @@ ASSET_LEDGER_PAGE_SIZE = 5
 ASSET_LEDGER_FILTERS = {"all", "open", "closed"}
 BARGAIN_LEDGER_SORTS = {"date", "pnl"}
 BARGAIN_LEDGER_DIRECTIONS = {"asc", "desc"}
+SPOT_TICKER = "https://api.binance.com/api/v3/ticker/price"
 PRICE_ENDPOINTS = [
     endpoint.strip()
     for endpoint in (
         os.getenv(
             "SCROOGE_PORTFOLIO_PRICE_ENDPOINTS",
-            "https://api.binance.com/api/v3/ticker/price,https://fapi.binance.com/fapi/v1/ticker/price",
+            f"{SPOT_TICKER},https://fapi.binance.com/fapi/v1/ticker/price",
         )
         or ""
     ).split(",")
@@ -143,35 +145,37 @@ def treasury_transfer_enabled() -> bool:
     }
 
 
-def _state_price(asset_symbol: str, quote_symbol: str) -> tuple[float | None, str | None]:
+def _price_state() -> dict[str, Any]:
     try:
         state = load_runtime_state_snapshot()
     except OSError:
-        return None, None
-    if not isinstance(state, dict):
-        return None, None
-    state_symbol = _clean_symbol(state.get("symbol"))
-    expected_symbol = f"{asset_symbol}{quote_symbol}"
-    if state_symbol != expected_symbol:
-        return None, None
-    timestamp = str(state.get("last_price_updated_at") or "").strip() or None
-    return _as_float(state.get("last_price")), timestamp
+        return {}
+    return state if isinstance(state, dict) else {}
 
 
-def _fetch_market_price(asset_symbol: str, quote_symbol: str) -> tuple[float | None, str | None, str | None]:
+def _local_price(asset_symbol: str, quote_symbol: str, state: dict[str, Any] | None = None):
     if asset_symbol in STABLE_ASSETS and quote_symbol in STABLE_ASSETS:
         return 1.0, None, _now_text()
 
-    state_price, state_price_updated_at = _state_price(asset_symbol, quote_symbol)
-    if state_price is not None:
-        return state_price, None, state_price_updated_at
-
     pair = f"{asset_symbol}{quote_symbol}"
+    if state is None:
+        state = _price_state()
+    if _clean_symbol(state.get("symbol")) == pair:
+        price = _as_float(state.get("last_price"))
+        if price is not None:
+            return price, None, str(state.get("last_price_updated_at") or "").strip() or None
     cached = _PRICE_CACHE.get(pair)
-    now = time.monotonic()
-    if cached is not None and now - cached[0] <= PRICE_CACHE_SECONDS:
+    if cached is not None and time.monotonic() - cached[0] <= PRICE_CACHE_SECONDS:
         return cached[1], None, cached[2]
+    return None
 
+
+def _fetch_market_price(asset_symbol: str, quote_symbol: str) -> tuple[float | None, str | None, str | None]:
+    local = _local_price(asset_symbol, quote_symbol)
+    if local is not None:
+        return local
+    pair = f"{asset_symbol}{quote_symbol}"
+    now = time.monotonic()
     last_error: str | None = None
     for endpoint in PRICE_ENDPOINTS:
         url = f"{endpoint}?{urllib.parse.urlencode({'symbol': pair})}"
@@ -189,15 +193,61 @@ def _fetch_market_price(asset_symbol: str, quote_symbol: str) -> tuple[float | N
     return None, f"Market price unavailable for {pair}: {last_error or 'no price source returned a value'}", None
 
 
+def _spot_tickers(symbols: list[str]) -> dict[str, tuple[float, None, str]]:
+    """Only the standard Spot endpoint supports the symbols query."""
+    url = SPOT_TICKER + "?" + urllib.parse.urlencode({"symbols": json.dumps(symbols, separators=(",", ":"))})
+    started = time.monotonic()
+    try:
+        with urllib.request.urlopen(url, timeout=PRICE_TIMEOUT_SECONDS) as response:
+            rows = json.loads(response.read())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(rows, list):
+        return {}
+    fetched = _now_text()
+    prices = {}
+    for row in rows:
+        if not isinstance(row, dict) or row.get("symbol") not in symbols:
+            continue
+        price = _as_float(row.get("price"))
+        if price is None or not math.isfinite(price) or price <= 0:
+            continue
+        symbol = row["symbol"]
+        prices[symbol] = (price, None, fetched)
+        cached = _PRICE_CACHE.get(symbol)
+        if not cached or started >= cached[0]:
+            _PRICE_CACHE[symbol] = (started, price, fetched)
+    return prices
+
+
 def _fetch_market_prices(
     pairs: list[tuple[str, str]],
 ) -> dict[tuple[str, str], tuple[float | None, str | None, str | None]]:
     unique_pairs = list(dict.fromkeys(pairs))
-    if len(unique_pairs) <= 1:
-        return {pair: _fetch_market_price(*pair) for pair in unique_pairs}
-    with ThreadPoolExecutor(max_workers=min(8, len(unique_pairs))) as executor:
-        results = executor.map(lambda pair: _fetch_market_price(*pair), unique_pairs)
-        return dict(zip(unique_pairs, results))
+    prices = {}
+    if len(unique_pairs) > 1 and PRICE_ENDPOINTS[:1] == [SPOT_TICKER]:
+        state = _price_state()
+        for pair in unique_pairs:
+            local = _local_price(*pair, state)
+            if local is not None:
+                prices[pair] = local
+        missing = [pair for pair in unique_pairs if pair not in prices]
+        # Bound URL length. A delisted pair can invalidate the whole batch;
+        # unresolved symbols retain the original per-pair fallback chain.
+        for start in range(0, len(missing), 50):
+            batch = missing[start:start + 50]
+            if len(batch) > 1:
+                tickers = _spot_tickers(["".join(pair) for pair in batch])
+                for pair in batch:
+                    if "".join(pair) in tickers:
+                        prices[pair] = tickers["".join(pair)]
+    pending = [pair for pair in unique_pairs if pair not in prices]
+    if len(pending) == 1:
+        prices[pending[0]] = _fetch_market_price(*pending[0])
+    elif pending:
+        with ThreadPoolExecutor(max_workers=min(8, len(pending))) as executor:
+            prices.update(zip(pending, executor.map(lambda pair: _fetch_market_price(*pair), pending)))
+    return {pair: prices[pair] for pair in unique_pairs}
 
 
 def _clean_custody(value: Any, *, default: str = "unassigned") -> str:
@@ -1281,6 +1331,10 @@ def _attach_bargain_timeline_counts(
     *,
     now_ms: int,
 ) -> list[dict[str, Any]]:
+    opened = sorted(int(s.get("opened_at_ms") or 0) for s in swings)
+    # A close only counts once both timestamps are within the cutoff.
+    closed = sorted(max(int(s.get("opened_at_ms") or 0), int(s["closed_at_ms"]))
+                    for s in swings if s.get("closed_at_ms") is not None)
     enriched: list[dict[str, Any]] = []
     for point in timeline:
         try:
@@ -1292,18 +1346,8 @@ def _attach_bargain_timeline_counts(
         else:
             cutoff_ms = min(int(day_start.timestamp() * 1000) + UTC_DAY_MS - 1, now_ms)
 
-        opened = [
-            swing
-            for swing in swings
-            if int(swing.get("opened_at_ms") or 0) <= cutoff_ms
-        ]
-        closed_count = sum(
-            1
-            for swing in opened
-            if swing.get("closed_at_ms") is not None
-            and int(swing["closed_at_ms"]) <= cutoff_ms
-        )
-        total_count = len(opened)
+        closed_count = bisect_right(closed, cutoff_ms)
+        total_count = bisect_right(opened, cutoff_ms)
         enriched.append(
             {
                 **point,
