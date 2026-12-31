@@ -2024,6 +2024,7 @@ pre {
 
 .position-accordion-body {
   display: grid;
+  grid-template-columns: minmax(0,1fr);
   gap: 0.95rem;
   margin-top: 0.72rem;
   padding-top: 0.74rem;
@@ -4994,21 +4995,56 @@ button.treasury-summary-card-swings:focus-visible,
   color: #d8e0eb;
 }
 
-.trade-pulse-grid {
+.trade-facts {
+  container: trade / inline-size;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.62rem;
+  grid-template-columns: minmax(0,1fr);
+  gap: 10px;
+  padding-inline: min(0.65rem, 2%);
+  font-size: 13px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+.trade-timing {
+  display: flex;
+  align-items: baseline;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+}
+.trade-timing a { margin-left: auto; white-space: nowrap; }
+.trade-timing, .trade-facts-row dt, .trade-data-missing { color: #adb7c7; font-size: 12px; }
+.trade-timing time { color: #dbe5f6; white-space: nowrap; }
+.trade-facts-row {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: 6px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.trade-facts-row > :nth-child(2) { text-align: center; }
+.trade-facts-row > :last-child { text-align: right; }
+.trade-facts-row dd { margin: 2px 0 0; color: #eef4fc; }
+.trade-amounts { border-top: 1px solid #293547; padding-top: 9px; }
+.trade-amounts .metric-value { font-size: 16px; font-weight: 600; }
+.trade-amounts .vault-value { display: flex; justify-content: flex-end; }
+@container trade (max-width: 390px) {
+  .trade-timing { gap: 4px 8px; }
+  .trade-timing > :first-child { flex-basis: 100%; }
+  .trade-timing a { padding-block: 3px; }
+  .trade-facts-row dt { font-size: 11px; }
+  .trade-amounts .metric-value { font-size: 13px; }
+}
+@container trade (max-width: 280px) {
+  .trade-facts-row {
+    grid-template-columns: minmax(0,1fr) minmax(0,1.2fr) minmax(0,1fr);
+    gap: 3px;
+  }
+  .trade-amounts .metric-value { font-size: 12px; }
 }
 
 .trade-manage-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 0.62rem;
-}
-
-.trade-detail-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.62rem;
 }
 
@@ -5022,14 +5058,6 @@ button.treasury-summary-card-swings:focus-visible,
   color: #aab4c6;
   font-size: 0.8rem;
   line-height: 1.3;
-}
-
-.trade-opened-meta-label {
-  color: #98a5bb;
-}
-
-.trade-opened-meta-value {
-  color: #dbe5f6;
 }
 
 .trade-manage-card {
@@ -5168,15 +5196,6 @@ button.treasury-summary-card-swings:focus-visible,
   color: #b9c7d9;
   font-size: 0.78rem;
   line-height: 1.35;
-}
-
-.trade-danger-line {
-  margin-top: -0.2rem;
-  color: #ffcf95;
-  font-size: 0.76rem;
-  text-align: right;
-  font-family: "IBM Plex Mono", "SFMono-Regular", ui-monospace, monospace;
-  opacity: 0.9;
 }
 
 .traits-accordion-body {

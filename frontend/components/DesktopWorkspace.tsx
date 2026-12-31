@@ -60,7 +60,7 @@ export default function DesktopWorkspace() {
     return () => observer.disconnect();
   }, []);
   useEffect(() => {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ left, right, split })); } catch { /* Private browsing */ }
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ left, right, split, defaultSplit: DEFAULT_SPLIT })); } catch { /* Private browsing */ }
   }, [left, right, split]);
   useEffect(() => {
     const escape = (event: KeyboardEvent) => {

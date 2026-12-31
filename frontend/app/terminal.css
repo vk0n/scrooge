@@ -59,10 +59,10 @@ body.chart-fullscreen-active .desktop-shell .top-nav { z-index: auto; }
 .desktop-shell :is(.kv-label,.status-chip-label,.treasury-summary-label,.trade-opened-meta,.treasury-swing-metrics small,.treasury-holding-lines > span > span:first-child) {
   color: var(--muted); font-size: 12px;
 }
-.desktop-shell :is(.trade-history-empty-sheet,.position-summary-phrase,.metric-card,.treasury-insight-card,.asset-intel,.trade-progress-card,.treasury-swing-row,.treasury-holding-card-neutral) {
+.desktop-shell :is(.trade-history-empty-sheet,.metric-card,.treasury-insight-card,.asset-intel,.trade-progress-card,.treasury-swing-row,.treasury-holding-card-neutral) {
   background:var(--paper); border-color:var(--line); box-shadow:none;
 }
-.desktop-shell .trade-history-empty-sheet,.desktop-shell .position-summary-phrase { color:var(--muted); }
+.desktop-shell .trade-history-empty-sheet { color:var(--muted); }
 .desktop-shell .status-strip { gap:8px; }
 .desktop-shell .status-chip {
   display:grid; align-content:center; justify-content:start; gap:6px; padding:12px;
@@ -79,11 +79,6 @@ body.chart-fullscreen-active .desktop-shell .top-nav { z-index: auto; }
 .desktop-shell .market-map-workspace-fullscreen { z-index:150; }
 .desktop-shell .workspace-view:has(.market-map-workspace-fullscreen) { container-type:normal; }
 .desktop-shell .position-accordion-featured { border-color:#59492f; box-shadow:none; background:#101620; padding:12px; }
-.desktop-shell .position-accordion-body { grid-template-columns:repeat(3,minmax(0,1fr)); }
-.desktop-shell .position-accordion-body > * { grid-column:1/-1; }
-.desktop-shell .position-accordion-body :is(.trade-pulse-grid,.trade-detail-grid) { display:contents; }
-.desktop-shell .position-accordion-body .metric-card { padding:8px; border:0; border-top:1px solid var(--line); border-radius:0; }
-.desktop-shell .position-accordion-body .metric-value { font-size:16px; overflow-wrap:anywhere; }
 .desktop-shell .desk-risk { flex-wrap:wrap; justify-content:space-between; color:var(--muted); font-size:12px; }
 .desk-risk b { color:var(--text); }
 .desktop-shell .desk-tools,.sheet-state { flex-wrap:wrap; justify-content:space-between; }
@@ -92,7 +87,6 @@ body.chart-fullscreen-active .desktop-shell .top-nav { z-index: auto; }
 .desktop-shell .clause-heading { flex-wrap:wrap; }
 .desktop-shell .desk-tools small { font-size:12px; }
 .desktop-shell .desk-risk:empty { display:none; }
-.desktop-shell .desk-risk .trade-danger-line { margin:0; font-size:inherit; }
 .desktop-shell .position-controls-actions { gap:10px; }
 .desktop-shell .position-controls-actions button { flex:1; min-width:0; }
 .desktop-shell .trade-history-composite-card {

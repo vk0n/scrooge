@@ -1,7 +1,7 @@
 // Landscape tablets share the workspace. Keep short phone screens single-panel.
 export const DESKTOP = "(min-width: 960px) and (min-height: 540px) and (orientation: landscape)";
 export const STORAGE_KEY = "scrooge.workspace.v1";
-export const DEFAULT_SPLIT = 45;
+export const DEFAULT_SPLIT = 50;
 export type Side = "left" | "right";
 export type Selection = {left: "/dashboard" | "/treasury"; right: "/chart" | "/logs"};
 
@@ -12,7 +12,9 @@ export function readWorkspace() {
     left: saved?.left === "/treasury" ? "/treasury" : "/dashboard",
     right: saved?.right === "/logs" ? "/logs" : "/chart"
   };
-  const split = Number(saved?.split);
+  // The previous workspace persisted 45 even when the divider was never moved.
+  const split = saved?.split === 45 && saved.defaultSplit === undefined
+    ? DEFAULT_SPLIT : Number(saved?.split);
   return { ...selection, split: split >= 25 && split <= 75 ? split : DEFAULT_SPLIT };
 }
 

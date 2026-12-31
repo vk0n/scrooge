@@ -55,8 +55,12 @@ type PositionSide = "long" | "short";
 type Allocation = {label:string; automatic_pct:number; manual_label:string; manual_pct:number; estimated_size?:number; estimated_margin?:number};
 type DailyMarket = {day:number; directions:number[] | null; long:Allocation; short:Allocation};
 type EntryMarket = {label:string; allocation_pct:number; directions:number[] | null};
+const directionLabels = ["Trend", "Efficiency", "Direction"];
+function directionName(vote: number) {
+  return vote > 0 ? "Up" : vote < 0 ? "Down" : "Mixed";
+}
 function directions(votes: number[] | null) {
-  return votes?.map((v,i) => `${["Trend","Efficiency","Direction"][i]}: ${v>0?"Up":v<0?"Down":"Mixed"}`).join(" · ") ?? "Daily data unavailable";
+  return votes?.map((v,i) => `${directionLabels[i]}: ${directionName(v)}`).join(" · ") ?? "Daily data unavailable";
 }
 
 function MarketIntelligence({market:m}:{market:DailyMarket}) {
@@ -1162,7 +1166,6 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
   const openTradeInfo = guard?.pending === "Entry" ? null : data?.open_trade_info ?? null;
   const sl = openTradeInfo?.sl ?? null;
   const tp = openTradeInfo?.tp ?? null;
-  const liquidationPrice = openTradeInfo?.liq_price ?? null;
   const unrealizedPnl = openTradeInfo?.unrealized_pnl ?? null;
   const roiPercent = openTradeInfo?.roi_pct ?? null;
   const entryPrice = openTradeInfo?.entry ?? null;
@@ -1172,6 +1175,7 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
   const marginUsed = openTradeInfo?.margin_used ?? null;
   const lastPrice = data?.last_price ?? null;
   const openTime = formatDateTimeEuTimeFirst(openTradeInfo?.entry_time ?? null);
+  const entryMarket = openTradeInfo?.entry_market;
   const hasOpenPosition = openTradeInfo !== null;
   const openTradeSide = openTradeInfo?.side ?? null;
   const tradingEnabled = data?.trading_enabled ?? true;
@@ -1393,8 +1397,8 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
                   <span className={statusBadgeClass(botStatus)}>
                     {botStatus?.label ?? "N/A"}
                   </span>
-                  {!desk && statusIntentText && statusIntentClass ? (
-                    <span className={statusIntentClass}>{statusIntentText}</span>
+                  {statusIntentText && statusIntentClass ? (
+                    <span className={statusIntentClass} aria-hidden="true">{statusIntentText}</span>
                   ) : null}
                 </span>
               </div>
@@ -1462,37 +1466,35 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
                 ) : null}
               </summary>
               <div className="position-accordion-body">
-                <p className="trade-opened-meta">
-                  <span className="trade-opened-meta-label">Opened:</span>
-                  <span className="trade-opened-meta-value">{openTime}</span>
-                  {desk && <span>· {formatTradeDuration(openTradeInfo?.entry_time,new Date().toISOString())}</span>}
-                  <a className="workspace-only" href="/chart">View on Market Map →</a>
-                </p>
-
-                {openTradeInfo?.entry_market && <p className="trade-opened-meta">
-                  Entry: {openTradeInfo.trigger === "manual_suggestion" ? "Manual" : "Automatic"} · {openTradeInfo.entry_market.label} · {openTradeInfo.entry_market.allocation_pct}%
-                  {" · "}{directions(openTradeInfo.entry_market.directions)}
-                </p>}
-                <div className="trade-pulse-grid">
-                  <div className="kv-item metric-card">
-                    <span className="kv-label">Entry Price</span>
-                    <span className="metric-value">{formatPrice(entryPrice)}</span>
+                <div className="trade-facts">
+                  <div className="trade-timing">
+                    <span>Opened <time dateTime={openTradeInfo?.entry_time ?? undefined}>{openTime}</time></span>
+                    {desk && <span>{formatTradeDuration(openTradeInfo?.entry_time,new Date().toISOString())}</span>}
+                    <a className="workspace-only" href="/chart">Market Map →</a>
                   </div>
+                  {entryMarket && <>
+                    <dl className="trade-facts-row">
+                      <div><dt>Entry</dt><dd>{openTradeInfo?.trigger === "manual_suggestion" ? "Manual" : "Automatic"}</dd></div>
+                      <div><dt>Sizing</dt><dd>{entryMarket.label}</dd></div>
+                      <div><dt>Allocation</dt><dd>{entryMarket.allocation_pct}%</dd></div>
+                    </dl>
+                    {entryMarket.directions?.length === 3 ? (
+                      <dl className="trade-facts-row">
+                        {entryMarket.directions.map((vote, i) => (
+                          <div key={directionLabels[i]}><dt>{directionLabels[i]}</dt><dd>{directionName(vote)}</dd></div>
+                        ))}
+                      </dl>
+                    ) : <span className="trade-data-missing">Daily data unavailable</span>}
+                  </>}
+                  <dl className="trade-facts-row trade-amounts">
+                    <div><dt>Entry Price</dt><dd className="metric-value">{formatPrice(entryPrice)}</dd></div>
+                    <div><dt>Position Size</dt><dd className="metric-value">{formatAssetAmount(positionSize, data?.symbol)}</dd></div>
+                    <div><dt>Margin Used</dt><dd className="metric-value vault-value">{renderUsdMetricValue(marginUsed)}</dd></div>
+                  </dl>
                   {!desk && <div className="kv-item metric-card">
                     <span className="kv-label">Floating PnL</span>
                     <span className={unrealizedPnlClass(unrealizedPnl)}>{formatUnrealizedPnlUsd(unrealizedPnl)}</span>
                   </div>}
-                </div>
-
-                <div className="trade-detail-grid">
-                  <div className="kv-item metric-card">
-                    <span className="kv-label">Position Size</span>
-                    <span className="metric-value">{formatAssetAmount(positionSize, data?.symbol)}</span>
-                  </div>
-                  <div className="kv-item metric-card">
-                    <span className="kv-label">Margin Used</span>
-                    <span className="metric-value vault-value">{renderUsdMetricValue(marginUsed)}</span>
-                  </div>
                 </div>
 
                 {tradeProgress && <TradeProgress progress={tradeProgress} formatPrice={formatPrice} />}
@@ -1501,7 +1503,6 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
                   {!tradeProgress && <span>Safety Net <b>{formatPrice(effectiveSafetyNetPrice)}</b></span>}
                   {(!tradeProgress || tradeProgress.mode==="trail") && <span>Treasure Mark <b>{formatPrice(tp)}</b></span>}
                   {isFiniteNumber(breakEvenPrice) && alreadyAtBreakEvenOrBetter && <span>Break-even or better</span>}
-                  {liquidationPrice !== null && <span className="trade-danger-line">Liquidation: {formatPrice(liquidationPrice)}</span>}
                 </div>}
                 {desk && tradeActions}
                 <div id="trade-levels" className="trade-manage-grid" hidden={!!desk && !manage}>
@@ -1635,9 +1636,6 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
                   </div>
                 </div>
 
-                {!desk && liquidationPrice !== null ? (
-                  <p className="trade-danger-line">Danger line: {formatPrice(liquidationPrice)}</p>
-                ) : null}
                 {!desk && tradeActions}
               </div>
             </details>}

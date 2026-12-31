@@ -183,8 +183,12 @@ test("desktop navigation keeps the opposite panel and selected Bargain", () => {
 
 test("workspace preferences are bounded and optional", () => {
   const localStorage = {getItem: () => '{"split":999,"left":"external","right":"/logs"}'};
-  assert.deepEqual(load("workspace", {}, {localStorage}).readWorkspace(), {left:"/dashboard",right:"/logs",split:45});
-  assert.equal(readWorkspace().split, 45);
+  assert.deepEqual(load("workspace", {}, {localStorage}).readWorkspace(), {left:"/dashboard",right:"/logs",split:50});
+  assert.equal(readWorkspace().split, 50);
+  for (const [saved, expected] of [[{split:45},50],[{split:62},62],[{split:45,defaultSplit:50},45]]) {
+    const storage = {getItem: () => JSON.stringify(saved)};
+    assert.equal(load("workspace", {}, {localStorage:storage}).readWorkspace().split, expected);
+  }
   for (const width of [928, 992, 1068, 1148, 1248, 1334]) {
     const { min, max } = splitBounds(width);
     assert.ok(min < max && min + max === 100);

@@ -24,22 +24,9 @@
 .app-shell:not(.desktop-shell) .desk-risk { font-size:12px; color:var(--muted); }
 .app-shell:not(.desktop-shell) .desk-risk:empty { display:none; }
 .app-shell:not(.desktop-shell) .desk-risk b { color:var(--text); }
-.app-shell:not(.desktop-shell) .desk-risk .trade-danger-line { margin:0; }
 .app-shell:not(.desktop-shell) .position-controls-actions { display:flex; gap:8px; }
 .app-shell:not(.desktop-shell) .position-controls-actions button { flex:1; min-width:0; }
 .app-shell:not(.desktop-shell) .trade-manage-grid[hidden] { display:none; }
-.app-shell:not(.desktop-shell) .office-panel .position-accordion-body {
-  grid-template-columns:repeat(3,minmax(0,1fr)); column-gap:8px;
-}
-.app-shell:not(.desktop-shell) .office-panel .position-accordion-body > * { grid-column:1/-1; min-width:0; }
-.app-shell:not(.desktop-shell) .office-panel :is(.trade-pulse-grid,.trade-detail-grid) { display:contents; }
-.app-shell:not(.desktop-shell) .office-panel :is(.trade-pulse-grid,.trade-detail-grid) > .metric-card {
-  border:0; background:transparent; padding:2px 0; box-shadow:none; min-width:0;
-  align-content:start; overflow-wrap:anywhere;
-}
-.app-shell:not(.desktop-shell) .office-panel .trade-detail-grid > :first-child { text-align:center; }
-.app-shell:not(.desktop-shell) .office-panel .trade-detail-grid > :last-child { text-align:right; }
-.app-shell:not(.desktop-shell) .office-panel .trade-detail-grid .vault-value { justify-content:flex-end; }
 .app-shell:not(.desktop-shell) .phase-reading { display:block; white-space:normal; line-height:1.5; }
 .app-shell:not(.desktop-shell) .phase-reading progress { display:block; width:100%; height:5px; accent-color:var(--gold); }
 .app-shell:not(.desktop-shell) .treasury-bargain-ledger-head .desk-search { width:100%; margin-top:6px; }
@@ -119,9 +106,6 @@
     background:var(--paper); border-color:var(--line); box-shadow:none;
   }
   .app-shell:not(.desktop-shell) .position-accordion-featured { padding:12px; border-color:#59492f; }
-  .app-shell:not(.desktop-shell) .position-summary-phrase {
-    background:none; border:0; color:var(--muted); box-shadow:none; padding:0;
-  }
   .app-shell:not(.desktop-shell) .status-chip {
     display:grid; align-content:center; justify-content:start; gap:5px; padding:10px;
     white-space:normal; background:#141e2b; border:0; border-radius:8px; box-shadow:none;
@@ -274,12 +258,11 @@
     min-height:44px; align-items:center;
   }
   .office-panel .position-accordion-summary::after { align-self:center; font-size:13px; }
-  .office-panel .position-summary-phrase { background:transparent; border:0; padding:0; color:var(--muted); margin:0; box-shadow:none; }
+  .office-panel .position-summary-phrase { margin:0; max-width:100%; }
   .office-panel .position-accordion-body { row-gap:8px; padding-top:8px; }
   .office-panel .metric-card .kv-label { font-size:11px; }
   .office-panel .metric-card .metric-value { font-size:13px; overflow-wrap:anywhere; }
   .office-panel .trade-opened-meta { font-size:12px; flex-wrap:wrap; }
-  .office-panel .trade-opened-meta .workspace-only { padding-block:4px; }
   .office-panel .status-performance-window-toggle { flex-wrap:wrap; }
   .office-panel .status-performance-window-btn { min-height:35px; padding-inline:6px; }
   .office-panel .trade-manage-grid { grid-template-columns:1fr; }
