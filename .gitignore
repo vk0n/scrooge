@@ -107,9 +107,11 @@ data_*
 best_params*
 optimization_results.csv
 ROADMAP.md
+/PRODUCTION.md
 runtime/*
 !runtime/.gitkeep
 backtest_artifacts/
+backtest_runtime/
 scrooge-env
 .env
 .venv

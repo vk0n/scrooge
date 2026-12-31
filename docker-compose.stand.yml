@@ -14,9 +14,7 @@ services:
 
   backtest:
     volumes:
-      - ./runtime:/runtime
-      - ./config/backtest.yaml:/runtime/config.backtest.yaml:ro
-      - ${SCROOGE_HOST_BACKTEST_ARTIFACTS_DIR:-./backtest_artifacts}:/host_artifacts
+      - ./backtest_runtime:/runtime
 
   api:
     volumes:

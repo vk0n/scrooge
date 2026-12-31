@@ -115,6 +115,10 @@ def load_config() -> dict[str, Any]:
         config = yaml.safe_load(file_obj)
     if not isinstance(config, dict):
         raise ValueError(f"{config_path} must contain a YAML object")
+    if not isinstance(config.get("live"), bool):
+        raise ValueError("The live setting must be a YAML boolean.")
+    if config["live"] and os.getenv("SCROOGE_RUNTIME_MODE", "").strip().lower() == "backtest":
+        raise ValueError("Backtest mode requires live: false.")
     return config
 
 
@@ -494,12 +498,10 @@ if __name__ == "__main__":
     debug_strategy_ticks = _env_flag("SCROOGE_DEBUG_STRATEGY_TICKS", False)
     chart_dataset_path = Path(os.getenv("SCROOGE_RUNTIME_CHART_DATASET_PATH", "runtime/chart_dataset.csv")).expanduser()
 
-    if not live:
-        load_dotenv()
-    api_key = os.getenv("BINANCE_API_KEY")
-    api_secret = os.getenv("BINANCE_API_SECRET")
+    api_key = os.getenv("BINANCE_API_KEY") if live else None
+    api_secret = os.getenv("BINANCE_API_SECRET") if live else None
     spot_execution_enabled = _env_flag("SCROOGE_SPOT_EXECUTION_ENABLED", False)
-    client = create_binance_client(api_key, api_secret, logger=technical_logger)
+    client = create_binance_client(api_key, api_secret, logger=technical_logger, ping=live)
     data_module.set_client(client)
     trade_module.set_client(client)
 

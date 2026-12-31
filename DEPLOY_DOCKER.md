@@ -22,10 +22,14 @@ The stack consists of:
 - `watchtower` — optional auto-update service (`profile: watchtower`)
 - `ops` / `ops-binance` — offline diagnostics and separately authorized exchange checks
 
-Persistent runtime state lives in the `scrooge_runtime` Docker volume.
+Live state lives in `scrooge_runtime`. The optional backtest uses its own
+`scrooge_research` volume and `research` network. It can download public market
+data without Redis or exchange credentials. Keep research off the live host.
 
-For local stand/debug work, you can switch `/runtime` to a bind mount with
-`docker-compose.stand.yml`.
+For local stand/debug work, `docker-compose.stand.yml` binds `./runtime` for
+live services and `./backtest_runtime` for research. Keep the host export
+directory separate from live storage. Existing runs and caches in the previous
+volume are not moved or deleted. Copy only reviewed historical inputs if needed.
 
 ## Config Files
 
@@ -164,6 +168,13 @@ docker compose --profile backtest run --rm backtest
 The proxy publishes HTTP on port 3000. Use an HTTPS reverse proxy in production
 and restrict direct access to the HTTP port. For local HTTP development only,
 use `http://localhost:3000` with `SCROOGE_SESSION_COOKIE_SECURE=0`.
+
+With Cloudflare Tunnel, keep secure cookies enabled and configure the browser
+origin as the public HTTPS URL. Restrict direct access to the origin separately:
+for a host-based connector use a loopback-only proxy binding; for a containerized
+connector on the same private network, route to the proxy service without a
+public host port. Verify the connector path before changing bindings. The
+tunnel does not replace application authentication.
 
 ## One-shot maintenance
 

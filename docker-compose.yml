@@ -95,25 +95,17 @@ services:
     build:
       context: .
       dockerfile: docker/backtest.Dockerfile
-    depends_on:
-      - redis
+    networks:
+      - research
     command: ["sh", "/app/docker/backtest_entrypoint.sh"]
     working_dir: /runtime
     environment:
-      BINANCE_API_KEY: "${BINANCE_API_KEY:-}"
-      BINANCE_API_SECRET: "${BINANCE_API_SECRET:-}"
+      SCROOGE_RUNTIME_MODE: "backtest"
       SCROOGE_CONFIG_PATH: "${SCROOGE_BACKTEST_CONFIG_PATH:-/runtime/config.backtest.yaml}"
       SCROOGE_BACKTEST_ROOT: "${SCROOGE_BACKTEST_ROOT:-/runtime/backtests}"
-      SCROOGE_DB_PATH: "${SCROOGE_DB_PATH:-/runtime/scrooge.sqlite3}"
-      SCROOGE_REDIS_HOST: "${SCROOGE_REDIS_HOST:-redis}"
-      SCROOGE_REDIS_PORT: "${SCROOGE_REDIS_PORT:-6379}"
-      SCROOGE_REDIS_DB: "${SCROOGE_REDIS_DB:-0}"
-      SCROOGE_CONTROL_QUEUE_KEY: "${SCROOGE_CONTROL_QUEUE_KEY:-scrooge:control:queue}"
-      SCROOGE_COMMAND_STATUS_PREFIX: "${SCROOGE_COMMAND_STATUS_PREFIX:-scrooge:control:command:}"
-      SCROOGE_COMMAND_STATUS_TTL_SECONDS: "${SCROOGE_COMMAND_STATUS_TTL_SECONDS:-86400}"
       SCROOGE_PUSH_ENABLED: "0"
     volumes:
-      - scrooge_runtime:/runtime
+      - scrooge_research:/runtime
       - ./config/backtest.yaml:/runtime/config.backtest.yaml:ro
       - ${SCROOGE_HOST_BACKTEST_ARTIFACTS_DIR:-./backtest_artifacts}:/host_artifacts
     labels:
@@ -223,3 +215,7 @@ services:
 
 volumes:
   scrooge_runtime:
+  scrooge_research:
+
+networks:
+  research:

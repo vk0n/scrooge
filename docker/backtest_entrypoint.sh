@@ -14,7 +14,8 @@ export SCROOGE_EVENT_LOG_FILE="${run_dir}/event_history.jsonl"
 export SCROOGE_RUNTIME_CHART_DATASET_PATH="${run_dir}/chart_dataset.csv"
 export SCROOGE_DB_PATH="${run_dir}/scrooge.sqlite3"
 export SCROOGE_CONFIG_PATH="${SCROOGE_CONFIG_PATH:-/runtime/config.backtest.yaml}"
-export SCROOGE_RUNTIME_MODE="${SCROOGE_RUNTIME_MODE:-backtest}"
+export SCROOGE_RUNTIME_MODE=backtest
+unset BINANCE_API_KEY BINANCE_API_SECRET
 export SCROOGE_STRATEGY_MODE="${SCROOGE_STRATEGY_MODE:-discrete}"
 export SCROOGE_BACKTEST_RUN_DIR="${run_dir}"
 

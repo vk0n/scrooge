@@ -10,7 +10,6 @@ from backtest.dataset import build_dataset
 from backtest.stats import compute_stats
 from core.binance_retry import create_binance_client
 from core.engine import run_strategy
-from dotenv import load_dotenv
 from tqdm import tqdm
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -43,10 +42,7 @@ def load_params():
 
 
 def main() -> None:
-    load_dotenv()
-    api_key = os.getenv("BINANCE_API_KEY")
-    api_secret = os.getenv("BINANCE_API_SECRET")
-    data_module.set_client(create_binance_client(api_key, api_secret))
+    data_module.set_client(create_binance_client(None, None, ping=False))
 
     cfg = load_config()
     symbol = cfg["symbol"]

@@ -29,7 +29,6 @@ from backtest.time_windows import resolve_backtest_time_range
 from bot.event_log import get_technical_logger
 from core.binance_retry import create_binance_client
 from core.event_store import reset_event_store
-from dotenv import load_dotenv
 from tqdm import tqdm
 
 
@@ -1380,7 +1379,6 @@ def _build_shared_market_event_stream(
         signature.get("backtest_period_end_time"),
         event_path,
     )
-    load_dotenv()
     session = build_historical_agg_trade_market_event_stream_session(
         symbol=str(representative_config.get("symbol") or ""),
         backtest_period_days=int(representative_config.get("backtest_period_days") or 0),
@@ -1654,13 +1652,10 @@ def _run_compare_scenario_task(task: dict[str, Any]) -> dict[str, Any]:
     )
     logger = get_technical_logger()
 
-    load_dotenv()
     client = None
     normalized_input_mode = str(merged_config.get("backtest_input_mode", "build") or "").strip().lower() or "build"
     if normalized_input_mode == "build":
-        api_key = os.getenv("BINANCE_API_KEY")
-        api_secret = os.getenv("BINANCE_API_SECRET")
-        client = create_binance_client(api_key, api_secret, logger=logger)
+        client = create_binance_client(None, None, logger=logger, ping=False)
         dataset_module.set_client(client)
         trade_module.set_client(client)
 
@@ -1986,7 +1981,6 @@ def run_compare(
 
 
 def main() -> int:
-    load_dotenv()
     logger = get_technical_logger()
     config = load_compare_config()
 

@@ -2303,11 +2303,7 @@ def rolling_window_backtest_distribution(
 
 if __name__ == "__main__":
     if _client is None:
-        from dotenv import load_dotenv
-        load_dotenv()
-        api_key = os.getenv("BINANCE_API_KEY")
-        api_secret = os.getenv("BINANCE_API_SECRET")
-        set_client(create_binance_client(api_key, api_secret, logger=technical_logger))
+        set_client(create_binance_client(None, None, logger=technical_logger, ping=False))
     state = load_state()
     if state:
         plot_session(state)

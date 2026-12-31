@@ -1,5 +1,7 @@
 .git
 .gitignore
+ROADMAP.md
+PRODUCTION.md
 __pycache__/
 **/__pycache__/
 *.pyc
@@ -19,4 +21,5 @@ data/
 *.pem
 .env
 backtest_artifacts/
+backtest_runtime/
 runtime/

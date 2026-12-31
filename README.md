@@ -308,16 +308,19 @@ Supported input modes:
 - `market_event_stream` - replay an existing `market_events.jsonl`
 - `agg_trade_stream` - construct realtime-style events from Binance Futures `aggTrades`
 
-Run against `config/backtest.yaml`:
+Run against `config/backtest.yaml`. Research clients use public market data
+without Binance credentials. Export any required non-secret research settings
+in the shell; the research tools no longer load `.env`. Set
+`SCROOGE_RUNTIME_MODE=backtest` to reject a live configuration at startup:
 
 ```bash
-SCROOGE_CONFIG_PATH=config/backtest.yaml python main.py
+SCROOGE_RUNTIME_MODE=backtest SCROOGE_CONFIG_PATH=config/backtest.yaml python main.py
 ```
 
 Equivalent direct entry:
 
 ```bash
-SCROOGE_CONFIG_PATH=config/backtest.yaml python -m bot.runtime
+SCROOGE_RUNTIME_MODE=backtest SCROOGE_CONFIG_PATH=config/backtest.yaml python -m bot.runtime
 ```
 
 Backtest runs automatically isolate artifacts when `backtest_run_dir: auto`:
