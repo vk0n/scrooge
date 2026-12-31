@@ -4,6 +4,7 @@ import base64
 import os
 import sys
 import unittest
+from dataclasses import replace
 from http.cookies import SimpleCookie
 from pathlib import Path
 from unittest.mock import patch
@@ -19,6 +20,7 @@ if str(API_ROOT) not in sys.path:
 
 from routes.auth import LoginRequest, login, logout, session  # noqa: E402
 from services import auth_service  # noqa: E402
+from core.tenancy import SINGLE_OWNER, WorkspaceScope  # noqa: E402
 
 
 def _request(
@@ -108,7 +110,33 @@ class AuthServiceTests(unittest.TestCase):
         self.assertIn("SameSite=strict", cookie_header)
         self.assertIn("Path=/", cookie_header)
         self.assertEqual(response.headers["cache-control"], "no-store")
-        auth_service.require_http_auth(_cookie_request(cookie_name, token))
+        self.assertEqual(auth_service.require_http_auth(_cookie_request(cookie_name, token)), SINGLE_OWNER)
+
+    def test_client_headers_cannot_choose_workspace(self) -> None:
+        name, token, _ = self._login()
+        request = _request(headers=[
+            (b"cookie", f"{name}={token}".encode()),
+            (b"x-user-id", b"bob"), (b"x-workspace-id", b"another"),
+        ])
+        self.assertEqual(auth_service.require_http_auth(request), SINGLE_OWNER)
+        self.assertEqual(auth_service.require_control_or_basic_auth(request, None), SINGLE_OWNER)
+
+    def test_other_workspace_cannot_enter_single_owner_runtime(self) -> None:
+        name, token, _ = self._login()
+        digest = auth_service._session_digest(token)
+        with auth_service._auth_lock:
+            auth_service._sessions[digest] = replace(
+                auth_service._sessions[digest], scope=WorkspaceScope("bob", "another")
+            )
+        request = _cookie_request(name, token)
+        with self.assertRaises(HTTPException) as denied:
+            auth_service.require_http_auth(request)
+        self.assertEqual(denied.exception.status_code, 403)
+        with patch.dict(os.environ, {"SCROOGE_CONTROL_TOKEN": "test-only"}):
+            with self.assertRaises(HTTPException) as denied:
+                auth_service.require_control_or_basic_auth(request, "test-only")
+            self.assertEqual(denied.exception.status_code, 403)
+        self.assertFalse(auth_service.require_ws_auth(_FakeWebSocket(cookies={name: token})))
 
     def test_session_cookie_authenticates_websocket_without_query_credentials(self) -> None:
         cookie_name, token, _ = self._login()
@@ -160,7 +188,7 @@ class AuthServiceTests(unittest.TestCase):
         raw = base64.b64encode(b"operator:correct horse battery staple").decode("ascii")
         request = _request(headers=[(b"authorization", f"Basic {raw}".encode("ascii"))])
 
-        auth_service.require_http_auth(request)
+        self.assertEqual(auth_service.require_http_auth(request), SINGLE_OWNER)
 
     def test_repeated_bad_logins_are_rate_limited(self) -> None:
         request = _request(client_ip="203.0.113.99")

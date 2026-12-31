@@ -6,3 +6,4 @@ redis>=5.0.0
 cryptography>=42.0.0
 pywebpush>=2.0.3
 tzdata>=2024.1
+psycopg[binary]==3.3.11

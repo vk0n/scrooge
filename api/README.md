@@ -19,6 +19,9 @@ Default CORS origins are `http://localhost:3000` and `http://127.0.0.1:3000`. Ov
 
 ## Authentication
 
+The live API remains single-owner. See [Workspace ownership](../docs/tenancy.md)
+for the session boundary and requirements before introducing another user.
+
 - Browser login exchanges the GUI credentials for a temporary `HttpOnly`, `Secure`, `SameSite=Strict` session cookie.
 - Every protected `/api/*` endpoint accepts the browser session; HTTP Basic remains available for machine clients.
 - WebSocket endpoints accept the browser session cookie or an HTTP Basic header during the handshake. Credentials in the URL are ignored.

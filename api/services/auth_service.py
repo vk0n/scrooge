@@ -14,6 +14,8 @@ from typing import Mapping
 
 from fastapi import HTTPException, Request, WebSocket, status
 
+from core.tenancy import SINGLE_OWNER, WorkspaceScope
+
 
 def _positive_int_env(name: str, default: int) -> int:
     try:
@@ -33,6 +35,7 @@ MAX_ACTIVE_SESSIONS = _positive_int_env("SCROOGE_AUTH_MAX_ACTIVE_SESSIONS", 32)
 class SessionRecord:
     username: str
     expires_at: float
+    scope: WorkspaceScope
 
 
 _auth_lock = threading.Lock()
@@ -199,7 +202,7 @@ def create_browser_session(request: Request, username: str, password: str) -> st
     _clear_auth_failures(client_key)
     token = secrets.token_urlsafe(32)
     now = time.monotonic()
-    record = SessionRecord(username=cfg_username, expires_at=now + SESSION_TTL_SECONDS)
+    record = SessionRecord(username=cfg_username, expires_at=now + SESSION_TTL_SECONDS, scope=SINGLE_OWNER)
     with _auth_lock:
         _purge_expired_sessions(now)
         if len(_sessions) >= MAX_ACTIVE_SESSIONS:
@@ -218,7 +221,11 @@ def revoke_browser_session(request: Request) -> None:
 
 
 def current_browser_session(request: Request) -> SessionRecord | None:
-    return _session_record(_session_token_from_cookies(request.cookies))
+    record = _session_record(_session_token_from_cookies(request.cookies))
+    # All current routes still operate on the single owner's runtime.
+    if record and record.scope != SINGLE_OWNER:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    return record
 
 
 def request_auth_actor(request: Request, *, fallback: str = "unknown") -> str:
@@ -229,9 +236,10 @@ def request_auth_actor(request: Request, *, fallback: str = "unknown") -> str:
     return fallback
 
 
-def require_http_auth(request: Request) -> None:
-    if current_browser_session(request):
-        return
+def require_http_auth(request: Request) -> WorkspaceScope:
+    record = current_browser_session(request)
+    if record:
+        return record.scope
 
     cfg = _load_basic_auth_config()
     if not cfg:
@@ -246,14 +254,15 @@ def require_http_auth(request: Request) -> None:
         _require_not_rate_limited(client_key)
         if _is_basic_authorized(authorization, cfg[0], cfg[1]):
             _clear_auth_failures(client_key)
-            return
+            return SINGLE_OWNER
         _record_auth_failure(client_key)
     raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
 
 
 def require_ws_auth(websocket: WebSocket) -> bool:
-    if _session_record(_session_token_from_cookies(websocket.cookies)):
-        return True
+    record = _session_record(_session_token_from_cookies(websocket.cookies))
+    if record:
+        return record.scope == SINGLE_OWNER
 
     cfg = _load_basic_auth_config()
     if not cfg:
@@ -261,9 +270,10 @@ def require_ws_auth(websocket: WebSocket) -> bool:
     return _is_basic_authorized(websocket.headers.get("Authorization"), cfg[0], cfg[1])
 
 
-def require_control_or_basic_auth(request: Request, control_token: str | None) -> None:
-    if current_browser_session(request):
-        return
+def require_control_or_basic_auth(request: Request, control_token: str | None) -> WorkspaceScope:
+    record = current_browser_session(request)
+    if record:
+        return record.scope
 
     cfg = _load_basic_auth_config()
     authorization = request.headers.get("Authorization")
@@ -272,12 +282,12 @@ def require_control_or_basic_auth(request: Request, control_token: str | None) -
         _require_not_rate_limited(client_key)
         if _is_basic_authorized(authorization, cfg[0], cfg[1]):
             _clear_auth_failures(client_key)
-            return
+            return SINGLE_OWNER
         _record_auth_failure(client_key)
 
     expected_control_token = os.getenv("SCROOGE_CONTROL_TOKEN", "").strip()
     if expected_control_token and control_token and _secure_equals(control_token.strip(), expected_control_token):
-        return
+        return SINGLE_OWNER
 
     if not cfg and not expected_control_token:
         raise HTTPException(
