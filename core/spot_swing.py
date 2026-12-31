@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from decimal import Decimal, localcontext
 from typing import Any
 
 SWING_OBJECTIVES = frozenset({"accumulate_cash", "accumulate_asset"})
@@ -42,6 +43,18 @@ def calculate_swing_economics(
     current_price: float | None = None,
 ) -> dict[str, Any]:
     """Calculate one Swing from its own executions, independent of portfolio cost basis."""
+    return _swing_economics(swing, executions, current_price=current_price, exact=False)
+
+
+def calculate_settled_economics(swing: dict, executions: list[dict]) -> dict:
+    """Run the same FIFO calculation with exact PostgreSQL fill quantities."""
+    with localcontext() as context:
+        context.prec = 86
+        return _swing_economics(swing, executions, current_price=None, exact=True)
+
+
+def _swing_economics(swing, executions, *, current_price, exact):
+    zero = Decimal(0) if exact else 0.0
     origin_side = str(swing.get("origin_side") or "").strip().lower()
     if origin_side not in SWING_SIDES:
         raise SpotSwingDomainError("Swing origin side must be buy or sell.")
@@ -51,7 +64,8 @@ def calculate_swing_economics(
         raise SpotSwingDomainError("Swing objective must be accumulate_cash or accumulate_asset.")
     asset_symbol = str(swing.get("asset_symbol") or "").strip().upper()
     quote_symbol = str(swing.get("quote_symbol") or "USDT").strip().upper() or "USDT"
-    ordered = sorted(
+    # PostgreSQL supplies ordered fills at microsecond resolution.
+    ordered = executions if exact else sorted(
         executions,
         key=lambda item: (
             int(item.get("executed_at_ms") or 0),
@@ -59,38 +73,40 @@ def calculate_swing_economics(
         ),
     )
 
-    opening_lots: list[dict[str, float]] = []
-    opening_quantity = 0.0
-    opening_quote = 0.0
-    closing_quantity = 0.0
-    closing_quote = 0.0
-    realized_gross = 0.0
-    realized_quote_fees = 0.0
-    terminal_residual_gross = 0.0
-    terminal_residual_quote_fees = 0.0
-    net_quote_cash_flow = 0.0
-    net_asset_flow = 0.0
-    opening_inventory_quantity = 0.0
-    closing_inventory_quantity = 0.0
-    terminal_close_price: float | None = None
-    fees_by_asset: dict[str, float] = {}
-    epsilon = 0.0000000001
+    opening_lots = []
+    opening_quantity = opening_quote = closing_quantity = closing_quote = zero
+    realized_gross = realized_quote_fees = zero
+    terminal_residual_gross = terminal_residual_quote_fees = zero
+    net_quote_cash_flow = net_asset_flow = zero
+    opening_inventory_quantity = closing_inventory_quantity = zero
+    terminal_close_price = None
+    fees_by_asset = {}
+    epsilon = Decimal("1e-10") if exact else 0.0000000001
 
     for execution in ordered:
         side = str(execution.get("side") or "").strip().lower()
         if side not in SWING_SIDES:
             raise SpotSwingDomainError("Execution side must be buy or sell.")
-        quantity = _number(execution.get("quantity"), field="Execution quantity", positive=True)
-        unit_price = _execution_unit_price(execution, quantity)
-        fee_amount = 0.0
+        if exact:
+            quantity = execution.get("quantity")
+            quote_flow = execution.get("quote_quantity")
+            fee_amount = execution.get("fee_amount", zero)
+            if (not all(isinstance(n, Decimal) and n.is_finite() for n in (quantity, quote_flow, fee_amount))
+                    or quantity <= 0 or quote_flow <= 0 or fee_amount < 0):
+                raise SpotSwingDomainError("Invalid settled decimals.")
+            unit_price = quote_flow / quantity
+        else:
+            quantity = _number(execution.get("quantity"), field="Execution quantity", positive=True)
+            unit_price = _execution_unit_price(execution, quantity)
+            quote_flow = quantity * unit_price
+            fee_amount = zero
         fee_asset = str(execution.get("fee_asset") or "").strip().upper()
-        if execution.get("fee_amount") is not None:
+        if not exact and execution.get("fee_amount") is not None:
             fee_amount = _number(execution.get("fee_amount"), field="Execution fee")
             if fee_amount < 0:
                 raise SpotSwingDomainError("Execution fee cannot be negative.")
         if fee_amount and fee_asset:
-            fees_by_asset[fee_asset] = fees_by_asset.get(fee_asset, 0.0) + fee_amount
-        quote_flow = quantity * unit_price
+            fees_by_asset[fee_asset] = fees_by_asset.get(fee_asset, zero) + fee_amount
         net_quote_cash_flow += quote_flow if side == "sell" else -quote_flow
         if fee_asset == quote_symbol:
             net_quote_cash_flow -= fee_amount
@@ -101,13 +117,13 @@ def calculate_swing_economics(
 
         if side == origin_side:
             opening_quantity += quantity
-            opening_quote += quantity * unit_price
+            opening_quote += quote_flow
             opening_inventory_quantity += -asset_flow if origin_side == "sell" else asset_flow
             opening_lots.append(
                 {
                     "remaining": quantity,
                     "unit_price": unit_price,
-                    "quote_fee_per_unit": fee_amount / quantity if fee_asset == quote_symbol else 0.0,
+                    "quote_fee_per_unit": fee_amount / quantity if fee_asset == quote_symbol else zero,
                 }
             )
             continue
@@ -116,14 +132,14 @@ def calculate_swing_economics(
         if unmatched <= epsilon and opening_quantity <= epsilon:
             raise SpotSwingDomainError("A Swing cannot close before its first opening execution.")
         closing_quantity += quantity
-        closing_quote += quantity * unit_price
+        closing_quote += quote_flow
         closing_inventory_quantity += asset_flow if origin_side == "sell" else -asset_flow
         reason = execution.get("reason") if isinstance(execution.get("reason"), dict) else {}
         if reason.get("action_type") == "close":
             terminal_close_price = unit_price
 
         quantity_to_match = quantity
-        matched_total = 0.0
+        matched_total = zero
         for lot in opening_lots:
             if quantity_to_match <= epsilon:
                 break
@@ -139,10 +155,8 @@ def calculate_swing_economics(
         if fee_asset == quote_symbol and quantity > epsilon:
             realized_quote_fees += fee_amount * (matched_total / quantity)
 
-    remaining_quantity = max(0.0, opening_inventory_quantity - closing_inventory_quantity)
-    terminal_residual_quantity = 0.0
-    unrecovered_quantity = 0.0
-    retained_quantity = 0.0
+    remaining_quantity = max(zero, opening_inventory_quantity - closing_inventory_quantity)
+    terminal_residual_quantity = unrecovered_quantity = retained_quantity = zero
     if terminal_close_price is not None and remaining_quantity > epsilon:
         terminal_residual_quantity = remaining_quantity
         if origin_side == "sell":
@@ -165,8 +179,8 @@ def calculate_swing_economics(
             realized_quote_fees += residual_fee
             terminal_residual_gross += residual_gross
             terminal_residual_quote_fees += residual_fee
-            lot["remaining"] = 0.0
-        remaining_quantity = 0.0
+            lot["remaining"] = zero
+        remaining_quantity = zero
     remaining_opening_quote = sum(lot["remaining"] * lot["unit_price"] for lot in opening_lots)
     remaining_open_quote_fees = sum(lot["remaining"] * lot["quote_fee_per_unit"] for lot in opening_lots)
     unrealized_gross: float | None = None
@@ -195,20 +209,20 @@ def calculate_swing_economics(
     realized_cash_gain = net_quote_cash_flow if derived_status == "closed" else None
     realized_pnl = realized_gross - realized_quote_fees
     realized_pnl_pct = (
-        realized_pnl / opening_quote * 100.0
+        realized_pnl / opening_quote * 100
         if derived_status == "closed" and opening_quote > epsilon
         else None
     )
     realized_net_asset_change_pct = (
-        net_asset_flow / opening_inventory_quantity * 100.0
+        net_asset_flow / opening_inventory_quantity * 100
         if derived_status == "closed" and opening_inventory_quantity > epsilon
         else None
     )
-    realized_asset_gain = max(0.0, net_asset_flow) if derived_status == "closed" else None
+    realized_asset_gain = max(zero, net_asset_flow) if derived_status == "closed" else None
     target_ratchet_quantity = (
         realized_asset_gain
         if objective == "accumulate_asset" and realized_asset_gain is not None and realized_asset_gain > epsilon
-        else 0.0
+        else zero
     )
     return {
         "status": derived_status,

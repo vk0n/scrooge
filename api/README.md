@@ -21,6 +21,11 @@ Default CORS origins are `http://localhost:3000` and `http://127.0.0.1:3000`. Ov
 
 The live API remains single-owner. See [Workspace ownership](../docs/tenancy.md)
 for the session boundary and requirements before introducing another user.
+The [workspace preview](../docs/tenancy.md#mt-2-isolated-workspace-preview)
+and [account books](../docs/tenancy.md#mt-3-account-books) use a separate
+test-only application. Its read-only
+[account settings](../docs/tenancy.md#account-strategy-settings) endpoint
+returns paired Office and Treasury revisions without accessing personal YAML.
 
 - Browser login exchanges the GUI credentials for a temporary `HttpOnly`, `Secure`, `SameSite=Strict` session cookie.
 - Every protected `/api/*` endpoint accepts the browser session; HTTP Basic remains available for machine clients.
