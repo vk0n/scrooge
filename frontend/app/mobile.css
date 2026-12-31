@@ -7,11 +7,12 @@
   --line:#293548;
   --paper:#101722;
   --muted:#adbbcd;
-  --jump:48px;
+  --section-bar-height:48px;
+  --jump:var(--section-bar-height);
   font-variant-numeric:tabular-nums;
 }
 .app-shell:not(.desktop-shell) .section-links {
-  display:flex; position:sticky; top:0; z-index:15; gap:2px; min-height:var(--jump);
+  display:flex; position:sticky; top:0; z-index:15; gap:2px; min-height:var(--section-bar-height);
   background:#0d141f; border-bottom:1px solid var(--line); overflow-x:auto;
 }
 .app-shell:not(.desktop-shell) .section-links button {
