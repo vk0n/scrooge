@@ -2,7 +2,7 @@
 
 import { FormEvent, memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { formatDecimal } from "../../lib/decimal-format";
-import { useDesk } from "../../components/Desk";
+import { PanelMessage, useDesk } from "../../components/Desk";
 import { SpotPlot, plotAxis, useMapFullscreen } from "../chart/SpotPlot";
 
 import { Parchment } from "../../components/Parchment";
@@ -3426,9 +3426,9 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
     return (
       <>
         <section className="panel page-shell treasury-page-shell" aria-busy={loading}>
-          <p className={error ? "dialog-scrooge dialog-scrooge-error" : "dialog-scrooge"} role="status">
+          <PanelMessage className={error ? "dialog-scrooge dialog-scrooge-error" : "dialog-scrooge"} role="status">
             {error ? "I couldn't count the vault. I'll keep trying." : "I'm checking the vault against my books."}
-          </p>
+          </PanelMessage>
           <div className="treasury-summary-grid">
             {["Total Treasure", "Total Gain", "Vault Reserve", "Bargains"].map(label => (
               <div key={label} className="treasury-summary-card">
@@ -3486,29 +3486,29 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
       <section className="panel page-shell treasury-page-shell">
         {dialog}
         {reserveIssues ? (
-          <p className="dialog-scrooge dialog-scrooge-warning treasury-mode-banner" role="alert">
+          <PanelMessage className="dialog-scrooge dialog-scrooge-warning treasury-mode-banner" role="alert">
             {reserveIssues} {reserveHolding ? (
               <button type="button" className="treasury-reserve-link" onClick={() => {setHoldingSearch("");setReserveFocusRequest(current => current + 1);}}>
                 Review Vault Reserve
               </button>
             ) : null}
-          </p>
+          </PanelMessage>
         ) : !error && portfolio.warnings.length ? (
-          <p className="dialog-scrooge dialog-scrooge-warning treasury-mode-banner">
+          <PanelMessage className="dialog-scrooge dialog-scrooge-warning treasury-mode-banner">
             I found something that needs your attention. <a href="#treasury-red-flags">Review Red Flags</a>
-          </p>
+          </PanelMessage>
         ) : !error ? (
-          <p className="dialog-scrooge treasury-mode-banner">
+          <PanelMessage className="dialog-scrooge treasury-mode-banner">
             {!spotExecutionEnabled ? "I've paused Spot trading."
               : !exchange?.is_balance_verified || exchange.is_stale ? "I haven't confirmed the latest Binance balances yet."
               : !exchange.can_trade ? "I can't trade on Binance Spot right now."
               : desk ? `I'm looking after ${managedCoinCount} ${managedCoinCount===1?"asset":"assets"}. I have ${summary.open_swing_count} open ${summary.open_swing_count===1?"Bargain":"Bargains"}.`
               : "The vault is open for business. Here's my latest count."}
-          </p>
+          </PanelMessage>
         ) : null}
 
+        {error && <PanelMessage className="dialog-scrooge dialog-scrooge-error">{error}</PanelMessage>}
         <section className="treasury-overview" aria-busy={loading}>
-          {error ? <p className="dialog-scrooge dialog-scrooge-error">{error}</p> : null}
 
           <div className="treasury-summary-grid">
             <SummaryFlipCard

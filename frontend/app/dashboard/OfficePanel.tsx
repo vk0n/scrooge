@@ -7,7 +7,7 @@ import { TradeProgress } from "./TradeProgress";
 import { computeTradeProgress } from "../../lib/trade-progress";
 import { sendInstruction, type CommandStatus, type ControlAction, type ControlEndpoint } from "../../lib/futures-instructions";
 import { usePanelActive } from "../../components/WorkspaceShell";
-import { useDesk } from "../../components/Desk";
+import { PanelMessage, useDesk } from "../../components/Desk";
 import { formatDecimal } from "../../lib/decimal-format";
 import { useConfirmation, type Decision } from "../../components/Confirmation";
 import { fetchApi } from "../../lib/api";
@@ -1374,17 +1374,17 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
       })}
       {dialog}
       {controlError ? <p className="dialog-scrooge dialog-scrooge-error">{controlError}</p> : null}
-      {loading && !data ? <p className="dialog-scrooge">Let me check my books.</p> : null}
-      {error ? <p className="dialog-scrooge dialog-scrooge-error" role="alert">{error}{data && " Here's my last report."}</p> : null}
+      {loading && !data ? <PanelMessage>Let me check my books.</PanelMessage> : null}
+      {error ? <PanelMessage className="dialog-scrooge dialog-scrooge-error" role="alert">{error}{data && " Here's my last report."}</PanelMessage> : null}
       {data ? (
         <>
-          {!error && <p className="dialog-scrooge">
+          {!error && <PanelMessage>
             {guardNotice ? "I've blocked new entries while I check the position with Binance." : desk && !data.warnings.length && tradingEnabled && openTradeInfo
               ? `I'm managing a ${openTradeInfo.side.toUpperCase()} on ${data.symbol}.${tailGuardArmed?" The Tail Guard is armed.":""}`
               : officeGreeting(data)}
             {!error && wsFallbackActive ? ` I check for updates every ${POLL_MS / 1000} seconds.` : null}
             {desk && data.warnings.length>0 && <> <a href="#office-flags">Review Red Flags →</a></>}
-          </p>}
+          </PanelMessage>}
           <div className="section-block">
             <div className="status-strip">
               {desk && hasOpenPosition && <div className="status-chip desk-pnl">

@@ -89,7 +89,6 @@
   border-radius: 0;
 }
 .workspace-view > p { margin: .8rem 1rem 0; }
-.workspace-view > .panel.chart-page-shell { padding: .75rem .75rem 0; gap: .55rem; }
 .workspace-view .market-map-footer { min-height: 1.65rem; }
 .workspace-view .market-map-workspace .chart-stack { padding-bottom: 0; }
 .workspace-view:not([hidden]):has(> .market-map-workspace) { display: flex; flex-direction: column; }
@@ -209,7 +208,7 @@
 }
 
 @container view (max-width: 600px) {
-  .desktop-shell .workspace-view > .panel:not(.chart-page-shell) { padding: 10px; }
+  .desktop-shell .workspace-view > .panel.page-shell { padding-inline: 10px; }
   .treasury-summary-breakdown > span, .treasury-summary-bargains-total-row,
   .treasury-summary-card-footer { flex-wrap: wrap; gap: 2px 6px; }
   .treasury-swing-summary span { white-space: normal; overflow-wrap: anywhere; }

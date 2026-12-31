@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { usePanelActive } from "../../components/WorkspaceShell";
+import { PanelMessage } from "../../components/Desk";
 import { fetchApi } from "../../lib/api";
 import { formatDecimal } from "../../lib/decimal-format";
 import { subscribeStatus } from "../../lib/status-stream";
@@ -834,6 +835,25 @@ function buildPriceLegendItems(
   return items;
 }
 
+// A candle refresh must draw the same live labels as a quote update, without
+// first erasing them and then resizing the plot a second time.
+function chartOverlay(data: ChartPayload, status: LiveStatusPayload | null, historical: boolean,
+  compact: boolean, rsiCaption: string | null, yRange?: [number, number]) {
+  const price = historical ? null : resolveOverlayPrice(data, status?.last_price ?? null);
+  const trade = status?.open_trade_info ?? null;
+  const relativePrice = price !== null && yRange && yRange[1] !== yRange[0]
+    ? (price - yRange[0]) / (yRange[1] - yRange[0]) : null;
+  const decision = trade ? { shapes: [], annotations: [] }
+    : buildLiveDecisionBadge(price, data, compact, relativePrice);
+  const levels = historical ? [] : resolveLiveLevels(data, status) ?? data.current_levels;
+  const color = resolveLivePriceColor(resolveLivePriceTone(trade?.unrealized_pnl));
+  const rsi = buildRsiPane(data, rsiCaption);
+  return {
+    shapes: [...buildCurrentLevelShapes(levels, price, color), ...decision.shapes, ...rsi.shapes],
+    annotations: [...decision.annotations, ...buildLivePriceAnnotations(price, trade, data, compact), ...rsi.annotations],
+  };
+}
+
 function historyDates(range: ChartRange): string {
   // Plot coordinates already represent display-zone wall time.
   const [start, end] = range.map(ms => new Date(ms).toISOString().slice(0, 10).split("-").reverse().join("."));
@@ -859,6 +879,8 @@ export default function MarketMapPanel({eventTime}:{eventTime?:string|null}): JS
     zoom: (factor: number, anchor?: number) => void;
   } | null>(null);
   const priceRenderRef = useRef<Promise<unknown> | null>(null);
+  const overlayKey = useRef("");
+  const latestQuote = useRef<LiveStatusPayload | null>(null);
 
   const [windowIndex, setWindowIndex] = useState(2);
   const { period, interval } = CHART_WINDOWS[windowIndex];
@@ -877,7 +899,6 @@ export default function MarketMapPanel({eventTime}:{eventTime?:string|null}): JS
   const [liveStatus, setLiveStatus] = useState<LiveStatusPayload | null>(null);
   const [wsConnected, setWsConnected] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
-  const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const isHistorical = !following;
   const chartQuery = new URLSearchParams({
@@ -891,6 +912,7 @@ export default function MarketMapPanel({eventTime}:{eventTime?:string|null}): JS
   const liveSymbolMatchesChart =
     wsConnected && liveStatus?.symbol?.trim().toUpperCase() === chartSymbol;
   const chartLiveStatus = following && liveSymbolMatchesChart ? liveStatus : null;
+  useEffect(() => { latestQuote.current = chartLiveStatus; }, [chartLiveStatus]);
   const quote = !archived && liveSymbolMatchesChart && Number.isFinite(liveStatus?.last_price) ? liveStatus : null;
   const latestPriceValue = quote?.last_price ?? data?.candles.at(-1)?.close ?? null;
   const quoteTime = quote?.last_price_updated_at ? formatDateTimeEu(quote.last_price_updated_at).slice(11, 16) : "";
@@ -928,7 +950,6 @@ export default function MarketMapPanel({eventTime}:{eventTime?:string|null}): JS
     const request = new AbortController();
     chartRequestRef.current = request;
     if (!silent) setLoading(true);
-    else setRefreshing(true);
     setError(null);
     try {
       const current = latestDataRef.current;
@@ -973,7 +994,6 @@ export default function MarketMapPanel({eventTime}:{eventTime?:string|null}): JS
       if (chartRequestRef.current === request) {
         chartRequestRef.current = null;
         setLoading(false);
-        setRefreshing(false);
       }
     }
   }, [chartQuery, windowMs,archived]);
@@ -1271,7 +1291,6 @@ export default function MarketMapPanel({eventTime}:{eventTime?:string|null}): JS
       visibleXRangeRef.current = shownRange;
       const chartRevisionKey = `${data.symbol}:${data.interval}:${period}`;
       const currentLevels = !archived && followLiveRef.current ? data.current_levels : [];
-      const priceShapes = buildCurrentLevelShapes(currentLevels, null);
       const dateRange = (range: ChartRange) => range.map((date) => new Date(date).toISOString().slice(0, 23));
       const sharedChartMargins = {
         t: compactChartUi ? 24 : 18,
@@ -1512,7 +1531,10 @@ export default function MarketMapPanel({eventTime}:{eventTime?:string|null}): JS
       };
 
       // All traces share x; only the bottom pane anchors its time labels.
-      const rsiPane = buildRsiPane(data, rsiCaption);
+      const yRange = visiblePriceRange(shownRange?.[0] ?? chartStartMs, shownRange?.[1] ?? chartEndMs);
+      const historical = archived || !followLiveRef.current;
+      const overlay = chartOverlay(data, historical ? null : latestQuote.current, historical, compactChartUi, rsiCaption, yRange);
+      overlayKey.current = JSON.stringify(overlay);
       const priceRender = Plotly.react(
         chartEl,
         traces,
@@ -1551,7 +1573,7 @@ export default function MarketMapPanel({eventTime}:{eventTime?:string|null}): JS
             anchor: "x",
             side: "left",
             domain: [hasRsi ? PRICE_PANE_BOTTOM : 0, 1],
-            range: visiblePriceRange(shownRange?.[0] ?? chartStartMs, shownRange?.[1] ?? chartEndMs),
+            range: yRange,
             fixedrange: true,
             tickformat: "~s",
             nticks: 6,
@@ -1582,8 +1604,7 @@ export default function MarketMapPanel({eventTime}:{eventTime?:string|null}): JS
           } : {}),
           showlegend: false,
           margin: sharedChartMargins,
-          shapes: [...priceShapes, ...rsiPane.shapes],
-          annotations: rsiPane.annotations,
+          ...overlay,
         },
         plotConfig
       );
@@ -1682,39 +1703,18 @@ export default function MarketMapPanel({eventTime}:{eventTime?:string|null}): JS
         return;
       }
 
-      const liveCurrentPrice = chartLiveStatus?.last_price ?? null;
-      const overlayPrice = isHistorical ? null : resolveOverlayPrice(data, liveCurrentPrice);
-      const liveOpenTrade = chartLiveStatus?.open_trade_info ?? null;
-      const priceTone = resolveLivePriceTone(liveOpenTrade?.unrealized_pnl);
       const plotNode = priceChartRef.current as PlotlyEventTarget;
       const yRange = plotNode._fullLayout?.yaxis?.range;
-      const currentPricePaper =
-        typeof overlayPrice === "number" &&
-        Number.isFinite(overlayPrice) &&
-        Array.isArray(yRange) &&
-        yRange.length === 2 &&
-        Number.isFinite(yRange[0]) &&
-        Number.isFinite(yRange[1]) &&
-        yRange[1] !== yRange[0]
-          ? (overlayPrice - yRange[0]) / (yRange[1] - yRange[0])
-          : null;
-      const decisionBadge = !liveOpenTrade
-        ? buildLiveDecisionBadge(overlayPrice, data, compactChartUi, currentPricePaper)
-        : { shapes: [], annotations: [] };
-      const priceShapes = [
-        ...buildCurrentLevelShapes(
-          isHistorical ? [] : resolveLiveLevels(data, chartLiveStatus) ?? data.current_levels,
-          overlayPrice,
-          resolveLivePriceColor(priceTone)
-        ),
-        ...decisionBadge.shapes,
-      ];
-      const priceAnnotations = buildLivePriceAnnotations(overlayPrice, liveOpenTrade, data, compactChartUi);
-      const rsiPane = buildRsiPane(data, rsiCaption);
-      await Plotly.relayout(priceChartRef.current, {
-        shapes: [...priceShapes, ...rsiPane.shapes],
-        annotations: [...decisionBadge.annotations, ...priceAnnotations, ...rsiPane.annotations],
-      });
+      const overlay = chartOverlay(data, chartLiveStatus, isHistorical, compactChartUi, rsiCaption, yRange);
+      const key = JSON.stringify(overlay);
+      if (key === overlayKey.current) return;
+      overlayKey.current = key;
+      try {
+        await Plotly.relayout(plotNode, overlay);
+      } catch (error) {
+        if (overlayKey.current === key) overlayKey.current = "";
+        throw error;
+      }
     };
 
     void applyLiveOverlay().catch((err: unknown) => {
@@ -1728,12 +1728,12 @@ export default function MarketMapPanel({eventTime}:{eventTime?:string|null}): JS
 
   return (
     <section className="panel page-shell chart-page-shell">
-      <p className="dialog-scrooge">
+      <PanelMessage>
         {error ? data ? "I couldn't refresh the map. Check the timestamp before trading." : "I couldn't draw the map."
           : !data ? "I'm drawing the market map."
           : archived ? `I've turned the map back to ${formatDateTimeEu(eventTime)}.` : isHistorical ? `I've turned the map back to ${historyWindow}.`
           : `I'm tracking ${chartSymbol}.`}
-      </p>
+      </PanelMessage>
       <section className={`market-map-workspace${chartsExpanded ? " market-map-workspace-fullscreen" : ""}`} aria-label="Market Map">
         <header className="market-map-header">
           <div className="market-map-quote">
@@ -1820,9 +1820,7 @@ export default function MarketMapPanel({eventTime}:{eventTime?:string|null}): JS
             <header className="chart-panel-head">
               <div className="chart-panel-title-wrap">
                 <h3 className="chart-panel-title">{chartsExpanded ? `${chartSymbol} · Price & Equity` : "Price & Equity"}</h3>
-                <span className="market-map-caption" role="status">
-                  {loading ? "Loading candles…" : refreshing ? "Updating candles…" : ""}
-                </span>
+                {loading && !data && <span className="market-map-caption" role="status">Loading candles…</span>}
               </div>
               {priceLegendItems.length ? (
                 <div className="chart-panel-legend-wrap">

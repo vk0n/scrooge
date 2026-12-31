@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ComponentPropsWithoutRef } from "react";
 import type { StatusPayload } from "../app/dashboard/OfficePanel";
 import type { PortfolioPayload } from "../app/treasury/TreasuryPanel";
 import { fetchApi } from "../lib/api";
@@ -9,6 +9,25 @@ import { vaultReserve } from "../lib/vault-reserve";
 
 export const Desk = createContext<{asset:string|null; bargain:string|null; map:boolean}|null>(null);
 export const useDesk = () => useContext(Desk);
+
+export function PanelMessage({children, className = "dialog-scrooge", ...props}: ComponentPropsWithoutRef<"p">) {
+  const text = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const node = text.current;
+    const workspace = node?.closest<HTMLElement>(".workspace");
+    if (!node || !workspace || typeof ResizeObserver === "undefined") return;
+    // Measure only the natural text height; stretching the outer banner must
+    // not prevent both panes from shrinking again when a message gets shorter.
+    const align = () => {
+      const heights = Array.from(workspace.querySelectorAll<HTMLElement>(".panel-message-text"), el => el.offsetHeight);
+      workspace.style.setProperty("--message-height", `${Math.max(0, ...heights)}px`);
+    };
+    const observer = new ResizeObserver(align);
+    observer.observe(node);
+    return () => { observer.disconnect(); align(); };
+  }, []);
+  return <p className={className} {...props}><span className="panel-message-text" ref={text}>{children}</span></p>;
+}
 
 // The visible panel supplies the header. When hidden, refresh just the report,
 // without mounting editors, history or other per-panel subscriptions.

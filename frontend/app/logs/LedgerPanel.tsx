@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { useDesk } from "../../components/Desk";
+import { PanelMessage, useDesk } from "../../components/Desk";
 
 import { usePanelActive } from "../../components/WorkspaceShell";
 import { buildWebSocketUrl, fetchApi, handleWebSocketAuthClose } from "../../lib/api";
@@ -222,12 +222,12 @@ export default function LedgerPanel(): JSX.Element {
 
   return (
     <section className="panel page-shell logs-page-panel">
-      <p className={`dialog-scrooge${error ? " dialog-scrooge-error" : ""}`} role="status">
+      <PanelMessage className={`dialog-scrooge${error ? " dialog-scrooge-error" : ""}`} role="status">
         {error ? "I couldn't refresh the Ledger." : loading ? "I'm opening the Ledger."
           : hasNewerEntries ? `I've turned to page ${pageIndex+1}.`
           : filtered ? "I'm checking the whole Ledger for matches."
-          : wsConnected ? "I'll add new entries at the top." : "I'm checking for new entries periodically."}
-      </p>
+          : "I record every important event here."}
+      </PanelMessage>
       <div className="ledger-scope-switch" role="group" aria-label="Ledger entries">
         {(["all", "trades", "treasury"] as LedgerScope[]).map((option) => (
           <button

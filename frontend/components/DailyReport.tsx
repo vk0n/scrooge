@@ -31,7 +31,7 @@ function ReportBody({report}:{report:Report}) {
   const bargains = dailyActivity("Bargain", t);
   return <>
     <div className="dialog-scrooge daily-intro">
-      {report.date===report.latest && <p>Good morning, Boss.</p>}
+      {report.date===report.latest && <p>Good day, Sir.</p>}
       {trades && <p><strong>Office:</strong> {trades}</p>}
       {bargains && <p><strong>Treasury:</strong> {bargains}</p>}
       {!trades && !bargains && <p>It was a quiet day.</p>}
