@@ -53,24 +53,15 @@
   /* Single-panel tablets, including landscape phones and short windows.
      WorkspaceShell decides when to switch to the resizable desktop. */
   .app-shell:not(.desktop-shell) {
-    --jump:68px;
     grid-template-columns:minmax(0,1fr);
     gap:12px;
   }
   .app-shell:not(.desktop-shell) .top-nav {
-    display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center;
-    gap:10px; padding:8px 12px; top:4px; background:#0d121b; border-radius:12px;
+    position:relative; top:auto; padding:8px 12px; background:#0d121b; border-radius:12px;
   }
-  .app-shell:not(.desktop-shell) .nav-header { display:contents; }
   .app-shell:not(.desktop-shell) .nav-brand { font-size:15px; gap:7px; }
   .app-shell:not(.desktop-shell) .nav-brand-mark { width:36px; height:36px; }
-  .app-shell:not(.desktop-shell) .nav-actions { grid-column:3; grid-row:1; }
-  .app-shell:not(.desktop-shell) .nav-footer { margin:0; grid-column:2; grid-row:1; min-width:0; }
-  .app-shell:not(.desktop-shell) .nav-links { justify-content:safe center; padding:0; gap:4px; }
-  .app-shell:not(.desktop-shell) .nav-link {
-    display:flex; align-items:center; justify-content:center; min-height:44px; padding:6px clamp(5px,1vw,10px); border-radius:9px; font-size:14px;
-  }
-  .app-shell:not(.desktop-shell) :is(.nav-link.active,.ledger-scope-button[aria-pressed=true],
+  .app-shell:not(.desktop-shell) :is(.ledger-scope-button[aria-pressed=true],
     .market-map-timeframe[aria-pressed=true],.market-map-tool[aria-pressed=true],
     .status-performance-window-btn[aria-pressed=true],.treasury-ledger-filter button[aria-pressed=true]) {
     color:var(--sds-selection-on-tint); background:var(--sds-selection-fill); border-color:var(--sds-selection-edge); box-shadow:none;
@@ -151,19 +142,16 @@
   .app-shell .treasury-cash-action-bar { display:flex; flex-wrap:wrap; }
   .app-shell .treasury-spot-order-preview > div { flex-wrap:wrap; }
 }
-@media (min-width:761px) and (max-width:960px) {
-  body.logs-page-active { padding-bottom:0; }
-}
-@media (max-width:760px) {
-  body,body.logs-page-active,body:has(.app-shell > .chart-page-shell) {
+body:has(.app-shell > .bottom-nav) {
     --bottom-nav-inset:6px;
     --bottom-nav-padding:4px;
     --bottom-nav-safe-area:env(safe-area-inset-bottom,0px);
     --bottom-nav-link-height:var(--sds-target-touch);
     --bottom-nav-space:calc(66px + var(--bottom-nav-safe-area));
     padding-bottom:var(--bottom-nav-space);
-  }
-  html { scroll-padding-bottom:76px; }
+}
+html:has(.app-shell > .bottom-nav) { scroll-padding-bottom:calc(76px + env(safe-area-inset-bottom,0px)); }
+@media (max-width:760px) {
   .app-shell { grid-template-columns:minmax(0,1fr); padding:6px; gap:6px; }
   .app-shell > * { min-width:0; }
   .app-shell .top-nav {
@@ -173,18 +161,17 @@
   .nav-brand-mark { width:30px; height:30px; }
   .nav-header,.nav-brand { gap:5px; }
   .nav-brand { font-size:14px; }
-  .top-nav .nav-link,.top-nav .nav-service-icon { display:inline-flex; align-items:center; justify-content:center; }
+  .top-nav .nav-service-icon { display:inline-flex; align-items:center; justify-content:center; }
   .top-nav .nav-service-btn { display:grid; place-items:center; border-color:var(--line); color:var(--muted); background:#151d29; }
   .top-nav .nav-service-btn-enabled { color:var(--gold); }
   .top-nav .nav-bell-notice { right:-44px; }
   .wide-word { display:none; }
-  .top-nav :is(.nav-link,.nav-service-btn) {
+  .top-nav .nav-service-btn {
     min-height:40px; padding:5px 7px; font-size:12px; white-space:nowrap;
   }
   .top-nav .nav-brand { min-height:40px; }
   .bottom-nav { inset-inline:6px; gap:3px; border-radius:12px; }
-  .bottom-nav-link { font-size:14px; padding:4px; }
-  .bottom-nav-link.active,.app-shell :is(.ledger-scope-button,.market-map-timeframe,.status-performance-window-btn,.treasury-ledger-filter button)[aria-pressed=true] {
+  .app-shell :is(.ledger-scope-button,.market-map-timeframe,.status-performance-window-btn,.treasury-ledger-filter button)[aria-pressed=true] {
     color:var(--sds-selection-on-tint); background:var(--sds-selection-fill); border-color:var(--sds-selection-edge);
   }
   .app-shell .page-shell { padding:var(--sds-gutter); gap:var(--sds-section-gap); border-radius:11px; }

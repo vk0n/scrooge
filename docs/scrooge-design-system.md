@@ -203,7 +203,7 @@ never depend on an animation event. Keep timeouts independent of CSS.
 Use [workspace.ts](../frontend/lib/workspace.ts) for layout selection and
 split bounds. Width and height are CSS pixels. At 960 × 540 or above in
 landscape use the resizable workspace (50/50 default). Otherwise show one
-view, with bottom navigation through 760 px and a compact top bar above it.
+view, with bottom navigation and a compact top bar at every single-panel width.
 Use the actual pane width for internal adaptation (existing `view` container
 queries at 600, 820 and 1080 px). Input capability is independent of layout.
 Account for safe areas, the soft keyboard and zoom. Keep navigation and

@@ -95,37 +95,36 @@ function FlipCue(): JSX.Element {
 }
 
 function SummaryFlipCard({
-  hero = false,
+  card,
   front,
   back,
   frontLabel,
   backLabel,
 }: {
-  hero?: boolean;
+  card: "treasure" | "gain";
   front: JSX.Element;
   back: JSX.Element;
   frontLabel: string;
   backLabel: string;
 }): JSX.Element {
-  const [flipped, setFlipped] = useState<boolean>(false);
+  const views = useViews();
+  const [flipped, setFlipped] = useState(() => views.current.summaryFaces?.[card] ?? false);
   const faceId = useId();
 
   return (
     <button
       type="button"
-      className={`treasury-summary-card treasury-summary-card-flip${hero ? " treasury-summary-card-hero" : ""}`}
+      className={`treasury-summary-card treasury-summary-card-flip${card === "treasure" ? " treasury-summary-card-hero" : ""}`}
       aria-label={flipped ? frontLabel : backLabel}
       aria-describedby={faceId}
       aria-pressed={flipped}
-      onClick={() => setFlipped((current) => !current)}
+      onClick={() => {
+        views.current.summaryFaces = { ...views.current.summaryFaces, [card]: !flipped };
+        setFlipped(!flipped);
+      }}
     >
-      <span id={faceId} className="treasury-summary-card-flip-inner">
-        <span className="treasury-summary-card-flip-face treasury-summary-card-flip-front" aria-hidden={flipped}>
-          {front}
-        </span>
-        <span className="treasury-summary-card-flip-face treasury-summary-card-flip-back" aria-hidden={!flipped}>
-          {back}
-        </span>
+      <span id={faceId} className={`treasury-summary-card-flip-face treasury-summary-card-flip-${flipped ? "back" : "front"}`}>
+        {flipped ? back : front}
       </span>
     </button>
   );
@@ -3598,7 +3597,7 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
 
           <div className="treasury-summary-grid">
             <SummaryFlipCard
-              hero
+              card="treasure"
               frontLabel="Show Total Treasure"
               backLabel="Show Total Treasure breakdown"
               front={<>
@@ -3649,6 +3648,7 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
               </>}
             />
             <SummaryFlipCard
+              card="gain"
               frontLabel="Show Total Gain"
               backLabel="Show Total Gain breakdown"
               front={<>

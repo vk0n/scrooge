@@ -108,6 +108,7 @@ best_params*
 optimization_results.csv
 ROADMAP.md
 /PRODUCTION.md
+/SECURITY-AUDIT-EXTERNAL.md
 runtime/*
 !runtime/.gitkeep
 backtest_artifacts/

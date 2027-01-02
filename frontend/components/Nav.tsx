@@ -74,18 +74,6 @@ export default function Nav({ desktop = false, children }: { desktop?: boolean; 
             </div>
           ) : null}
         </div>
-        {isAuthed && !desktop ? (
-          <div className="nav-footer">
-            <div className="nav-links">
-              {PRIMARY_LINKS.map((link) => (
-                <Link key={link.href} href={link.href} className={`nav-link${activeLink === link ? " active" : ""}`}
-                  aria-current={activeLink === link ? "page" : undefined}>
-                  {link.label}
-                </Link>
-              ))}
-            </div>
-          </div>
-        ) : null}
       </nav>
       {isAuthed && !desktop ? (
         <nav className="bottom-nav" aria-label="Mobile navigation">

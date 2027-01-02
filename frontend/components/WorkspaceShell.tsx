@@ -24,6 +24,7 @@ type Views = {
   ledger?: LedgerView;
   bargains?: BargainView;
   overviewOpen?: boolean;
+  summaryFaces?: Partial<Record<"treasure" | "gain", boolean>>;
   activity?: Omit<BargainView, "phase"> & { symbol: string };
   activityOrigin?: {symbol: string; top: number};
   mapOrigin?: {activity: string | null; id: string};

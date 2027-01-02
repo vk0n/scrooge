@@ -21,22 +21,13 @@
 .office-panel .position-accordion-summary::after { margin-right: 4px; }
 .asset-activity-open > span:last-child { font-size: var(--sds-type-figure); }
 .contract-dialog { --line: var(--sds-divider); --gold: var(--sds-selection); }
-@media (min-width:761px) {
-  .app-shell:not(.desktop-shell) .top-nav:has(.panel-tools:not(:empty)) {
-    grid-template-columns: auto minmax(0,1fr) auto auto;
-  }
-  .app-shell:not(.desktop-shell) .panel-tools:not(:empty) { grid-column: 3; grid-row: 1; }
-  .app-shell:not(.desktop-shell) .top-nav:has(.panel-tools:not(:empty)) .nav-actions { grid-column: 4; }
+.nav-header:has(.panel-tools:not(:empty)) {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto minmax(0,1fr);
+  gap: 4px;
 }
-@media (max-width: 760px) {
-  .nav-header:has(.panel-tools:not(:empty)) {
-    display: grid;
-    grid-template-columns: minmax(0,1fr) auto minmax(0,1fr);
-    gap: 4px;
-  }
-  .nav-header .nav-brand { justify-self: start; }
-  .nav-header .nav-actions { justify-self: end; }
-}
+.nav-header .nav-brand { justify-self: start; }
+.nav-header .nav-actions { justify-self: end; }
 @media (max-width: 399px) {
   .nav-header:has(.panel-tools:not(:empty)) {
     grid-template-columns: 40px 40px minmax(0,1fr) 40px 40px;
