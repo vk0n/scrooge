@@ -676,7 +676,7 @@ pre {
 }
 
 /* Keep the touch target around a smaller visible owner command. */
-.app-shell .office-panel :is(.trade-suggest-toolbar,.office-runtime-toolbar,.position-controls-actions) > button.dialog-user-btn:not(.button-success,.button-danger) {
+.app-shell .office-panel :is(.trade-suggest-toolbar,.office-runtime-toolbar) > button.dialog-user-btn:not(.button-success,.button-danger) {
   flex: 0 1 auto;
   width: fit-content;
   min-width: 0;
@@ -4933,10 +4933,6 @@ button.treasury-summary-card-swings:focus-visible,
   color: var(--value-negative-surface);
 }
 
-.treasury-close-protected-option {
-  margin-bottom: 0.35rem;
-}
-
 .treasury-swing-close-button {
   width: auto;
   min-width: 9rem;
@@ -5007,12 +5003,6 @@ button.treasury-summary-card-swings:focus-visible,
   .trade-amounts .metric-value { font-size: 12px; }
 }
 
-.trade-manage-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 0.62rem;
-}
-
 .trade-opened-meta {
   margin: -0.08rem 0 0;
   display: inline-flex;
@@ -5023,144 +5013,6 @@ button.treasury-summary-card-swings:focus-visible,
   color: #aab4c6;
   font-size: 0.8rem;
   line-height: 1.3;
-}
-
-.trade-manage-card {
-  gap: 0.44rem;
-}
-
-.trade-manage-card-with-quick-btn {
-  position: relative;
-}
-
-.trade-manage-card-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.48rem;
-}
-
-.office-panel .dialog-user-btn.trade-manage-quick-btn {
-  position: absolute;
-  top: 0.54rem;
-  right: 0.65rem;
-  z-index: 1;
-  flex: 0 0 auto;
-  min-height: 1.7rem;
-  min-width: 1.9rem;
-  padding: 0.12rem 0.36rem;
-  border-radius: 999px;
-  border-color: rgba(150, 117, 49, 0.72);
-  background: linear-gradient(180deg, rgba(78, 55, 19, 0.82), rgba(49, 37, 15, 0.9));
-  color: #ffe0a8;
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 223, 158, 0.08),
-    0 0 0 1px rgba(54, 39, 11, 0.28);
-  line-height: 1;
-  letter-spacing: 0;
-  white-space: nowrap;
-  text-align: center;
-}
-
-.office-panel .dialog-user-btn.trade-manage-quick-btn:hover:not(:disabled) {
-  border-color: rgba(186, 150, 74, 0.82);
-  background: linear-gradient(180deg, rgba(100, 72, 27, 0.88), rgba(60, 44, 16, 0.94));
-  color: #ffe9c3;
-}
-
-.trade-manage-quick-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1em;
-  height: 1em;
-  font-size: 0.86rem;
-  line-height: 1;
-}
-
-.trade-manage-guard-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  min-width: 1.9rem;
-  min-height: 1.7rem;
-  padding: 0.12rem 0.36rem;
-  border: 1px solid rgba(50, 151, 111, 0.68);
-  border-radius: 999px;
-  background: linear-gradient(180deg, rgba(18, 56, 43, 0.82), rgba(14, 38, 30, 0.9));
-  color: var(--value-positive-surface);
-  line-height: 1;
-  cursor: help;
-  letter-spacing: 0;
-  white-space: nowrap;
-  text-align: center;
-  box-shadow:
-    inset 0 0 0 1px rgba(143, 227, 183, 0.06),
-    0 0 0 1px rgba(14, 40, 31, 0.3);
-}
-
-.trade-manage-card-with-quick-btn .trade-manage-guard-badge {
-  position: absolute;
-  top: 0.54rem;
-  right: 0.65rem;
-  z-index: 1;
-}
-
-.trade-manage-guard-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1em;
-  height: 1em;
-  font-size: 0.86rem;
-  line-height: 1;
-}
-
-  .trade-edit-row {
-  display: grid;
-  grid-template-columns: minmax(160px, 1fr) auto;
-  align-items: end;
-  gap: 0.46rem;
-}
-
-.trade-edit-field {
-  min-width: 0;
-  gap: 0.24rem;
-  font-size: 0.83rem;
-}
-
-.trade-edit-field > input {
-  min-height: 1.9rem;
-  padding: 0.28rem 0.48rem;
-}
-
-.trade-edit-preview {
-  margin: -0.04rem 0 0;
-  font-size: 0.76rem;
-  line-height: 1.3;
-  font-family: var(--sds-mono);
-}
-
-.trade-edit-preview-tight {
-  margin-top: -0.18rem;
-}
-
-.trade-manage-readonly-value {
-  color: #d6e0ef;
-}
-
-.trade-manage-readonly-qualifier {
-  color: #92a1b7;
-  font-size: 0.82em;
-  font-weight: 400;
-}
-
-.trade-manage-readonly-note {
-  margin: -0.02rem 0 0;
-  color: #b9c7d9;
-  font-size: 0.78rem;
-  line-height: 1.35;
 }
 
 .traits-accordion-body {
@@ -5195,16 +5047,6 @@ button.treasury-summary-card-swings:focus-visible,
 .position-control-item button {
   width: auto;
   min-width: 7.3rem;
-}
-
-.position-controls-actions {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-}
-
-.position-close-btn {
-  min-width: 220px;
 }
 
 .button-neutral {
@@ -6499,36 +6341,9 @@ main.login-shell {
     transform: none;
   }
 
-  .position-control-item button,
-  .position-close-btn {
+  .position-control-item button {
     width: 100%;
     min-width: 0;
-  }
-
-  .trade-edit-row {
-    grid-template-columns: 1fr;
-    gap: 0.42rem;
-  }
-
-  .trade-manage-card-head {
-    align-items: flex-start;
-    flex-direction: row;
-  }
-
-  .office-panel .dialog-user-btn.trade-manage-quick-btn {
-    top: 0.54rem;
-    right: 0.65rem;
-    min-height: 1.62rem;
-    min-width: 1.82rem;
-    padding: 0.1rem 0.32rem;
-  }
-
-  .trade-manage-quick-icon {
-    font-size: 0.88rem;
-  }
-
-  .trade-edit-preview {
-    font-size: 0.72rem;
   }
 
   .chart-control-field {

@@ -83,13 +83,7 @@ body.chart-fullscreen-active .desktop-shell .top-nav { z-index: auto; }
 .desktop-shell .clause-heading { flex-wrap:wrap; }
 .desktop-shell .desk-tools small { font-size:12px; }
 .desktop-shell .desk-risk:empty { display:none; }
-.desktop-shell .position-controls-actions {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0,1fr));
-  gap: 10px;
-}
-.desktop-shell .position-controls-actions > .dialog-user-btn { justify-self: end; }
-.desktop-shell .position-controls-actions button { flex:1; min-width:0; }
+
 .desktop-shell .trade-history-composite-card {
   padding:6px 8px; gap:4px; background:transparent; border:0; border-radius:0;
   border-top:1px solid var(--line); align-content:start;

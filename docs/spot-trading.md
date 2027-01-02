@@ -111,7 +111,9 @@ observation reaches the latest closed minute and the current price also qualifie
 Legacy Bargains without an observation retain their actual age and start tracking
 from the first available live close.
 
-Automatic buybacks use only the Bargain’s remaining net sale proceeds, including estimated fees. Fill-or-kill limits enforce the budget. Manual closes retain separate funding authorization. Cash assets use surplus proceeds to repair their own missing coins before keeping cash.
+Automatic and manual buybacks use only the Bargain’s remaining net sale proceeds, including estimated fees. Both use fill-or-kill limit orders. A manual close overrides the timing of the buyback, including for older Bargains. It cannot draw on Spendable Cash, Protected Cash or another Bargain’s proceeds. The owner reviews the committed budget and projected inventory gap. If the reviewed quantity no longer fits the budget or inventory cap, a fresh preview is required. An unfilled order leaves the Bargain open.
+
+Cash assets use surplus proceeds to repair their own missing coins before keeping cash. Asset accumulation uses the full available budget. In both cases, settlement records any missing units in Inventory Recovery and preserves Target. Actual fills, fees and quantity rounding determine the final gap.
 
 The runtime refreshes balances, reserve, Swing state, and campaign state after every terminal fill. A retryable, non-terminal, or uncertain order stops the batch rather than risking duplicate spend.
 

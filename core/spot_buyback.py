@@ -102,11 +102,17 @@ def execution_trigger(state, entry):
     return state["trigger"]
 
 
-def buyback_plan(state, swing, economics, price, budget, fee, gap):
-    entry = economics["weighted_opening_price"]
+def buyback_quantity(swing, economics, price, budget, fee, gap):
+    """The owner can override timing, never the Bargain's funding or inventory cap."""
     amount = budget / (price*(1+fee))
     if swing["trading_objective"] == "accumulate_cash":
         amount = min(amount, economics["remaining_quantity"] + gap)
+    return amount
+
+
+def buyback_plan(state, swing, economics, price, budget, fee, gap):
+    entry = economics["weighted_opening_price"]
+    amount = buyback_quantity(swing, economics, price, budget, fee, gap)
     trigger = execution_trigger(state, entry)
     observation = price if state["phase"] == "Static" else state["observed"]
     reached = trigger is not None and max(price, observation) <= trigger

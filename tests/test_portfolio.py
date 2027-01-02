@@ -2472,14 +2472,14 @@ class PortfolioPhaseOneTests(unittest.TestCase):
                 ],
             }
         )
-        with self.assertRaisesRegex(ValueError, "Authorize Protected Cash"):
-            portfolio_service.create_bargain_close_preview("protected-loss-close")
-        close_preview = portfolio_service.create_bargain_close_preview(
-            "protected-loss-close",
-            use_protected_cash=True,
-        )
-        self.assertTrue(close_preview["request"]["use_protected_cash"])
-        self.assertGreater(close_preview["request"]["estimated_protected_cash_required"], 0)
+        with self.assertRaisesRegex(ValueError, "committed proceeds"):
+            portfolio_service.create_bargain_close_preview("protected-loss-close", use_protected_cash=True)
+        close_preview = portfolio_service.create_bargain_close_preview("protected-loss-close")
+        self.assertEqual(close_preview["available_quote_quantity"], 9)
+        self.assertLess(close_preview["requested_quantity"], .9)
+        self.assertGreater(close_preview["request"]["projected_gap"], 0)
+        self.assertAlmostEqual(close_preview["request"]["estimated_spendable"], 0)
+        self.assertAlmostEqual(close_preview["request"]["estimated_protected_cash_required"], 0)
 
         released, _ = portfolio_service.release_portfolio_retained_cash({"quantity": 10})
         self.assertEqual(released["portfolio"]["summary"]["vault_reserve_retained"], 15)

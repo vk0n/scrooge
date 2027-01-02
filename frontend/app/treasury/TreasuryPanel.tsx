@@ -171,8 +171,7 @@ type SpotOrderIntent = {
     preview_expires_at_ms?: number;
     use_protected_cash?: boolean;
     estimated_protected_cash_required?: number;
-    estimated_committed?:number;
-    estimated_spendable?:number;
+    reason?: { committed_budget?: number };
     projected_gap?:number|null;
     projected_target_quantity?: number | null;
   };
@@ -1385,10 +1384,11 @@ function spotDecision(preview: SpotOrderIntent, options: {
   pnl?: number | null;
 }): Decision {
   const { feeFuel, intake, bargain, pnl } = options;
+  const buyback = !!bargain && preview.side === "buy";
   const side = preview.side === "buy" ? "Buy" : "Sell";
   const asset = preview.asset_symbol;
   const details: [string, string][] = [
-    [feeFuel ? "Est. before fees" : "Quantity", `${formatNumber(preview.requested_quantity, 8)} ${asset}`],
+    [feeFuel || buyback ? "Est. before fees" : "Quantity", `${formatNumber(preview.requested_quantity, 8)} ${asset}`],
     [feeFuel ? "Spendable budget" : "Estimated value", `${formatNumber(preview.estimated_quote_value, 8)} ${preview.quote_symbol}`]
   ];
   if (bargain) details.push(["Open PnL", formatSignedCurrency(pnl)]);
@@ -1396,20 +1396,25 @@ function spotDecision(preview: SpotOrderIntent, options: {
   else if (preview.request?.projected_target_quantity != null) {
     details.push(["Projected Target", `${formatNumber(preview.request.projected_target_quantity, 8)} ${asset}`]);
   }
-  if (bargain && preview.side==="buy" && preview.request?.estimated_committed != null) {
-    details.push(["Committed",formatCurrency(preview.request.estimated_committed)],
-      ["Spendable",formatCurrency(preview.request.estimated_spendable ?? 0)]);
+  if (buyback) {
+    const budget = preview.request?.reason?.committed_budget;
+    if (budget == null || !Number.isFinite(budget) || budget <= 0 || preview.request?.use_protected_cash)
+      throw new Error("I couldn’t verify this Bargain’s committed budget. No order was sent.");
+    details.push(["Committed budget",formatCurrency(budget)]);
   }
   if (bargain && preview.request?.projected_gap != null)
-    details.push(["Est. gap before fees",`${formatNumber(preview.request.projected_gap,8)} ${asset}`]);
+    details.push(["Est. asset gap after close",`${formatNumber(preview.request.projected_gap,8)} ${asset}`]);
   if (preview.request?.use_protected_cash) {
     details.push(["Protected Cash", `Allowed (est. ${formatCurrency(preview.request.estimated_protected_cash_required ?? 0)})`]);
   }
   return {
     title: bargain ? `Close ${bargain}` : feeFuel ? "Top Up BNB Fuel" : `${side} ${asset}`,
     action: `${side} ${asset}`, danger: true, details,
-    estimateNote: bargain ? "The market price and PnL are estimates until the order fills." : "The final market price and value may vary.",
-    message: `I'll place a real ${preview.side} order on Binance Spot. It may fill immediately. I can't reverse a fill.`,
+    estimateNote: buyback ? "Quantity, gap and PnL are estimates. Fees and exchange rounding affect the final result."
+      : bargain ? "The market price and PnL are estimates until the order fills." : "The final market price and value may vary.",
+    message: buyback
+      ? "I’ll use only this Bargain’s proceeds on Binance Spot. The order must fill in full immediately or the Bargain stays open. Any missing coins go to Inventory Recovery. I can’t reverse a fill."
+      : `I'll place a real ${preview.side} order on Binance Spot. It may fill immediately. I can't reverse a fill.`,
     expiresAt: preview.preview_expires_at_ms ?? preview.request?.preview_expires_at_ms
   };
 }
@@ -1449,7 +1454,7 @@ function treasuryClauses(rules: TreasuryRules): JSX.Element {
       <p>8. <span className="contract-term">Adaptive Goal.</span> After fourteen full days I deduct one percentage point, then deduct weekly. Every eight deductions the weekly step grows by one point. BTC trend, efficiency and direction each subtract one point when Up or add one when Down. I replace these adjustments daily and never exceed the initial Goal.</p>
       <p>9. <span className="contract-term">Peak buyback.</span> Reaching a negative Goal arms the buyback unless the initial Goal is already met. Once armed, I follow the highest observed minute close and wait for a pullback equal to daily volatility. Earlier Goals no longer apply.</p>
       <p>10. <span className="contract-term">Inventory recovery.</span> Losses never reduce Target. Gains and Accumulation repair missing coins first, including each cash asset’s own shortfall.</p>
-      <p>11. <span className="contract-term">Committed cash.</span> Each automatic buyback may spend only its own sale proceeds, including fees.</p>
+      <p>11. <span className="contract-term">Committed cash.</span> Every buyback, including a manual close, uses only its own sale proceeds, including fees.</p>
     </>
   );
 }
@@ -2148,13 +2153,11 @@ function SwingLedgerRow({
   swing,
   activity = null,
   occurredAt,
-  summary,
   onBargainClosed,
 }: {
   swing: SpotSwing;
   activity?: string | null;
   occurredAt: string;
-  summary: PortfolioSummary;
   onBargainClosed: () => Promise<void>;
 }): JSX.Element {
   const views = useViews();
@@ -2175,10 +2178,9 @@ function SwingLedgerRow({
   const selected=desk?.map && desk.bargain===swing.swing_id;
   const [closeStatus, setCloseStatus] = useState<string | null>(null);
   const [closeError, setCloseError] = useState<string | null>(null);
-  const [useProtectedCash, setUseProtectedCash] = useState<boolean>(false);
   const economics = swing.economics;
   const { ask, dialog } = useConfirmation(JSON.stringify([
-    swing.swing_id, economics.status, economics.remaining_quantity, useProtectedCash, summary.vault_reserve_retained
+    swing.swing_id, economics.status, economics.remaining_quantity, swing.committed
   ]));
   const showsRealizedAssetPnl = economics.status === "closed"
     && swing.trading_objective === "accumulate_asset";
@@ -2201,10 +2203,6 @@ function SwingLedgerRow({
   const quantity = economics.opening_quantity || swing.planned_quantity;
   const fees = Object.entries(economics.fees_by_asset);
   const canClose = economics.status !== "closed" && economics.opening_quantity > 0 && economics.remaining_quantity > 0;
-  const canAuthorizeProtectedClose = canClose
-    && swing.origin_side === "sell"
-    && (economics.unrealized_pnl_quote ?? 0) < 0
-    && summary.vault_reserve_retained > 0;
 
   async function closeBargain(): Promise<void> {
     if (closing || !canClose) return;
@@ -2214,7 +2212,7 @@ function SwingLedgerRow({
     try {
       const preview = await fetchApi<SpotOrderIntent>(
         `/api/portfolio/bargains/${encodeURIComponent(swing.swing_id)}/close-preview`,
-        { method: "POST", body: { use_protected_cash: useProtectedCash } }
+        { method: "POST", body: {} }
       );
       const confirmed = await ask(spotDecision(preview, {
         bargain: swingIdentity(swing.swing_id), pnl: economics.unrealized_pnl_quote
@@ -2346,20 +2344,6 @@ function SwingLedgerRow({
           {canClose ? (
             <div className="treasury-swing-close">
               <div aria-live="polite">
-                {canAuthorizeProtectedClose ? (
-                  <label className="treasury-protected-cash-option treasury-close-protected-option">
-                    <input
-                      type="checkbox"
-                      checked={useProtectedCash}
-                      onChange={(event) => setUseProtectedCash(event.target.checked)}
-                      disabled={closing}
-                    />
-                    <span>
-                      Use Protected Cash if committed + spendable cash is insufficient
-                      ({formatCurrency(summary.vault_reserve_retained)} available)
-                    </span>
-                  </label>
-                ) : null}
                 {closeStatus ? <p>{closeStatus}</p> : null}
                 {closeError ? <p className="form-error">{closeError}</p> : null}
               </div>
@@ -2601,7 +2585,6 @@ function PortfolioBargainLedger({
                 key={entry.entry_id}
                 swing={entry.swing}
                 occurredAt={entry.occurred_at}
-                summary={summary}
                 onBargainClosed={async () => {
                   await onBargainClosed();
                   await loadEntries(offset);
@@ -2623,14 +2606,12 @@ function PortfolioBargainLedger({
 
 function AssetLedger({
   holding,
-  summary,
   refreshKey,
   standalone = false,
   onPortfolioUpdated,
   onReload,
 }: {
   holding: PortfolioHolding;
-  summary: PortfolioSummary;
   refreshKey: string;
   standalone?: boolean;
   onPortfolioUpdated: (response: CreatePortfolioTransactionResponse) => void;
@@ -2838,7 +2819,6 @@ function AssetLedger({
                     activity={holding.asset_symbol}
                     swing={entry.swing}
                     occurredAt={entry.occurred_at}
-                    summary={summary}
                     onBargainClosed={async () => {
                       await onReload();
                       await loadEntries(offset);
@@ -3080,7 +3060,7 @@ function UsdtReserveCard({
         <TreasuryCashActions holding={holding} summary={summary} exchange={exchange}
           onPortfolioUpdated={onPortfolioUpdated} onReload={onReload} />
         {expanded ? (
-          <AssetLedger holding={holding} summary={summary} refreshKey={refreshKey}
+          <AssetLedger holding={holding} refreshKey={refreshKey}
             onPortfolioUpdated={onPortfolioUpdated} onReload={onReload} />
         ) : null}
       </div>
@@ -3654,7 +3634,7 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
         {priceIssue && <span role="status" className="quote-warning">{priceIssue === "stale" ? "Valued at last known prices" : "Prices unverified"}</span>}
         {activity && <div className="bargain-detail" id="asset-activity">
           <DetailHeader title={`${activity} Bargains`} parent="Assets" onBack={backToAsset} />
-          {activityHolding ? <AssetLedger key={activity} standalone holding={activityHolding} summary={summary}
+          {activityHolding ? <AssetLedger key={activity} standalone holding={activityHolding}
             refreshKey={[activityHolding.quantity, activityHolding.invested_capital, activityHolding.binance_quantity,
               activityHolding.cold_storage_quantity, activityHolding.unassigned_quantity, activityHolding.trading_objective,
               activityHolding.open_bargain_count, activityHolding.open_bargain_pnl].join(":")}

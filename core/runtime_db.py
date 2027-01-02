@@ -4762,13 +4762,17 @@ def apply_spot_swing_target_ratchet(
             (normalized_id,),
         ).fetchall()
         swing = _spot_swing_from_row(swing_row)
-        economics = calculate_swing_economics(
-            swing,
-            [_spot_swing_execution_from_row(row) for row in execution_rows],
-        )
+        executions = [_spot_swing_execution_from_row(row) for row in execution_rows]
+        economics = calculate_swing_economics(swing, executions)
         if economics.get("status") != "closed":
             return None
-        if swing["source"] == "strategy" and swing["origin_side"] == "sell":
+        # Include newly budgeted closes of legacy manual SELLs without
+        # reinterpreting old manual settlements during replay.
+        budgeted_close = any(
+            fill["side"] == "buy" and fill["reason"].get("committed_budget") is not None
+            for fill in executions
+        )
+        if swing["origin_side"] == "sell" and (swing["source"] == "strategy" or budgeted_close):
             growth = _repair_inventory(connection, swing, "trade", normalized_id,
                                        economics["realized_net_asset_change"])
             economics = dict(economics, realized_asset_gain=growth)

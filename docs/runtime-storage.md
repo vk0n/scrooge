@@ -141,7 +141,9 @@ Manual BUY increases Target by net asset received. Manual SELL decreases Target 
 
 When an eligible profitable `accumulate_cash` Bargain closes, `spot_swing_cash_retentions` records the calculation and `portfolio_cash_retention_credits` applies the credit exactly once. Explicit owner uses and bucket transfers are recorded in `portfolio_cash_retention_uses` and credit records with stable references.
 
-Automatic strategy actions cannot spend Protected Cash. Manual BUYs and manual loss closes can use it only when the operator explicitly authorizes that path. An operator-initiated Free Cash Office transfer may use the full uncommitted reserve, consuming Spendable Cash before the required Protected Cash remainder. Committed cash remains unavailable.
+Automatic strategy actions and manual Bargain closes cannot spend Protected Cash. Standalone manual BUYs can use it only with explicit authorization. An operator-initiated Free Cash Office transfer may use the full uncommitted reserve, consuming Spendable Cash before the required Protected Cash remainder. Committed cash remains unavailable.
+
+Manual buyback previews record the Bargain’s committed budget and remaining quantity. Before submission, the executor rejects older previews without that budget and rechecks the inventory and proceeds. Previously submitted orders retain their original accounting during reconciliation.
 
 ## Spot Execution Boundaries
 

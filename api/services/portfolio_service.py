@@ -63,7 +63,7 @@ from core.spot_progression import plan_opening_quantity  # noqa: E402
 from core.spot_strategy import spot_policy_eligibility  # noqa: E402
 from core.spot_swing import calculate_sell_origin_committed_quote, calculate_swing_economics  # noqa: E402
 from core.runtime_db import spot_inventory_recovery
-from core.spot_buyback import portfolio_recovery_pct, pure_rv_goal
+from core.spot_buyback import buyback_quantity, portfolio_recovery_pct, pure_rv_goal
 from core.spot_effective_cost import replay_treasury_target_costs  # noqa: E402
 from core.spot_strategy_config import TreasuryStrategyConfig  # noqa: E402
 from core.spot_ledger import (  # noqa: E402
@@ -2248,6 +2248,7 @@ def _create_spot_order_intent_preview(
         and side == "buy"
     )
     standalone_manual_order = normalized_source == "manual" and normalized_swing_id is None
+    swing = None
     if normalized_source == "strategy" and normalized_swing_id is None and not standalone_accumulation:
         raise ValueError("A standalone Strategy Spot order must be Treasury accumulation.")
     if normalized_source == "strategy":
@@ -2292,45 +2293,47 @@ def _create_spot_order_intent_preview(
     if estimated_price is None or estimated_price <= 0:
         raise ValueError("A current market price is required before previewing a real order.")
 
-    estimated_quote_value = requested_quantity * estimated_price
     estimated_fee_rate = load_treasury_strategy_config().progression.estimated_fee_rate
+    projected_gap = None
+    committed_quote = 0.0
+    committed_only_close = side == "buy" and swing is not None and swing["origin_side"] == "sell"
+    if committed_only_close:
+        if use_protected_cash:
+            raise ValueError("A buyback can use only this Bargain's committed proceeds.")
+        economics = calculate_swing_economics(swing, list_spot_swing_executions(normalized_swing_id))
+        committed_quote = calculate_sell_origin_committed_quote(swing, economics)
+        if normalized_source == "manual":
+            gap = (holding.get("recovery") or {}).get("gap", 0.0)
+            requested_quantity = buyback_quantity(
+                swing, economics, estimated_price, committed_quote, estimated_fee_rate, gap
+            )
+            if requested_quantity <= 0:
+                raise ValueError("No committed proceeds remain for this buyback.")
+            projected_gap = max(0.0, gap + economics["remaining_quantity"] - requested_quantity)
+            normalized_reason = dict(normalized_reason, market_price=estimated_price,
+                                     quantity_basis="available_quote", committed_budget=committed_quote,
+                                     remaining_quantity=economics["remaining_quantity"])
+    estimated_quote_value = requested_quantity * estimated_price
     estimated_required_quote = estimated_quote_value * (1.0 + estimated_fee_rate)
     available_quote = _as_float(exchange.get("usdt_free")) or 0.0
     protected_cash_required = 0.0
-    projected_gap = None
     if side == "buy":
-        swing_executions = (
-            list_spot_swing_executions(normalized_swing_id)
-            if normalized_swing_id is not None
-            else []
-        )
         free_reserve = _as_float(
             snapshot["summary"].get(
                 "vault_reserve_spendable",
                 snapshot["summary"].get("vault_reserve_available"),
             )
         ) or 0.0
-        committed_quote = 0.0
-        if normalized_swing_id is not None and swing_executions:
-            economics = calculate_swing_economics(swing, swing_executions)
-            committed_quote = calculate_sell_origin_committed_quote(swing, economics)
-            if normalized_source == "manual" and swing["origin_side"]=="sell" and holding:
-                gap = (holding.get("recovery") or {}).get("gap",0.)
-                projected_gap = max(0.,gap + economics["remaining_quantity"] - requested_quantity)
         retained_quote = _as_float(snapshot["summary"].get("vault_reserve_retained")) or 0.0
         if normalized_source == "manual":
             committed_pool = _as_float(snapshot["summary"].get("vault_reserve_committed")) or 0.0
             exchange_spendable = max(0.0, available_quote - retained_quote - committed_pool)
             free_reserve = exchange_spendable
-        committed_only_close = (
-            normalized_source == "strategy"
-            and normalized_swing_id is not None
-            and swing.get("origin_side") == "sell"
-        )
         nonprotected_budget = committed_quote + (
             0.0 if committed_only_close else free_reserve
         )
-        protected_cash_required = max(0.0, estimated_required_quote - nonprotected_budget)
+        if not committed_only_close:
+            protected_cash_required = max(0.0, estimated_required_quote - nonprotected_budget)
         managed_quote = nonprotected_budget + (retained_quote if use_protected_cash else 0.0)
         available_quote = min(available_quote, managed_quote)
     if holding is None:
@@ -2351,7 +2354,7 @@ def _create_spot_order_intent_preview(
     if side == "buy" and estimated_required_quote > available_quote + 0.00000001:
         protected_hint = (
             " Authorize Protected Cash to cover the remainder."
-            if not use_protected_cash
+            if not committed_only_close and not use_protected_cash
             and protected_cash_required > 0
             and protected_cash_required <= (_as_float(snapshot["summary"].get("vault_reserve_retained")) or 0.0) + 1e-8
             else ""
@@ -2410,7 +2413,8 @@ def _create_spot_order_intent_preview(
             "estimated_protected_cash_required": protected_cash_required,
             "projected_gap":projected_gap,
             "estimated_committed": min(committed_quote, estimated_required_quote) if side=="buy" else 0.,
-            "estimated_spendable": max(0.,estimated_required_quote-committed_quote-protected_cash_required) if side=="buy" else 0.,
+            "estimated_spendable": max(0.,estimated_required_quote-protected_cash_required)
+                if side == "buy" and not committed_only_close else 0.,
             "initial_target_quantity": requested_quantity if treasury_intake else None,
             "projected_target_quantity": projected_target,
             "preview_expires_at_ms": int((time.time() + SPOT_ORDER_PREVIEW_TTL_SECONDS) * 1000),
@@ -2472,10 +2476,7 @@ def create_bargain_close_preview(
         raise LookupError("The Bargain was not found.")
 
     executions = list_spot_swing_executions(normalized_swing_id)
-    market_price, _, _ = _fetch_market_price(swing["asset_symbol"], swing["quote_symbol"])
-    if market_price is None or market_price <= 0:
-        raise ValueError("A current market price is required before closing a Bargain.")
-    economics = calculate_swing_economics(swing, executions, current_price=market_price)
+    economics = calculate_swing_economics(swing, executions)
     if economics["status"] == "closed":
         raise ValueError("This Bargain is already closed.")
 
@@ -2483,35 +2484,20 @@ def create_bargain_close_preview(
     if remaining_quantity <= 0:
         raise ValueError("This Bargain has no executed opening quantity to close.")
 
-    quantity = remaining_quantity
-    quantity_basis = "remaining_asset"
-    if swing["origin_side"] == "sell" and swing.get("trading_objective") == "accumulate_asset":
-        estimated_fee_rate = load_treasury_strategy_config().progression.estimated_fee_rate
-        opening_quote = float(economics.get("opening_quote_quantity") or 0.0)
-        closing_quote = float(economics.get("closing_quote_quantity") or 0.0)
-        opening_quote_fee = float(
-            (economics.get("fees_by_asset") or {}).get(swing["quote_symbol"], 0.0)
-        )
-        reusable_quote = max(0.0, opening_quote - opening_quote_fee - closing_quote)
-        objective_quantity = reusable_quote / (market_price * (1.0 + estimated_fee_rate))
-        quantity = max(remaining_quantity, objective_quantity)
-        quantity_basis = "objective_or_remaining_asset"
-
     reason = {
         "action_type": "close",
         "close_reason": "manual",
         "requested_by": "treasury_control",
         "weighted_opening_price": economics.get("weighted_opening_price"),
-        "market_price": market_price,
         "remaining_quantity": remaining_quantity,
-        "quantity_basis": quantity_basis,
+        "quantity_basis": "remaining_asset",
     }
     return _create_spot_order_intent_preview(
         {
             "asset_symbol": swing["asset_symbol"],
             "quote_symbol": swing["quote_symbol"],
             "side": economics["closing_side"],
-            "quantity": quantity,
+            "quantity": remaining_quantity,
             "use_protected_cash": use_protected_cash,
         },
         source="manual",

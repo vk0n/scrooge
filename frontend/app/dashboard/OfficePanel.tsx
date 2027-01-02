@@ -18,7 +18,8 @@ import { fetchApi } from "../../lib/api";
 import { subscribeStatus } from "../../lib/status-stream";
 import { Parchment } from "../../components/Parchment";
 import { PanelFeedback, PanelTools } from "../../components/PanelTools";
-import { CloseTradeAction, IconButton, PerformanceSummary } from "../../components/ui";
+import controls from "./TradeControls.module.css";
+import { Button, CloseTradeAction, IconButton, PerformanceSummary } from "../../components/ui";
 import { buildContractParagraphs, type EditableConfig } from "../../lib/contract";
 import { formatDateTimeEu, parseTimestampMs } from "../../lib/datetime";
 
@@ -579,6 +580,29 @@ type TargetPnlPreview = {
   tone: "positive" | "negative" | "neutral";
 };
 
+function TradeLevel({ label, price, preview, editor, children }: {
+  label: "Safety Net" | "Treasure Mark";
+  price: number | null | undefined;
+  preview: TargetPnlPreview | null;
+  editor?: { value: string; change: (value: string) => void; apply: () => void; disabled: boolean };
+  children?: ReactNode;
+}) {
+  return <section className={controls.level} aria-label={label}>
+    <header><strong>{label}</strong><b>{!editor && label === "Treasure Mark" && "Est. "}{formatPrice(price)}</b></header>
+    {editor && <div className={controls.edit}>
+      <input type="number" step="any" min="0" inputMode="decimal" placeholder="New price"
+        aria-label={`Set ${label}`} value={editor.value} disabled={editor.disabled}
+        onChange={event => editor.change(event.target.value)} />
+      <Button tone="owner" aria-haspopup="dialog" onClick={editor.apply}
+        disabled={editor.disabled || !(Number(editor.value) > 0)}>
+        {label === "Safety Net" ? "Set Net" : "Set Mark"}
+      </Button>
+    </div>}
+    {preview && <p>If hit: <b className={`value-${preview.tone}`}>{formatSignedUsd(preview.pnlUsd)}</b></p>}
+    {children}
+  </section>;
+}
+
 function computeTargetPnlPreview(
   side: "long" | "short" | null,
   entryPrice: number | null,
@@ -885,7 +909,7 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
       return;
     }
 
-    const label = endpoint === "update-sl" ? "SL" : "TP";
+    const label = endpoint === "update-sl" ? "Safety Net" : "Treasure Mark";
     await runControlAction(endpoint, {
       body: { value: numericValue },
       decision: {
@@ -1122,17 +1146,19 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
   useEffect(() => {
     setManage(false);
     setPositionExpanded(false);
+    setSlValue("");
+    setTpValue("");
     if (hasOpenPosition) setShowTradeSuggestions(false);
-  }, [hasOpenPosition, openTradeInfo?.entry_time]);
+  }, [hasOpenPosition, openTradeInfo?.entry_time, guard?.position_id]);
 
   const tradeActions = (
-    <div className="position-controls-actions">
-      {desk && <button type="button" className="dialog-user-btn" aria-expanded={manage} aria-controls="trade-levels"
+    <div className={controls.actions}>
+      {desk && <Button tone="owner" aria-expanded={manage} aria-controls="trade-levels"
         onClick={()=>setManage(!manage)}>
         {tailGuardArmed
           ? (manage ? "Hide Details" : "Trade Details")
           : (manage ? "Hide Controls" : "Manage Trade")}
-      </button>}
+      </Button>}
       <CloseTradeAction pnl={unrealizedPnl}
         onReview={() => void runControlAction("close-position", {
           decision: {
@@ -1389,137 +1415,30 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
                   {isFiniteNumber(breakEvenPrice) && alreadyAtBreakEvenOrBetter && <span>Break-even or better</span>}
                 </div>}
                 {desk && tradeActions}
-                <div id="trade-levels" className="trade-manage-grid" hidden={!!desk && !manage}>
-                  <div className="kv-item trade-manage-card trade-manage-card-with-quick-btn">
-                    <div className="trade-manage-card-head">
-                      <span className="kv-label">Safety Net</span>
-                      {tailGuardArmed ? (
-                        <span
-                          className="trade-manage-guard-badge"
-                          title="Tail Guard is armed and the Safety Net now follows the live trail."
-                          aria-label="Tail Guard is armed"
-                        >
-                          <span className="trade-manage-guard-icon" aria-hidden="true">
-                            🛡️
-                          </span>
-                        </span>
-                      ) : null}
-                      {showBreakEvenSafetyNetAction ? (
-                        <button
-                          type="button"
-                          className="dialog-user-btn trade-manage-quick-btn"
-                          onClick={() => void runBreakEvenSafetyNet()}
-                          disabled={busyAction !== null}
-                          title="Bring the Net to Even"
-                          aria-label="Bring the Net to Even"
-                        >
-                          <span className="trade-manage-quick-icon" aria-hidden="true">
-                            ⚖️
-                          </span>
-                        </button>
-                      ) : null}
-                    </div>
-                    <span className="metric-value">{formatPrice(effectiveSafetyNetPrice)}</span>
-                    {!tailGuardArmed ? (
-                      <div className="trade-edit-row">
-                        <label className="field-stack dialog-user-field trade-edit-field">
-                          Set Safety Net
-                          <input
-                            type="number"
-                            step="any"
-                            min="0"
-                            value={slValue}
-                            onChange={(event) => setSlValue(event.target.value)}
-                            disabled={busyAction !== null || !hasOpenPosition}
-                          />
-                        </label>
-                        <button
-                          type="button"
-                          className="dialog-user-btn"
-                          onClick={() => void runUpdate("update-sl", slValue)}
-                          disabled={busyAction !== null || !hasOpenPosition}
-                        >
-                          Apply Net
-                        </button>
-                      </div>
-                    ) : null}
-                    {slDraftPreview ? (
-                      <p className={`trade-edit-preview trade-edit-preview-tight floating-pnl-value value-${slDraftPreview.tone}`}>
-                        If hit: {formatSignedUsd(slDraftPreview.pnlUsd)}
-                      </p>
-                    ) : null}
-                  </div>
-
-                  <div className="kv-item trade-manage-card">
-                    <div className="trade-manage-card-head">
-                      <span className="kv-label">Treasure Mark</span>
-                    </div>
-                    {tailGuardArmed ? (
-                      <>
-                        <span className="metric-value trade-manage-readonly-value">
-                          {isFiniteNumber(extremeRsiPriceEstimate) ? (
-                            <>
-                              <span>{formatPrice(extremeRsiPriceEstimate)}</span>{" "}
-                              <span className="trade-manage-readonly-qualifier">(Estimated)</span>
-                            </>
-                          ) : (
-                            <>
-                              <span>N/A</span>{" "}
-                              <span className="trade-manage-readonly-qualifier">(Estimated)</span>
-                            </>
-                          )}
-                        </span>
-                        <p className="trade-manage-readonly-note">
-                          Depends on RSI:{" "}
-                          {isFiniteNumber(extremeRsiCurrentValue)
-                            ? formatNumberValue(extremeRsiCurrentValue, { minimumFractionDigits: 0, maximumFractionDigits: 2 })
-                            : "N/A"}
-                          {" / "}
-                          {isFiniteNumber(extremeRsiThreshold)
-                            ? formatNumberValue(extremeRsiThreshold, { minimumFractionDigits: 0, maximumFractionDigits: 2 })
-                            : "N/A"}
-                          {extremeRsiInterval ? ` (${extremeRsiInterval})` : ""}
-                        </p>
-                        {extremeRsiPreview ? (
-                          <p className={`trade-edit-preview floating-pnl-value value-${extremeRsiPreview.tone}`}>
-                            If hit: {formatSignedUsd(extremeRsiPreview.pnlUsd)}
-                          </p>
-                        ) : null}
-                      </>
-                    ) : (
-                      <>
-                        <span className="metric-value">{formatPrice(tp)}</span>
-                        <div className="trade-edit-row">
-                          <label className="field-stack dialog-user-field trade-edit-field">
-                            Set Treasure Mark
-                            <input
-                              type="number"
-                              step="any"
-                              min="0"
-                              value={tpValue}
-                              onChange={(event) => setTpValue(event.target.value)}
-                              disabled={busyAction !== null || !hasOpenPosition}
-                            />
-                          </label>
-                          <button
-                            type="button"
-                            className="dialog-user-btn"
-                            onClick={() => void runUpdate("update-tp", tpValue)}
-                            disabled={busyAction !== null || !hasOpenPosition}
-                          >
-                            Mark Treasure
-                          </button>
-                        </div>
-                        {tpDraftPreview ? (
-                          <p className={`trade-edit-preview floating-pnl-value value-${tpDraftPreview.tone}`}>
-                            If hit: {formatSignedUsd(tpDraftPreview.pnlUsd)}
-                          </p>
-                        ) : null}
-                      </>
-                    )}
-                  </div>
+                <div id="trade-levels" className={controls.levels} hidden={!!desk && !manage}>
+                  <TradeLevel label="Safety Net" price={effectiveSafetyNetPrice} preview={slDraftPreview}
+                    editor={tailGuardArmed ? undefined : {
+                      value: slValue, change: setSlValue, disabled: busyAction !== null || !hasOpenPosition,
+                      apply: () => void runUpdate("update-sl", slValue)
+                    }}>
+                    {tailGuardArmed && <p className={controls.guard}>Tail Guard armed · follows the trail</p>}
+                    {showBreakEvenSafetyNetAction && <Button tone="owner" className={controls.even}
+                      aria-haspopup="dialog" onClick={() => void runBreakEvenSafetyNet()} disabled={busyAction !== null}>
+                      Bring the Net to Even
+                    </Button>}
+                  </TradeLevel>
+                  <TradeLevel label="Treasure Mark" price={tailGuardArmed ? extremeRsiPriceEstimate : tp}
+                    preview={tailGuardArmed ? extremeRsiPreview : tpDraftPreview}
+                    editor={tailGuardArmed ? undefined : {
+                      value: tpValue, change: setTpValue, disabled: busyAction !== null || !hasOpenPosition,
+                      apply: () => void runUpdate("update-tp", tpValue)
+                    }}>
+                    {tailGuardArmed && <p>
+                      RSI {formatPrice(extremeRsiCurrentValue)} / {formatPrice(extremeRsiThreshold)}
+                      {extremeRsiInterval ? ` (${extremeRsiInterval})` : ""}
+                    </p>}
+                  </TradeLevel>
                 </div>
-
                 {!desk && tradeActions}
               </div>
             </details>}

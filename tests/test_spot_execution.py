@@ -13,6 +13,7 @@ from bot import spot_execution
 from bot.spot_execution import (
     SpotOrderAccountingError,
     SpotOrderExecutor,
+    SpotOrderRejectedError,
     SpotOrderUncertainError,
     SpotOrderValidationError,
 )
@@ -35,6 +36,7 @@ from core.runtime_db import (
     load_spot_swing,
     reserve_spot_order_intent,
     save_exchange_account_snapshot,
+    spot_inventory_recovery,
     update_spot_order_intent,
     update_spot_strategy_action,
     upsert_portfolio_cash_policy,
@@ -1369,6 +1371,96 @@ class SpotExecutionTests(unittest.TestCase):
         self.assertEqual(client.order_params["timeInForce"],"FOK")
         self.assertLessEqual(float(client.order_params["price"])*.89*1.001,90)
         self.assertAlmostEqual(spot_inventory_recovery("manual_spot")["BTC","USDT"]["gap"],.11)
+
+    def _manual_buyback(self, price=90, objective="accumulate_cash", sid="old-sale", source="strategy"):
+        portfolio_service.update_portfolio_asset_policy("BTC", dict(
+            target_quantity=1, minimum_holding_pct=40, trading_objective=objective))
+        save_exchange_account_snapshot(dict(captured_at_ms=int(time.time()*1000), can_trade=True,
+            balances=[dict(asset_symbol="BTC",free=1,locked=0),dict(asset_symbol="USDT",free=500,locked=0)]))
+        # Older SELL: no buyback checkpoint or initial_goal.
+        create_spot_swing(dict(swing_id=sid,asset_symbol="BTC",quote_symbol="USDT",
+            origin_side="sell",trading_objective=objective,source=source))
+        append_spot_swing_execution(dict(swing_id=sid,symbol="BTCUSDT",execution_id="sale-"+sid,
+            executed_at_ms=1_790_000_000_000,side="sell",quantity=1,price=price,source=source,
+            fee_amount=.1,fee_asset="USDT"))
+        return portfolio_service.create_bargain_close_preview(sid)
+
+    def test_manual_loss_close_spends_only_net_proceeds_and_records_gap_once(self):
+        preview = self._manual_buyback()
+        self.assertAlmostEqual(preview["available_quote_quantity"], 89.9)
+        self.assertAlmostEqual(preview["request"]["projected_gap"], 1-preview["requested_quantity"])
+        self.assertAlmostEqual(preview["request"]["estimated_spendable"], 0)
+        self._queue_preview(preview)
+        client = FakeSpotExecutionClient(usdt_free=500)
+        executor = SpotOrderExecutor(client, logger=logging.getLogger(__name__), db_path=self.db_path)
+        executor.execute(preview["intent_id"])
+        executor.execute(preview["intent_id"])
+        self.assertEqual(client.create_calls, 1)
+        order = client.order_params
+        self.assertEqual((order["type"],order["timeInForce"]), ("LIMIT","FOK"))
+        qty = float(order["quantity"])
+        self.assertLessEqual(qty * float(order["price"]) * 1.001, 89.9)
+        self.assertLess(qty, 1)
+        swing = load_spot_swing("old-sale")
+        self.assertEqual((swing["status"],swing["close_reason"]), ("closed","manual"))
+        self.assertAlmostEqual(spot_inventory_recovery("manual_spot")["BTC","USDT"]["gap"],1-qty)
+        self.assertEqual(list_portfolio_asset_policies()[0]["target_quantity"], 1)
+        # A profitable cash Bargain can repair the gap but cannot grow inventory beyond it.
+        repair = self._manual_buyback(price=130, sid="repair")
+        self.assertAlmostEqual(repair["requested_quantity"], 1 + (1-qty))
+        self.assertAlmostEqual(repair["request"]["projected_gap"], 0)
+
+    def test_manual_asset_close_uses_surplus_for_inventory(self):
+        preview = self._manual_buyback(price=130, objective="accumulate_asset")
+        self.assertGreater(preview["requested_quantity"], 1.29)
+        self.assertAlmostEqual(preview["request"]["estimated_committed"], 129.9)
+
+    def test_manual_origin_asset_loss_also_enters_recovery(self):
+        preview = self._manual_buyback(objective="accumulate_asset", source="manual")
+        self._queue_preview(preview)
+        client = FakeSpotExecutionClient(usdt_free=500)
+        SpotOrderExecutor(client, logger=logging.getLogger(__name__), db_path=self.db_path).execute(preview["intent_id"])
+        qty = float(client.order_params["quantity"])
+        self.assertAlmostEqual(spot_inventory_recovery("manual_spot")["BTC","USDT"]["gap"], 1-qty)
+        self.assertEqual(list_portfolio_asset_policies()[0]["target_quantity"], 1)
+
+    def test_expired_manual_fok_leaves_bargain_open(self):
+        class NoFill(FakeSpotExecutionClient):
+            def create_order(self, **kwargs):
+                return dict(super().create_order(**kwargs), status="EXPIRED", executedQty="0", cummulativeQuoteQty="0")
+
+            def get_my_trades(self, **kwargs):
+                return []
+
+        preview = self._manual_buyback()
+        self._queue_preview(preview)
+        client = NoFill(usdt_free=500)
+        with self.assertRaises(SpotOrderRejectedError):
+            SpotOrderExecutor(client, logger=logging.getLogger(__name__), db_path=self.db_path).execute(preview["intent_id"])
+        self.assertEqual(client.create_calls, 1)
+        self.assertEqual(load_spot_swing("old-sale")["status"], "open")
+        self.assertEqual(len(list_spot_swing_executions("old-sale")), 1)
+        self.assertFalse(spot_inventory_recovery("manual_spot"))
+
+    def test_manual_buyback_refuses_stale_price_without_free_cash_fallback(self):
+        preview = self._manual_buyback()
+        self._queue_preview(preview)
+        client = FakeSpotExecutionClient(usdt_free=500, market_price=110)
+        with self.assertRaisesRegex(SpotOrderValidationError, "fresh close preview"):
+            SpotOrderExecutor(client,logger=logging.getLogger(__name__),db_path=self.db_path).execute(preview["intent_id"])
+        self.assertEqual(client.create_calls, 0)
+        self.assertEqual(load_spot_swing("old-sale")["status"], "open")
+
+    def test_manual_buyback_rejects_legacy_and_protected_requests_before_submission(self):
+        preview = self._manual_buyback()
+        client = FakeSpotExecutionClient(usdt_free=500)
+        executor = SpotOrderExecutor(client,logger=logging.getLogger(__name__),db_path=self.db_path)
+        request = preview["request"]
+        for protected in (True,False):
+            legacy = dict(request, use_protected_cash=protected, reason={"action_type":"close","close_reason":"manual"})
+            with self.assertRaisesRegex(ValueError, "Protected Cash|fresh close preview"):
+                executor._validate_for_submission(dict(preview,request=legacy))
+        self.assertEqual(client.create_calls, 0)
 
     def test_manual_bargain_close_uses_executor_and_closes_linked_swing(self):
         portfolio_service.update_portfolio_asset_policy(

@@ -37,6 +37,7 @@ from core.runtime_db import (
     update_spot_order_intent,
 )
 from core.spot_accounting import ensure_spot_quote_leg
+from core.spot_buyback import buyback_quantity, execution_trigger
 from core.spot_fills import execution_summary as _execution_summary
 from core.spot_fills import finite_float as _as_float
 from core.spot_execution_rules import (
@@ -297,6 +298,8 @@ class SpotOrderExecutor:
                 raise ValueError("Spot order and Swing belong to different Treasury accounts.")
             if swing["asset_symbol"] != intent["asset_symbol"] or swing["quote_symbol"] != intent["quote_symbol"]:
                 raise ValueError("Spot order and Swing markets do not match.")
+            if intent["source"] == "manual" and (use_protected_cash or treasury_intake):
+                raise ValueError("Bargain closes cannot use Protected Cash or Treasury intake.")
         account = self._refresh_account()
         if account.get("canTrade") is not True:
             raise ValueError("Binance reports that Spot trading is unavailable for this account.")
@@ -403,10 +406,20 @@ class SpotOrderExecutor:
                 )
                 reason = request.get("reason") if isinstance(request.get("reason"), dict) else {}
                 committed = calculate_sell_origin_committed_quote(swing, economics)
-                if intent["source"] == "strategy" and (reason.get("buyback") or is_cleanup_reason(reason.get("close_reason"))):
+                manual = intent["source"] == "manual"
+                if manual:
+                    # Old manual previews authorized a different order and funding model.
+                    if (reason.get("action_type") != "close" or reason.get("close_reason") != "manual"
+                            or reason.get("committed_budget") != committed
+                            or reason.get("remaining_quantity") != economics["remaining_quantity"]):
+                        raise ValueError("Bargain funding changed. Review a fresh close preview.")
+                    gap = (holding.get("recovery") or {}).get("gap", 0.0)
+                    maximum = buyback_quantity(swing, economics, market_price, committed, estimated_fee_rate, gap)
+                    if float(quantity) > maximum + 1e-12:
+                        raise ValueError("Price or recovery changed. Review a fresh close preview.")
+                if manual or reason.get("buyback") or is_cleanup_reason(reason.get("close_reason")):
                     snapshot = reason.get("buyback")
                     if snapshot:
-                        from core.spot_buyback import execution_trigger
                         trigger = execution_trigger(snapshot, economics["weighted_opening_price"])
                         if trigger is None or snapshot != swing["reference_state"].get("buyback") or market_price > trigger:
                             raise ValueError("Buyback conditions changed before execution.")
@@ -418,23 +431,8 @@ class SpotOrderExecutor:
                     required_quote = float(quantity * limit_price) * (1 + estimated_fee_rate)
                     if required_quote > quote_free + 1e-8:
                         raise ValueError("Buyback exceeds Binance free USDT.")
-                    nonprotected_budget = 0.0
-                elif intent["source"] == "strategy":
-                    nonprotected_budget = 0.0
-                nonprotected_budget += committed
-                close_budget = nonprotected_budget + (
-                    retained_reserve if intent["source"] == "manual" and use_protected_cash else 0.0
-                )
-                if required_quote > close_budget + 0.00000001:
-                    hint = (
-                        " Authorize Protected Cash for this manual close."
-                        if intent["source"] == "manual" and not use_protected_cash and retained_reserve > 0
-                        else ""
-                    )
-                    raise ValueError(
-                        "Buy close rejected because it would spend another Bargain's committed cash."
-                        f"{hint}"
-                    )
+                if required_quote > committed + 0.00000001:
+                    raise ValueError("Buy close rejected because it would spend another Bargain's committed cash.")
             else:
                 buy_budget = nonprotected_budget + (
                     retained_reserve if intent["source"] == "manual" and use_protected_cash else 0.0

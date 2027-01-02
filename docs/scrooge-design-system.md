@@ -315,6 +315,10 @@ dialogs, reduced motion, keyboard return, touch sizes and overflow in a browser.
 * Current Trade starts collapsed. Its summary includes only the progress
   track alongside the Trade summary. Opening it reveals entry and sizing,
   the complete progress display and actions without another disclosure.
+  Give Manage Trade and Close Trade equal dimensions. Keep the management
+  command blue and tint the close command by floating PnL. Align Safety Net
+  and Treasure Mark prices, inputs and PnL previews. Stack the editors when
+  space is limited. Armed Tail Guard levels remain read-only.
   When flat, show search or pause status alongside Vault. Use Scrooge's
   burgundy narration to separate the results from the current assessment.
   Show the period result, closed Trades and success rate together. A high win
