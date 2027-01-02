@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { SpotPlot, plotAxis as axis, useMapFullscreen } from "./SpotPlot";
+import { SpotPlot, plotAxis as axis } from "./SpotPlot";
 import { usePanelActive } from "../../components/WorkspaceShell";
 import { fetchApi } from "../../lib/api";
+import { swingReference } from "../../lib/bargain-display";
 
 type Snapshot = {
   symbol:string; active:boolean; phase:string|null; trigger:number|null; trigger_label:string;
@@ -93,7 +94,6 @@ function PriceHistory({data,candles,days}: {data:Snapshot;candles:boolean;days:n
 
 export default function BargainMap({id}:{id:string}) {
   const active = usePanelActive();
-  const full=useMapFullscreen();
   const [candles,setCandles]=useState(false);
   const [days,setDays]=useState(0);
   const [data,setData] = useState<Snapshot>();
@@ -119,10 +119,10 @@ export default function BargainMap({id}:{id:string}) {
   const {events,trigger} = data;
   if (!events.length) return <p>No recorded executions for this Bargain.</p>;
   const start = events[0].at, end = events[events.length-1].at;
-  return <section className={"market-map-workspace bargain-map"+full.className} aria-label="Bargain Timeline">
+  return <section className="market-map-workspace bargain-map" aria-label="Bargain Timeline">
     <header><div><a href="/treasury">← Treasury</a> · <a href="/chart">Futures Map</a></div>
       <h2>{data.symbol} · {data.active ? data.phase ?? "Open" : "Closed"}</h2>
-      <p className="bargain-caption"><span><span className="wide-word">Bargain </span>#{id.slice(-8)}</span>
+      <p className="bargain-caption"><span><span className="wide-word">Bargain </span>{swingReference(id)}</span>
         <span>{data.closes?.length ? `Spot · ${data.interval} ${candles?"candles":"closes"} · UTC` : "Recorded events"}</span>
         {data.initial != null && <span>Initial Goal {data.initial.toFixed(2)}%</span>}
         {data.arm_goal != null ? <span>Armed at {data.arm_goal.toFixed(2)}%</span> : data.goal != null && <span>{data.active ? "Current" : "Last"} Goal {data.goal.toFixed(2)}%</span>}
@@ -132,12 +132,11 @@ export default function BargainMap({id}:{id:string}) {
       {error && <p role="alert">Refresh failed. Showing the last snapshot.</p>}
     </header>
     {trigger!=null && <strong style={{color:"#efc76b"}}>{data.trigger_label} ≤ {price(trigger)}</strong>}
-    <ol>{events.map((e,i)=><li key={i}><strong style={{color:colors[e.label]}}>{e.label} · {price(e.price)}</strong><time>{time(e.at)}</time></li>)}</ol>
+    <ol>{events.map((e,i)=><li key={i}><strong style={{color:colors[e.label]}}>{e.label} · {price(e.price)}</strong><time dateTime={new Date(e.at).toISOString()}>{time(e.at)}</time></li>)}</ol>
       <div className="desk-tools map-tools">
         <div>{[1,7,30,0].filter(d=>!d || (data.end??end)-start>d*86400000).map(d=>
           <button type="button" key={d} className="market-map-tool" aria-pressed={days===d} onClick={()=>setDays(d)}>{d?`${d}D`:"All"}</button>)}</div>
         {!!data.closes?.length && <button type="button" className="market-map-tool" aria-pressed={candles} onClick={()=>setCandles(!candles)}>Candles</button>}
-        {full.button}
       </div>
       <PriceHistory data={data} candles={candles} days={days}/>
   </section>;

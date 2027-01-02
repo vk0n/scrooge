@@ -1,4 +1,5 @@
 "use client";
+import { Input, Select } from "./ui/Fields";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { fetchApi } from "../lib/api";
@@ -138,7 +139,7 @@ export function Parchment<T extends object>({ scope, children, disabled = false 
   return <>
     <PanelTools area={scope}><ContractAction area={area} onOpen={() => setOpen(true)} /></PanelTools>
     {(open || draft || unconfirmed) && createPortal(<Dialog open={open} className="sds-dialog contract-dialog"
-      title={`${area} · My Contract`} onDismiss={dismiss}>
+      title={`${area} · My Contract`} onDismiss={dismiss} dismissOnBackdrop>
     <section ref={editor} className={"section-block page-bottom-section" + (treasury ? " treasury-rules-section" : "")}>
       <Button disabled={!!busy && !!base} onClick={dismiss}>Back to {area}</Button>
       {dialog}
@@ -174,19 +175,17 @@ export function Parchment<T extends object>({ scope, children, disabled = false 
                   <div className="clause-fields">
                     {fields.map(({path, label, options, unit, min, max, pattern, integer, optional}) => {
                       const initial = String(valueAt(draft[key]!, path) ?? "");
-                      return <label key={path}>
-                        <span>{label}{unit && unit !== "L" ? " (" + unit + ")" : ""}</span>
-                        {options ? (
-                          <select name={path} defaultValue={initial}>
+                      const caption = unit && unit !== "L" ? `${label} (${unit})` : label;
+                      return options ? (
+                          <Select key={path} label={caption} name={path} defaultValue={initial}>
                             {options.map(value => <option key={value} value={value}>
                               {value === "true" ? "On" : value === "false" ? "Off" : unit === "L" ? "L" + value : value}
                             </option>)}
-                          </select>
+                          </Select>
                         ) : (
-                          <input name={path} type={pattern ? "text" : "number"} pattern={pattern} min={min} max={max}
+                          <Input key={path} label={caption} name={path} type={pattern ? "text" : "number"} pattern={pattern} min={min} max={max}
                             step={integer ? 1 : "any"} defaultValue={initial} required={!optional} placeholder={optional ? "Automatic" : undefined} />
-                        )}
-                      </label>;
+                        );
                     })}
                   </div>
                 </fieldset>

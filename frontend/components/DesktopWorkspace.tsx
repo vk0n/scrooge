@@ -64,7 +64,7 @@ export default function DesktopWorkspace() {
   }, [left, right, split]);
   useEffect(() => {
     const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !document.querySelector("dialog[open], .chart-fullscreen-active")) setExpanded(null);
+      if (event.key === "Escape" && !document.querySelector("dialog[open]")) setExpanded(null);
     };
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);

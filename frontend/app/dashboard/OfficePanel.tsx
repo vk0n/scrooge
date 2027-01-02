@@ -1442,8 +1442,7 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
                 {!desk && tradeActions}
               </div>
             </details>}
-            {(!tradingEnabled || (!hasOpenPosition && !guardNotice)) && <div className={hasOpenPosition ? undefined : "office-idle-actions"}>
-              {!hasOpenPosition && !guardNotice ? (
+            {!hasOpenPosition && !guardNotice && <div className="office-idle-actions">
                 <div className="trade-suggest-toolbar">
                   <button
                     type="button"
@@ -1475,17 +1474,6 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
                     </div>
                   ) : null}
                 </div>
-              ) : null}
-              {!tradingEnabled && <div className="toolbar office-runtime-toolbar">
-                  <button
-                    type="button"
-                    className="dialog-user-btn"
-                    onClick={() => void openFloor()}
-                    disabled={busyAction !== null || !!guard?.issue || !!guard?.pending}
-                  >
-                    Open for Business
-                  </button>
-              </div>}
             </div>}
           </div>
           <div className="section-block daily-second">

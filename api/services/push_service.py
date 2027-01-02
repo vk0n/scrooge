@@ -254,7 +254,7 @@ def build_notification_payload(event: dict[str, Any]) -> dict[str, Any]:
     }
     target_url = "/logs" if category in {"error"} or code == "command_failed" else "/dashboard"
     return {
-        "title": title_map.get(category, "Scrooge Control"),
+        "title": title_map.get(category, "Scrooge"),
         "body": str(event.get("ui_message") or "Scrooge has an update."),
         "tag": code or f"scrooge-{category}",
         "url": target_url,
@@ -266,7 +266,7 @@ def build_notification_payload(event: dict[str, Any]) -> dict[str, Any]:
 
 def send_test_push(subscription: dict[str, Any]) -> bool:
     payload = {
-        "title": "Scrooge Control",
+        "title": "Scrooge",
         "body": "The bell is wired. I shall send word when something important happens.",
         "tag": "scrooge-test",
         "url": "/dashboard",

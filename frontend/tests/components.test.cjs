@@ -25,6 +25,39 @@ const ui = name => load(resolve(__dirname, "../components/ui", name));
 const render = (component, props) => renderToStaticMarkup(React.createElement(component, props));
 const { financialText, resultTone } = load(resolve(__dirname, "../lib/financial-display"));
 
+test("all Bargain surfaces share the six-character reference", () => {
+  const { swingReference } = load(resolve(__dirname, "../lib/bargain-display"));
+  assert.equal(swingReference("swing-132a-9ae7ff"), "#9AE7FF");
+});
+
+test("a detailed asset row preserves its metrics and disclosure state", () => {
+  const html = render(ui("Scrooge").AssetRow, {
+    asset: "BTC", value: 100, gain: -2, expanded: true, children: "Stack · Total Gain"
+  });
+  assert.match(html, /aria-expanded="true"/);
+  assert.match(html, /data-gain="loss"/);
+  assert.match(html, /Stack · Total Gain/);
+});
+
+test("Bargain readings distinguish unknown distance from an armed pullback", () => {
+  const { BargainProgress } = ui("Scrooge");
+  const pending = render(BargainProgress, { phase:"Static", next:"Goal +4%", distance:null, schedule:"Adaptive tomorrow" });
+  assert.match(pending,/Pending/);
+  assert.doesNotMatch(pending, /0.00%|progress/);
+  const armed = render(BargainProgress, { phase:"Armed", next:"Peak", pullback:{value:1,threshold:3} });
+  assert.match(armed,/<progress[^>]*max="3"[^>]*value="1"/);
+});
+
+test("Ledger keeps the full narration, restoration key and machine time", () => {
+  const children = "I sold the coins. I’ll keep the proceeds for this Bargain.";
+  const html = render(ui("Scrooge").LedgerEntry, {
+    children, "data-entry":"event-1", dateTime:"2026-12-28T12:00:00Z", timeLabel:"12:00", source:"Treasury"
+  });
+  assert.ok(html.includes(children));
+  assert.match(html,/data-entry="event-1"/);
+  assert.match(html,/<time[^>]+dateTime="2026-12-28T12:00:00Z"/i);
+});
+
 test("Pagination separates navigation from commands and keeps first-page access", () => {
   const Pagination = ui("Pagination").Pagination;
   const props = {label:"Trade history pages", start:1, end:5, total:11, first:()=>{}};
@@ -87,8 +120,9 @@ test("Assets shows priced movements separately from the outlook", () => {
     asset_symbol:`A${i}`, quantity:i===5 ? 0 : 1, is_dry_powder:i===4, rolling_24h_change_pct:value
   }));
   const html = render(AssetMovement,{holdings});
-  for (const text of ["1 up","1 down","1 flat","1 without","A0","A1"])
-    assert.ok(html.includes(text),text);
+  const content = html.replace(/<[^>]*>/g, "");
+  for (const text of ["1 up","1 down","24h","1 flat","1 without","A0","A1"])
+    assert.ok(content.includes(text),text);
   assert.doesNotMatch(html,/A4|A5|<details|NaN/);
   assert.doesNotMatch(html,/Buybacks|Static|Armed|Committed|Recovery gap/);
   const empty = render(AssetMovement,{holdings:[]});

@@ -22,7 +22,7 @@ async function playForegroundSound() {
 
 self.addEventListener("push", (event) => {
   let payload = {
-    title: "Scrooge Control",
+    title: "Scrooge",
     body: "Scrooge has an update.",
     tag: "scrooge-control",
     url: "/dashboard"
@@ -36,7 +36,7 @@ self.addEventListener("push", (event) => {
     }
   }
 
-  const title = payload.title || "Scrooge Control";
+  const title = payload.title || "Scrooge";
   const options = {
     body: payload.body || "Scrooge has an update.",
     tag: payload.tag || "scrooge-control",

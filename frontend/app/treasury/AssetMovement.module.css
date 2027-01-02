@@ -13,11 +13,13 @@
   flex-wrap: wrap;
   gap: 4px 8px;
 }
-.panel :is(b,strong,h3) { color: var(--sds-text); }
-.panel h3 { font: bold var(--sds-type-body)/1.4 var(--sds-mono); margin: 0; }
+.panel :is(b,strong) { color: var(--sds-text); }
 .panel p { margin: 0; }
 .panel [data-tone=profit] { color: var(--sds-success); }
 .panel [data-tone=loss] { color: var(--sds-loss-on-tint); }
 .track { display: flex; gap: 2px; height: 6px; border-radius: 4px; overflow: hidden; }
 .panel i { background: currentColor; color: var(--sds-slate-400); }
 .row strong { margin-left: auto; text-align: right; }
+@container (width < 310px) {
+  .row { column-gap: 4px; }
+}

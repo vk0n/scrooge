@@ -26,7 +26,7 @@ export default function Nav({ desktop = false, children }: { desktop?: boolean; 
       priority
       unoptimized
     />
-    <span>Scrooge<span className="nav-brand-suffix"> Control</span></span>
+    <span>Scrooge</span>
   </>;
 
   useEffect(() => {

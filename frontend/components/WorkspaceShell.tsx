@@ -24,10 +24,10 @@ type Views = {
   ledger?: LedgerView;
   bargains?: BargainView;
   overviewOpen?: boolean;
-  activity?: Omit<BargainView, "search" | "phase"> & { symbol: string };
+  activity?: Omit<BargainView, "phase"> & { symbol: string };
   activityOrigin?: {symbol: string; top: number};
   mapOrigin?: {activity: string | null; id: string};
-  assets?: {search:string; order:AssetOrder; expanded:Set<string>; returnTo?:string};
+  assets?: {order:AssetOrder; expanded:Set<string>; returnTo?:string};
 };
 const ViewContext = createContext<React.MutableRefObject<Views> | null>(null);
 export function useViews() {

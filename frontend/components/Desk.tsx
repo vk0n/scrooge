@@ -6,6 +6,7 @@ import type { PortfolioPayload } from "../app/treasury/TreasuryPanel";
 import { fetchApi } from "../lib/api";
 import { parseTimestampMs } from "../lib/datetime";
 import { vaultReserve } from "../lib/vault-reserve";
+import { ScroogeMessage } from "./ui/Scrooge";
 
 export const Desk = createContext<{asset:string|null; bargain:string|null; map:boolean}|null>(null);
 export const useDesk = () => useContext(Desk);
@@ -41,7 +42,7 @@ export function PanelMessage({children, className = "dialog-scrooge", ...props}:
     observer.observe(node);
     return () => { observer.disconnect(); align(); };
   }, []);
-  return <p className={className} {...props}><span className="panel-message-text" ref={text}>{children}</span></p>;
+  return <ScroogeMessage className={className} {...props}><span className="panel-message-text" ref={text}>{children}</span></ScroogeMessage>;
 }
 
 // The visible panel supplies the header. When hidden, refresh just the report,

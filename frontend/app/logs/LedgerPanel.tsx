@@ -6,7 +6,7 @@ import Link from "next/link";
 import { PanelMessage, useDesk } from "../../components/Desk";
 
 import { useViews, usePanelActive } from "../../components/WorkspaceShell";
-import { SegmentedControl } from "../../components/ui";
+import { LedgerEntry as EventRow, SearchField, SegmentedControl, Select } from "../../components/ui";
 import { buildWebSocketUrl, fetchApi, handleWebSocketAuthClose } from "../../lib/api";
 import { DISPLAY_TIMEZONE, formatDateTimeEu } from "../../lib/datetime";
 import { splitResult } from "../../lib/ledger-display";
@@ -265,12 +265,12 @@ export default function LedgerPanel(): JSX.Element {
           onChange={value => { setScope(value); resetPages(); }} />
       </div>
       {desk && <div className="desk-tools">
-        <input type="search" className="desk-search" aria-label="Search Ledger" placeholder="Search all pages" maxLength={100}
+        <SearchField className="desk-search" label="Search Ledger" placeholder="Search all pages" maxLength={100}
           value={query} onChange={e=>setQuery(e.target.value)}/>
-        <select aria-label="Filter event tone" value={toneFilter} onChange={e=>{resetPages();setToneFilter(e.target.value);}}>
+        <Select label="Filter event tone" value={toneFilter} onChange={e=>{resetPages();setToneFilter(e.target.value);}}>
           <option value="">All events</option><option value="open">Openings</option><option value="positive">Positive</option>
           <option value="negative">Negative</option><option value="neutral">Neutral</option>
-        </select>
+        </Select>
         {desk.asset && <button type="button" onClick={()=>setQuery(desk.asset!)}>{desk.asset}</button>}
         <small>{DISPLAY_TIMEZONE}</small>
         {newer && !loading && !pageIndex && <button type="button" onClick={()=>{pendingScrollTargetRef.current="top";setData(newer);setNewer(null);}}>↑ New entries</button>}
@@ -293,18 +293,9 @@ export default function LedgerPanel(): JSX.Element {
               return (
                 <Fragment key={entry.entry_id}>
                 {desk && (!previous || formatDateTimeEu(previous.timestamp).slice(0,10)!==day) && <strong className="ledger-date">{day}</strong>}
-                <article data-entry={entry.entry_id} className={`log-line log-line-${tone}`} data-bargain-action={bargainAction(entry)}>
-                  <span className="log-line-meta">
-                    {entry.timestamp ? (
-                      <span className="log-line-timestamp">{desk ? stamp.slice(11) : `[${stamp}]`}</span>
-                    ) : null}
-                    {scope === "all" ? (
-                      <span className={`ledger-source-badge ledger-source-badge-${entry.scope}`}>
-                        {entry.scope === "trades" ? "Trade" : "Treasury"}
-                      </span>
-                    ) : null}
-                  </span>
-                  <span className="log-line-message">
+                <EventRow data-entry={entry.entry_id} className={`log-line log-line-${tone}`} data-bargain-action={bargainAction(entry)}
+                  dateTime={entry.timestamp ?? undefined} timeLabel={desk ? stamp.slice(11) : `[${stamp}]`}
+                  source={scope === "all" ? (entry.scope === "trades" ? "Trade" : "Treasury") : undefined}>
                     {message.lead}
                     {message.result ? (
                       <>
@@ -313,8 +304,7 @@ export default function LedgerPanel(): JSX.Element {
                     ) : null}
                     {desk && id && <Link prefetch={false} href={`/chart?bargain=${encodeURIComponent(id)}`}> Map ↗</Link>}
                     {desk && entry.scope==="trades" && entry.timestamp && <Link prefetch={false} href={`/chart?at=${encodeURIComponent(entry.timestamp)}`}> Futures Map ↗</Link>}
-                  </span>
-                </article>
+                </EventRow>
                 </Fragment>
               );
             }) : <p className="ledger-empty-state">{filtered?"No matching entries.":"No entries in this ledger yet."}</p>}

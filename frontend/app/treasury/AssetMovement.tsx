@@ -19,11 +19,11 @@ export function AssetMovement({holdings}: {holdings: Coin[]}) {
   const flat = changes.length - up - down;
   const missing = assets.length - changes.length;
   const movers = [up ? changes[0] : null, down ? changes[changes.length - 1] : null];
-  return <section className={styles.panel}>
-    <h3>Assets · 24h</h3>
+  return <section className={styles.panel} aria-label="Asset movements over the last 24 hours">
     {!changes.length ? <p>{assets.length ? "No 24h readings available" : "No assets held"}</p> : <>
       <div className={styles.labels}>
         <b data-tone="profit">↑ {up} up</b>
+        <span>24h</span>
         {flat > 0 && <span>{flat} flat</span>}
         <b data-tone="loss">{down} down ↓</b>
       </div>

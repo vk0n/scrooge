@@ -3,6 +3,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Dialog } from "./ui/Dialog";
+import { Button } from "./ui/Actions";
+import { ScroogeMessage } from "./ui/Scrooge";
 
 export type Decision = {
   title: string;
@@ -84,7 +86,7 @@ function Confirmation({ decision, changed, finish }: {
   return (
     <Dialog title={title} className="decision" onDismiss={() => decide(false)}
       descriptionId={id + "-message" + (estimateNote ? ` ${id}-estimate` : "")}>
-      <p className="dialog-scrooge" id={id + "-message"}>{message}</p>
+      <ScroogeMessage className="dialog-scrooge" id={id + "-message"}>{message}</ScroogeMessage>
       {details?.length ? <dl>
         {details.map(([label, value]) => (
           <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
@@ -93,9 +95,9 @@ function Confirmation({ decision, changed, finish }: {
       {estimateNote && <small id={`${id}-estimate`}>{estimateNote}</small>}
       {invalid ? <p role="alert">{invalid}</p> : null}
       <footer>
-        <button type="button" onClick={() => decide(false)}>Cancel</button>
-        <button type="button" className={danger ? "dialog-user-btn button-danger" : "dialog-user-btn"}
-          disabled={changed || !!invalid} onClick={() => decide(true)}>{action}</button>
+        <Button onClick={() => decide(false)}>Cancel</Button>
+        <Button tone={danger ? "danger" : "owner"}
+          disabled={changed || !!invalid} onClick={() => decide(true)}>{action}</Button>
       </footer>
     </Dialog>
   );

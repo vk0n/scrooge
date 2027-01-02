@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { usePanelActive } from "../../components/WorkspaceShell";
-import { useMapFullscreen } from "./SpotPlot";
 import { PanelMessage } from "../../components/Desk";
 import { fetchApi } from "../../lib/api";
 import { formatDecimal } from "../../lib/decimal-format";
@@ -893,7 +892,6 @@ export default function MarketMapPanel({eventTime}:{eventTime?:string|null}): JS
   const archived = eventMs!=null && eventMs>0 && eventMs<8_000_000_000_000;
   const following = !historyWindow && !archived;
   const [historyMessage, setHistoryMessage] = useState("");
-  const full = useMapFullscreen();
   const [compactChartUi, setCompactChartUi] = useState<boolean>(false);
 
   const [response, setResponse] = useState<{ query: string; payload: ChartPayload } | null>(null);
@@ -1270,7 +1268,7 @@ export default function MarketMapPanel({eventTime}:{eventTime?:string|null}): JS
       const dateRange = (range: ChartRange) => range.map((date) => new Date(date).toISOString().slice(0, 23));
       const sharedChartMargins = {
         t: compactChartUi ? 24 : 18,
-        r: compactChartUi ? 46 : 60,
+        r: compactChartUi ? 60 : 72,
         b: compactChartUi ? 37 : 42,
         l: compactChartUi ? 45 : 52,
         autoexpand: false,
@@ -1710,7 +1708,7 @@ export default function MarketMapPanel({eventTime}:{eventTime?:string|null}): JS
           : archived ? `I've turned the map back to ${formatDateTimeEu(eventTime)}.` : isHistorical ? `I've turned the map back to ${historyWindow}.`
           : `I'm tracking ${chartSymbol}.`}
       </PanelMessage>
-      <section className={`market-map-workspace${full.className}`} aria-label="Market Map">
+      <section className="market-map-workspace" aria-label="Market Map">
         <header className="market-map-header">
           <div className="market-map-quote">
             <div className="market-map-price">
@@ -1727,74 +1725,61 @@ export default function MarketMapPanel({eventTime}:{eventTime?:string|null}): JS
               ].filter(Boolean).join(" · ")}
             </span>
           </div>
-          <div className="market-map-utilities">
-            {archived && <a href="/chart">Return to live →</a>}
-            <button
-              type="button"
-              className="market-map-tool"
-              aria-pressed={includeIndicators}
-              onClick={() => setIncludeIndicators((visible) => !visible)}
-            >
-              Indicators
-            </button>
-            {full.button}
+          {archived && <a href="/chart">Return to live →</a>}
+          <div className="market-map-toolbar">
+            <div className="market-map-timeframes" role="group" aria-label="Chart timeframe">
+              {CHART_WINDOWS.map(({ label, period }, index) => (
+                <button
+                  key={period}
+                  type="button"
+                  className="market-map-timeframe"
+                  aria-pressed={index === windowIndex}
+                  onClick={() => setWindowIndex(index)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="market-map-viewport-tools" role="group" aria-label="Chart view">
+              <button type="button" className="market-map-tool market-map-zoom" aria-label="Zoom out" onClick={() => viewportRef.current?.zoom(1.3)}>−</button>
+              <button type="button" className="market-map-tool market-map-zoom" aria-label="Zoom in" onClick={() => viewportRef.current?.zoom(0.77)}>+</button>
+              <button
+                type="button"
+                className="market-map-tool market-map-live-edge"
+                data-following={following}
+                aria-label={following || archived ? "Reset view" : "Go to live"}
+                title={following || archived ? "Reset view" : "Go to live"}
+                onClick={returnToLive}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  {following ? (
+                    <path d="M3 11a9 9 0 1 1 2 7M3 5v6h6" />
+                  ) : (
+                    <path d="M3 12h13m-5-5 5 5-5 5M21 5v14" />
+                  )}
+                </svg>
+              </button>
+            </div>
           </div>
         </header>
-
-        <div className="market-map-toolbar">
-          <div className="market-map-timeframes" role="group" aria-label="Chart timeframe">
-            {CHART_WINDOWS.map(({ label, period }, index) => (
-              <button
-                key={period}
-                type="button"
-                className="market-map-timeframe"
-                aria-pressed={index === windowIndex}
-                onClick={() => setWindowIndex(index)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <div className="market-map-viewport-tools" role="group" aria-label="Chart view">
-            <button type="button" className="market-map-tool market-map-zoom" aria-label="Zoom out" onClick={() => viewportRef.current?.zoom(1.3)}>-</button>
-            <button type="button" className="market-map-tool market-map-zoom" aria-label="Zoom in" onClick={() => viewportRef.current?.zoom(0.77)}>+</button>
-            <button
-              type="button"
-              className="market-map-tool market-map-live-edge"
-              data-following={following}
-              aria-label={following || archived ? "Reset view" : "Go to live"}
-              title={following || archived ? "Reset view" : "Go to live"}
-              onClick={returnToLive}
-            >
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                {following ? (
-                  <path d="M3 11a9 9 0 1 1 2 7M3 5v6h6" />
-                ) : (
-                  <path d="M3 12h13m-5-5 5 5-5 5M21 5v14" />
-                )}
-              </svg>
-            </button>
-          </div>
-        </div>
         <div className="chart-stack">
           <section className="chart-panel chart-panel-price">
             <header className="chart-panel-head">
               <div className="chart-panel-title-wrap">
-                <h3 className="chart-panel-title">{full.expanded ? `${chartSymbol} · Price & Equity` : "Price & Equity"}</h3>
+                <h3 className="chart-panel-title">Price & Equity</h3>
                 {loading && !data && <span className="market-map-caption" role="status">Loading candles…</span>}
               </div>
               {priceLegendItems.length ? (
                 <div className="chart-panel-legend-wrap">
+                  <button type="button" className="indicator-toggle" aria-label="Indicators"
+                    title={includeIndicators ? "Hide indicators" : "Show indicators"}
+                    aria-pressed={includeIndicators} onClick={() => setIncludeIndicators(visible => !visible)}>
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+                      strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M3 4v16h18M6 14l4-6 4 4 6-8M6 17l4-3 4 2 6-5" />
+                    </svg>
+                  </button>
                   <div className="chart-panel-legend" aria-label="Price chart legend">
                     {priceLegendItems.map((item) => (
                       <span key={item.key} className="chart-legend-item" title={item.description}>

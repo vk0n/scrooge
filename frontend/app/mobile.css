@@ -6,7 +6,7 @@
   --jump:0px;
 }
 .app-shell:not(.desktop-shell) .page-shell :is(.status-strip,.asset-intel,.status-performance-strip,.page-bottom-section,
-  .treasury-role-divider,.treasury-visibility-grid,.treasury-mode-banner,.treasury-bargain-ledger,.treasury-overview,
+  .daily-second,.treasury-visibility-grid,.treasury-mode-banner,.treasury-bargain-ledger,.treasury-overview,
   .treasury-holding-toggle,#office-flags,#treasury-red-flags) { scroll-margin-top:calc(var(--jump) + 6px); }
 .app-shell:not(.desktop-shell) .workspace-only { display:inline; color:var(--gold); }
 .app-shell:not(.desktop-shell) .desk-tools,.app-shell:not(.desktop-shell) .sheet-state,
@@ -21,7 +21,6 @@
 .app-shell:not(.desktop-shell) .desk-risk b { color:var(--text); }
 .app-shell:not(.desktop-shell) .phase-reading { display:block; white-space:normal; line-height:1.5; }
 .app-shell:not(.desktop-shell) .phase-reading progress { display:block; width:100%; height:5px; accent-color:var(--gold); }
-.app-shell:not(.desktop-shell) .treasury-bargain-ledger-head .desk-search { width:100%; margin-top:6px; }
 .app-shell:not(.desktop-shell) .sheet-state { border-color:var(--line); padding:6px 0; }
 .app-shell:not(.desktop-shell) .clause-heading { flex-wrap:wrap; gap:8px; }
 .app-shell:not(.desktop-shell) .ledger-date { color:var(--gold); font-size:13px; padding:6px 0; }
@@ -50,7 +49,6 @@
 .app-shell:not(.desktop-shell) .bargain-map time { display:block; color:var(--muted); font-size:11px; }
 .app-shell:not(.desktop-shell) .bargain-plot { flex:1 0 290px; min-height:290px; position:relative; }
 .app-shell:not(.desktop-shell) .bargain-plot > div { position:absolute; inset:0; }
-.app-shell:not(.desktop-shell) .market-map-workspace-fullscreen { z-index:160; }
 @media (min-width:761px) {
   /* Single-panel tablets, including landscape phones and short windows.
      WorkspaceShell decides when to switch to the resizable desktop. */
@@ -70,7 +68,7 @@
   .app-shell:not(.desktop-shell) .nav-footer { margin:0; grid-column:2; grid-row:1; min-width:0; }
   .app-shell:not(.desktop-shell) .nav-links { justify-content:safe center; padding:0; gap:4px; }
   .app-shell:not(.desktop-shell) .nav-link {
-    display:flex; align-items:center; min-height:40px; padding:6px 10px; border-radius:9px; font-size:14px;
+    display:flex; align-items:center; justify-content:center; min-height:44px; padding:6px clamp(5px,1vw,10px); border-radius:9px; font-size:14px;
   }
   .app-shell:not(.desktop-shell) :is(.nav-link.active,.ledger-scope-button[aria-pressed=true],
     .market-map-timeframe[aria-pressed=true],.market-map-tool[aria-pressed=true],
@@ -103,16 +101,12 @@
     align-content:start; gap:4px; padding:7px 0; border:0; border-top:1px solid var(--line);
     border-radius:0; background:none; overflow-wrap:anywhere;
   }
-  .app-shell:not(.desktop-shell) .treasury-bargain-ledger-head,
-  .app-shell:not(.desktop-shell) .treasury-bargain-ledger-head > div {
+  .app-shell:not(.desktop-shell) .treasury-bargain-ledger-head {
     display:flex; flex-wrap:wrap; gap:10px; align-items:center;
   }
-  .app-shell:not(.desktop-shell) .treasury-bargain-ledger-head > div { flex:1; }
-  .app-shell:not(.desktop-shell) .treasury-bargain-ledger-head .desk-search { flex:1 1 180px; margin:0; }
   .app-shell:not(.desktop-shell) .treasury-bargain-ledger-controls { flex-wrap:wrap; align-items:center; }
   .app-shell:not(.desktop-shell) .treasury-bargain-sort { white-space:nowrap; }
   .app-shell:not(.desktop-shell) .treasury-bargain-sort select { width:auto; }
-  .app-shell:not(.desktop-shell) .treasury-swing-toggle > .treasury-holding-chevron { grid-column:5; }
   .app-shell:not(.desktop-shell) .treasury-swing-pnl { white-space:normal; overflow-wrap:anywhere; max-width:22ch; }
   .app-shell:not(.desktop-shell) .treasury-swing-summary { overflow-wrap:anywhere; line-height:1.4; }
   .app-shell:not(.desktop-shell) .treasury-swing-summary span { white-space:normal; overflow-wrap:anywhere; }
@@ -150,7 +144,6 @@
   .app-shell:not(.desktop-shell) .treasury-holdings-grid .treasury-holding-chevron { grid-column:2; grid-row:1/3; }
 }
 @media (min-width:761px) and (max-width:1080px) {
-  .app-shell .nav-brand-suffix { display:none; }
   .app-shell :is(.treasury-summary-grid,.treasury-form,.treasury-policy-form,.treasury-policy-metrics,
     .treasury-custody-form,.treasury-custody-boundary-form) { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .app-shell :is(.treasury-form-wide,.treasury-submit-btn) { grid-column:1/-1; }
@@ -177,7 +170,6 @@
     position:relative; top:auto; gap:6px; border-radius:11px; padding:3px 7px;
     background:#0d121b;
   }
-  .nav-brand-suffix { display:none; }
   .nav-brand-mark { width:30px; height:30px; }
   .nav-header,.nav-brand { gap:5px; }
   .nav-brand { font-size:14px; }
@@ -252,8 +244,6 @@
   .treasury-bargain-ledger .treasury-bargain-ledger-head {
     display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:4px 9px;
   }
-  .treasury-bargain-ledger-head > div { display:contents; }
-  .treasury-bargain-ledger-head .desk-search { grid-column:1/-1; grid-row:2; }
   .treasury-bargain-ledger-head .bargain-sort-toggle {
     grid-column:3; grid-row:1; display:block; padding:0; min-height:38px;
     font:inherit; font-size:12px; background:none; color:var(--gold); border:none;
@@ -283,28 +273,8 @@
   .phase-count,.treasury-swing-summary .phase-next { display:block; }
   .phase-count::before,.phase-next::before { content:none; }
   .treasury-page-shell .treasury-ledger-filter button { min-height:38px; padding-inline:4px; }
-  .treasury-page-shell .treasury-swing-toggle {
-    grid-template-columns:auto minmax(0,1fr) 12px; gap:6px 8px; padding:11px;
-    overflow-wrap:anywhere;
-  }
-  .treasury-page-shell .treasury-swing-toggle .treasury-swing-type {
-    min-width:0; font-size:16px; font-weight:bold; background:none; border:0; padding:0; color:var(--text);
-  }
-  .treasury-swing-toggle .treasury-swing-pnl { grid-row:1; text-align:right; white-space:normal; }
-  .treasury-page-shell .treasury-swing-toggle > .treasury-holding-chevron { grid-row:1; }
-  .treasury-page-shell .treasury-swing-summary { grid-column:1/-1; gap:4px; line-height:1.45; }
-  .treasury-page-shell .treasury-swing-summary span { white-space:normal; overflow:visible; }
-  .treasury-page-shell .treasury-swing-summary strong { font-size:12px; color:var(--muted); }
-  .treasury-page-shell .treasury-swing-summary .phase-reading { font-size:12px; }
-  .treasury-swing-summary .phase-next { color:var(--muted); }
-  .treasury-swing-toggle .treasury-swing-status { grid-column:1/-1; grid-row:auto; }
-  .treasury-bargain-ledger:has(.phase-filter) .treasury-swing-status-open { display:none; }
   .treasury-swing-details .treasury-swing-metrics :is(small,strong) { white-space:normal; overflow-wrap:anywhere; font-size:12px; }
   .app-shell:not(.desktop-shell) .page-shell .treasury-swing-row { overflow:clip; }
-  .treasury-page-shell .treasury-role-divider { display:grid; grid-template-columns:minmax(0,1fr) auto; }
-  .treasury-role-divider a { grid-row:1; grid-column:2; color:var(--gold); }
-  .app-shell:not(.desktop-shell) .treasury-role-divider .desk-search { width:100%; }
-  .treasury-role-divider select { max-width:49vw; }
   .treasury-page-shell .treasury-holding-card-neutral { background:var(--sds-paper); box-shadow:none; }
   .treasury-page-shell .treasury-holding-head { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
   .treasury-page-shell .treasury-rolling-change { margin-left:auto; }
@@ -319,7 +289,7 @@
   .logs-page-panel .desk-tools small { display:none; }
   .app-shell .chart-page-shell { padding:4px; gap:6px; }
   .app-shell .market-map-tool,.app-shell .market-map-timeframe { min-height:36px; }
-  .app-shell .market-map-toolbar { gap:4px; padding:4px; }
+  .app-shell .market-map-toolbar { gap:4px; }
   .app-shell .market-map-timeframe { font-size:12px; }
   .app-shell .market-map-header { padding:6px; }
   .app-shell .market-map-viewport-tools { gap:2px; }
@@ -328,9 +298,6 @@
   .app-shell .market-map-footer { font-size:11px; padding:5px; }
   .app-shell .asset-map .map-tools > div:first-child { display:grid; width:100%; grid-template-columns:1fr 1fr; }
   .app-shell .map-tools button { min-height:40px; }
-  .app-shell .market-map-workspace-fullscreen { padding:6px; }
-  .app-shell .market-map-workspace-fullscreen:is(.asset-map,.bargain-map) > :is(ol,p),
-  .app-shell .market-map-workspace-fullscreen.bargain-map header :is(div,.bargain-caption) { display:none; }
   .app-shell .bargain-map a { color:var(--gold); }
   .bargain-map header > div { display:flex; justify-content:space-between; font-size:0; margin-bottom:6px; }
   .bargain-map header a { font-size:13px; padding-block:4px; }
@@ -347,7 +314,6 @@
   }
   .app-shell .bargain-map .map-tools,.app-shell .bargain-map .map-tools > div { gap:2px; }
   .app-shell .bargain-map .map-tools button { padding-inline:4px; font-size:clamp(11px,3vw,13px); }
-  .app-shell .market-map-workspace-fullscreen .bargain-plot { min-height:160px; flex-basis:160px; }
   .app-shell .clause-sheet .contract-term { background:none; border:0; color:var(--gold); box-shadow:none; }
   .office-panel .trade-history-summary { gap:6px; padding:10px 7px; flex-wrap:wrap; }
   .office-panel .trade-history-pnl { min-width:0; }
@@ -361,18 +327,9 @@
   .app-shell:not(.desktop-shell) .bargain-map li { font-size:11px; }
   .office-panel .status-performance-head { grid-template-columns:1fr; }
   .office-panel .status-performance-window-toggle { justify-content:space-between; }
-  .app-shell .treasury-role-divider :is(input,select) { grid-column:1/-1; }
   .treasury-page-shell .treasury-summary-bargains-components { padding-inline:2px; column-gap:4px; }
   .treasury-page-shell .treasury-summary-bargains-components > span { flex-wrap:wrap; }
 }
 @media (max-height:600px) and (max-width:960px) {
   .app-shell:not(.desktop-shell) .top-nav { position:relative; top:0; padding:4px 8px; }
-  .app-shell:not(.desktop-shell) .market-map-workspace-fullscreen { padding:4px; gap:3px; }
-  .app-shell:not(.desktop-shell) .market-map-workspace-fullscreen .chart-surface-lg { min-height:175px; }
-  .market-map-workspace-fullscreen .chart-panel { grid-template-rows:minmax(0,1fr); }
-  .market-map-workspace-fullscreen :is(.chart-panel-head,.market-map-footer,.market-map-caption) { display:none; }
-  .app-shell:not(.desktop-shell) .market-map-workspace-fullscreen .bargain-plot { min-height:150px; flex-basis:150px; }
-  .app-shell:not(.desktop-shell) .market-map-workspace-fullscreen :is(ol,.bargain-caption) { display:none; }
-  .app-shell:not(.desktop-shell) .market-map-workspace-fullscreen .market-map-header { padding:4px; }
-  .app-shell:not(.desktop-shell) .market-map-workspace-fullscreen .market-map-utilities { display:flex; flex-wrap:wrap; }
 }

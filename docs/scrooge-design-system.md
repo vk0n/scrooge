@@ -30,7 +30,7 @@ strategy's next goal can matter; the intermediate volatility calculation can sta
 | --- | --- | --- | --- |
 | Office | Scrooge's assessment and Current Trade | Scrooge introduces the results | Trade, exit on Market Map |
 | Treasury | Overview with inline Bargains, Map and Timeline | Assets | Asset → Bargains, Vault Reserve |
-| Market Map | Chart and selected subject | — | Trade time, asset or Bargain, fullscreen |
+| Market Map | Chart and selected subject | — | Trade time, asset or Bargain, indicator toggle |
 | Ledger | Events, scope and search | — | Event on Market Map |
 
 **My Contract** opens from a quill beside its Office or Treasury tab. On
@@ -323,15 +323,17 @@ dialogs, reduced motion, keyboard return, touch sizes and overflow in a browser.
   burgundy narration to separate the results from the current assessment.
   Show the period result, closed Trades and success rate together. A high win
   rate alone must not read as a financial gain.
-* Keep Market Intelligence exclusive to Office. In Treasury, show rolling
-  24h movements above the Assets
-  list. Exclude cash, disclose missing readings and show the strongest
+* Keep Market Intelligence exclusive to Office. Start Treasury's second
+  scroll section with Scrooge's introduction to the holdings. Snap
+  to the message, as in Office history. Show the sort control beside the
+  24h movement summary. Give each holding its own card without a second
+  frame around the list. Exclude cash, disclose missing readings and show the strongest
   rise and fall. Keep phase counts and committed amounts with the Bargain
   filters. Show the inventory recovery gap on the Treasury Map.
 * Treasury Map and Timeline remain visible in Overview. Preserve the full
-  holding summary while collapsed. Keep the search, sort and expanded
-  holdings in memory when visiting the map. A reserve review temporarily
-  reveals USDT under a conflicting filter; collapsing it restores the list.
+  holding summary while collapsed. Keep the order and expanded holdings in memory when
+  visiting the map. Search belongs in Ledger. Keep the asset symbol and
+  portfolio share together on a single line.
 * Opening an asset's Bargains keeps its holding mounted. Back restores the
   originating control and position. Individual rows expand in place in both
   lists. Never substitute another holding if the requested asset is missing.
@@ -345,8 +347,31 @@ dialogs, reduced motion, keyboard return, touch sizes and overflow in a browser.
 * Keep the Ledger scope, search, tone, cursor history and visible entry in
   memory across layout changes. Reanchor by entry ID when text reflows.
   Highlight the final result without replacing or shortening the narration.
-* Fullscreen maps isolate background controls and return focus on exit.
+* Use the workspace tab to expand a map. Share one header between the quote,
+  candle interval and chart controls. Place the indicator toggle beside
+  the chart legend. Keep its pressed state accessible.
   Keep historical chart context, report dates and execution times visible.
   Always label the quote “Last known price”. Report failures separately.
   Quote age alone does not establish a lost connection. Flag stale estimates
   when the owner reviews a Trade instruction.
+
+### Alignment and responsive review
+
+* Size Treasury summaries, Bargains, asset details and Office performance
+  controls by their available width. Check both halves of a split workspace
+  after moving the divider. Hidden breakdowns must not set the height of the
+  visible summary. Keep the two primary amounts on the same baseline.
+* Center peer controls, phase counts and comparable metric groups. Keep
+  narration left-aligned and financial values in label/value rows aligned
+  to the right. Use tabular figures and two decimal places for USD totals.
+  Preserve extra precision for prices, quantities and small recovery gaps.
+* Use the same six-character Bargain reference in lists, maps and cash
+  events. Navigation and commands continue to use the full identifier.
+  Empty filtered results must describe the filter, not the entire portfolio.
+* Align the first line of Scrooge's messages across both panes. Center the
+  contract and mode controls as a pair in the phone header. Use the mode
+  control to reopen Office without duplicating the command in its body.
+* Verify focus after cancelling a financial decision, restoring split view,
+  and returning from an asset or Bargain map. Verify that the disabled
+  submission state survives a changed or expired preview. Test both contract
+  editors without submitting changes and check the read-only Tail Guard.

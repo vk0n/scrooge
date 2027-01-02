@@ -9,6 +9,7 @@ import "./workspace.css";
 import "./terminal.css";
 import "./mobile.css";
 import "../components/ui/ui.css";
+import "../styles/panels.css";
 
 export const metadata: Metadata = {
   title: "Scrooge",
