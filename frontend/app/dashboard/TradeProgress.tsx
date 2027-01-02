@@ -9,27 +9,34 @@ function distance(level: number, now: number) {
   return pct === 0 ? "At level" : `${pct < 0.001 ? "<0.001" : pct.toFixed(pct < 0.1 ? 3 : 2)}% away`;
 }
 
-export function TradeProgress({ progress: p, formatPrice }: Props) {
+export function TradeProgress({ progress: p, formatPrice, compact = false }: Props & { compact?: boolean }) {
   const trailing = p.mode === "trail";
   const at = p.currentPercent;
+  const track = (
+      <span key={p.mode} className={styles.track} aria-hidden="true">
+        <span className={styles.risk} style={{ width: `${p.origin}%` }} />
+        {at !== null && <span className={styles.fill} style={{
+          left: `${Math.min(at, p.origin)}%`, right: `${100 - Math.max(at, p.origin)}%`
+        }} />}
+        {p.entryPercent !== null && <>
+          <span className={styles.entry} style={{ left: `${p.entryPercent}%` }} />
+          {!compact && <span className={styles.caption} style={{ left: `clamp(20px, ${p.entryPercent}%, 100% - 20px)` }}>Entry</span>}
+        </>}
+        {at !== null && <span className={styles.price} style={{ left: `${at}%` }} />}
+      </span>
+  );
+  if (compact) return <span className={`${styles.card} ${styles.compact}`} data-tone={p.tone} data-mode={p.mode}
+    role="img" aria-label={`${trailing ? "Tail Guard" : "Trade Progress"}: ${formatPrice(p.now)}, ${p.startLabel} ${formatPrice(p.start)}, ${p.endLabel} ${formatPrice(p.end)}`}>
+    {track}
+  </span>;
   return (
     <section className={`trade-progress-card ${styles.card}`} data-tone={p.tone} data-mode={p.mode}
       aria-label={trailing ? "Trade Progress · Tail Guard" : "Trade Progress"}>
       <div className={styles.header}>
         <span>{trailing ? "Tail Guard" : "Trade Progress"}</span>
-        <strong><span>Now</span> {formatPrice(p.now)}</strong>
+        <strong>{formatPrice(p.now)}</strong>
       </div>
-      <div key={p.mode} className={styles.track} aria-hidden="true">
-        <div className={styles.risk} style={{ width: `${p.origin}%` }} />
-        {at !== null && <div className={styles.fill} style={{
-          left: `${Math.min(at, p.origin)}%`, right: `${100 - Math.max(at, p.origin)}%`
-        }} />}
-        {p.entryPercent !== null && <>
-          <span className={styles.entry} style={{ left: `${p.entryPercent}%` }} />
-          <span className={styles.caption} style={{ left: `clamp(20px, ${p.entryPercent}%, 100% - 20px)` }}>Entry</span>
-        </>}
-        {at !== null && <span className={styles.price} style={{ left: `${at}%` }} />}
-      </div>
+      {track}
       <div className={styles.levels}>
         {[p.start, p.end].map((level, i) => (
           <div key={i}>

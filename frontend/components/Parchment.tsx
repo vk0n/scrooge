@@ -5,6 +5,9 @@ import { fetchApi } from "../lib/api";
 import { changes, clauseDraft, clauses, confirmedReload, valueAt, type Scope, type Sheet } from "../lib/parchment";
 import { useConfirmation } from "./Confirmation";
 import { useDesk } from "./Desk";
+import { Button, ContractAction, Dialog } from "./ui";
+import { createPortal } from "react-dom";
+import { PanelTools } from "./PanelTools";
 
 function describeError(error: unknown) {
   const message = error instanceof Error ? error.message : "I couldn't read the configuration.";
@@ -28,25 +31,27 @@ export function Parchment<T extends object>({ scope, children, disabled = false 
   const [base, setBase] = useState<Sheet>();
   const [draft, setDraft] = useState<Sheet>();
   const [advanced, setAdvanced] = useState(false);
-  const [expanded, setExpanded] = useState(false);
+  const [open, setOpen] = useState(false);
+  const area = treasury ? "Treasury" : "Office";
   const [busy, setBusy] = useState(`I'm reading the ${name}.`);
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [unconfirmed, setUnconfirmed] = useState(false);
   const [refresh, setRefresh] = useState(0);
-  const { ask, dialog } = useConfirmation(String(disabled));
+  const editor = useRef<HTMLElement>(null);
+  const { ask, dialog } = useConfirmation(String(disabled), editor);
   const form = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
+    if (!open || base) return;
     let active = true;
     setBusy(`I'm reading the ${name}.`);
     setError("");
     fetchApi<Sheet>(path, { signal: AbortSignal.timeout(10000) })
-      .then(sheet => { if (active) setBase(sheet); })
-      .catch(err => { if (active) setError(describeError(err)); })
-      .finally(() => { if (active) setBusy(""); });
+      .then(sheet => { if (active) { setBase(sheet); setBusy(""); } })
+      .catch(err => { if (active) { setError(describeError(err)); setBusy(""); } });
     return () => { active = false; };
-  }, [path, name, refresh]);
+  }, [path, name, refresh, open, base]);
 
   async function review(switchView: boolean) {
     if (!base || busy || disabled) return;
@@ -121,13 +126,26 @@ export function Parchment<T extends object>({ scope, children, disabled = false 
   }
 
   const locked = disabled || !!busy;
-  return (
-    <section className={"section-block page-bottom-section" + (treasury ? " treasury-rules-section" : "")}>
+  const dismiss = () => {
+    if (busy && base) return;
+    setOpen(false);
+    if (!draft && !unconfirmed) {
+      setBase(undefined);
+      setVerified("");
+      setInfo("");
+    }
+  };
+  return <>
+    <PanelTools area={scope}><ContractAction area={area} onOpen={() => setOpen(true)} /></PanelTools>
+    {(open || draft || unconfirmed) && createPortal(<Dialog open={open} className="sds-dialog contract-dialog"
+      title={`${area} · My Contract`} onDismiss={dismiss}>
+    <section ref={editor} className={"section-block page-bottom-section" + (treasury ? " treasury-rules-section" : "")}>
+      <Button disabled={!!busy && !!base} onClick={dismiss}>Back to {area}</Button>
       {dialog}
       {desk && base && <div className="sheet-state">
         <strong>{name}</strong>
         <span>{draft ? dirty?"Unsaved changes":"Editing draft" : unconfirmed?"Saved · activation unconfirmed":
-          verified?`Reload verified · ${verified}`:"Saved copy"}</span>
+          verified?"Reload verified":"Saved copy"}</span>
       </div>}
       {draft ? (
         <form className="contract-editor" ref={form} onChange={()=>setDirty(true)} onSubmit={event => { event.preventDefault(); void review(false); }}>
@@ -184,21 +202,7 @@ export function Parchment<T extends object>({ scope, children, disabled = false 
         </form>
       ) : base ? (
         <>
-          <div className={"contract-scroll" + (expanded ? " contract-scroll-open" : "")}>
-            <button type="button" className="contract-scroll-toggle" onClick={() => setExpanded(!expanded)}
-              aria-expanded={expanded} aria-controls={scope + "-clauses"}>
-              <span className="contract-scroll-toggle-copy">
-                <span className="contract-scroll-toggle-label">{expanded ? "Roll Up" : "Unroll"} {desk ? "Parchment" : name}</span>
-                {!desk && unconfirmed && <span className="contract-scroll-toggle-teaser">Saved · activation unconfirmed</span>}
-              </span>
-              <span className="contract-scroll-toggle-icon" aria-hidden="true">&#9662;</span>
-            </button>
-            <div className="contract-scroll-body-shell" id={scope + "-clauses"}>
-              <div className="contract-scroll-body">
-                <div className="contract-sheet" aria-label={name}>{children(base[key] as T)}</div>
-              </div>
-            </div>
-          </div>
+          <div className="contract-sheet" aria-label={name}>{children(base[key] as T)}</div>
           <div className="toolbar config-toolbar config-toolbar-centered">
             <button type="button" className="dialog-user-btn config-action-btn config-action-btn-centered" disabled={locked}
               onClick={() => { setDirty(false); setDraft(base); setAdvanced(false); setError(""); setInfo(""); }}>
@@ -211,5 +215,6 @@ export function Parchment<T extends object>({ scope, children, disabled = false 
       {error && <p role="alert" className="dialog-scrooge dialog-scrooge-error">{error}</p>}
       {(busy || info) && <p role="status" className="dialog-scrooge">{busy || info}</p>}
     </section>
-  );
+    </Dialog>, document.body)}
+  </>;
 }

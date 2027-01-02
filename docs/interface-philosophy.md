@@ -5,6 +5,9 @@ questions: What do I know? What am I doing? Where do I need your decision?
 
 ## Voice and ownership
 
+Reserve “Sir” for reports and pop-up dialogs. Omit it from panel messages,
+section headings and inline updates. Preserve recorded Ledger entries verbatim.
+
 Burgundy strips are Scrooge speaking in the first person. Blue actions
 are the owner's instructions. Keep the character in the conversation,
 not in the numbers: amounts, currencies, risk, dates and consequences
@@ -31,3 +34,8 @@ gain and loss colors. Put the primary figure first, its context nearby,
 and detail behind a predictable interaction. Prefer replacing a redundant
 line to adding another one. Keep the same hierarchy on a phone, with
 room for touch, keyboard navigation and readable values.
+
+Scrooge handles the complexity. Report exceptions where they matter. Keep
+routine connection and refresh information out of the owner's daily view.
+See the [Scrooge Design System](scrooge-design-system.md) for the hierarchy,
+interaction rules, foundations and rollout boundaries.

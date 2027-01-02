@@ -1,0 +1,52 @@
+/* Preserve the existing CSS API while views migrate to semantic tokens. */
+:root {
+  color-scheme: dark;
+  --bg: var(--sds-canvas);
+  --bg-layer: var(--sds-layer);
+  --panel: var(--sds-panel);
+  --panel-soft: var(--sds-inset);
+  --text: var(--sds-text);
+  --muted: var(--sds-muted);
+  --border: var(--sds-divider);
+  --border-strong: var(--sds-outline);
+  --accent: var(--sds-field-edge);
+  --accent-strong: var(--sds-blue-300);
+  --danger: var(--sds-error);
+  --ok: var(--sds-success);
+  --warn: var(--sds-warning);
+  --value-positive: var(--sds-profit);
+  --value-negative: var(--sds-loss);
+  --value-neutral: var(--sds-neutral);
+  --value-positive-surface: var(--sds-profit-on-tint);
+  --value-negative-surface: var(--sds-loss-on-tint);
+  --button-bg: var(--sds-control);
+  --button-hover: var(--sds-hover);
+}
+
+body { font-family: var(--sds-typewriter); }
+.app-shell, dialog { font-variant-numeric: tabular-nums; }
+.app-shell {
+  --gold: var(--sds-selection);
+  --paper: var(--sds-paper);
+  --muted: var(--sds-slate-150);
+  --line: #293548;
+}
+.desktop-shell {
+  --muted: var(--sds-slate-200);
+  --line: var(--sds-slate-600);
+  --blue: var(--sds-owner);
+}
+
+/* A low-specificity fallback for controls without their own focus treatment. */
+:where(a, button, summary, input, textarea, select, [tabindex]):focus-visible {
+  outline: var(--sds-ring);
+  outline-offset: -2px;
+}
+dialog { overscroll-behavior: contain; }
+@media (forced-colors: active) {
+  :root {
+    --sds-focus: Highlight;
+    --gold: Highlight;
+  }
+  .app-shell { --gold: Highlight; }
+}

@@ -1636,6 +1636,18 @@ class ProgressiveSwingPersistenceTests(unittest.TestCase):
         self.assertEqual(reading["sell_above"], 6)
         self.assertEqual(list_spot_strategy_actions(path=self.db_path), [])
 
+    def test_closed_treasury_defers_sales_until_reopened_across_restart(self):
+        executor = RecordingProgressiveExecutor(object(), logger=Mock(), db_path=self.db_path)
+        executor.set_spot_entries(True, 0)
+        executor = RecordingProgressiveExecutor(object(), logger=Mock(), db_path=self.db_path)
+        with patch("bot.spot_strategy.load_portfolio_snapshot", side_effect=self.portfolio):
+            executor.handle_signal(self.signal(4, 40))
+            self.assertEqual(list_spot_strategy_actions(path=self.db_path), [])
+            self.assertEqual(list_spot_swings(path=self.db_path), [])
+            executor.set_spot_entries(False, 1)
+            result = executor.handle_signal(self.signal(4, 40))
+            self.assertEqual(result["action_type"], "open")
+
     def test_direct_l4_sell_jump_persists_one_cumulative_action(self):
         executor = RecordingProgressiveExecutor(
             object(),
@@ -1655,7 +1667,15 @@ class ProgressiveSwingPersistenceTests(unittest.TestCase):
         self.assertEqual(len(actions), 1)
         self.assertTrue(actions[0]["action_key"].endswith(":level:4"))
 
+    def test_closed_treasury_preserves_accumulation_levels(self):
+        executor = RecordingProgressiveExecutor(object(), logger=Mock(), db_path=self.db_path)
+        executor.set_spot_entries(True, 0)
+        self._accumulation_jump(executor)
+
     def test_direct_l4_accumulation_jump_persists_one_cumulative_action(self):
+        self._accumulation_jump()
+
+    def _accumulation_jump(self, paused_executor=None):
         upsert_portfolio_asset_policy(
             {
                 "asset_symbol": "NEAR",
@@ -1687,6 +1707,10 @@ class ProgressiveSwingPersistenceTests(unittest.TestCase):
         }
 
         with patch("bot.spot_strategy.load_portfolio_snapshot", return_value=(portfolio, [])):
+            if paused_executor:
+                paused_executor.handle_signal(signal)
+                self.assertEqual(list_spot_strategy_actions(path=self.db_path), [])
+                paused_executor.set_spot_entries(False, 1)
             result = executor.handle_signal(signal)
 
         campaign = load_spot_strategy_campaign("NEAR", path=self.db_path)
@@ -2358,6 +2382,12 @@ class ProgressiveSwingPersistenceTests(unittest.TestCase):
         self.assertEqual(replanned["reason"]["quantity_basis"], "remaining_asset")
 
     def test_live_signal_cycle_closes_every_asset_before_opening(self):
+        self._signal_cycle(paused=False)
+
+    def test_closed_treasury_keeps_buybacks_and_skips_openings(self):
+        self._signal_cycle(paused=True)
+
+    def _signal_cycle(self, paused):
         upsert_portfolio_asset_policy(
             {
                 "asset_symbol": "XRP",
@@ -2373,6 +2403,8 @@ class ProgressiveSwingPersistenceTests(unittest.TestCase):
             logger=logging.getLogger("test.spot-progression"),
             db_path=self.db_path,
         )
+        if paused:
+            executor.set_spot_entries(True, 0)
         for asset_symbol, swing_id, side, price in (
             ("NEAR", "swing-near-close", "buy", 4),
             ("XRP", "swing-xrp-close", "sell", 2),
@@ -2447,8 +2479,7 @@ class ProgressiveSwingPersistenceTests(unittest.TestCase):
             [
                 ("NEAR", "close", "profit_target"),
                 ("XRP", "close", "profit_target"),
-                ("NEAR", "open", None),
-            ],
+            ] + ([] if paused else [("NEAR", "open", None)]),
         )
 
     def test_signal_batch_reuses_one_portfolio_snapshot_for_idle_assets(self):

@@ -27,6 +27,7 @@ if str(_PROJECT_ROOT) not in sys.path:
     sys.path.append(str(_PROJECT_ROOT))
 
 from core.fee_fuel import FUEL_PURPOSE, parse_budget, project_fuel, spendable_for_fuel  # noqa: E402
+from core.spot_control import spot_entries  # noqa: E402
 from core.runtime_db import (  # noqa: E402
     append_portfolio_transaction,
     consume_portfolio_retained_cash,
@@ -1628,6 +1629,12 @@ def load_portfolio_snapshot(*, transaction_offset: int = 0) -> tuple[dict[str, A
     if backfill_spot_quote_legs(transactions):
         transactions, fee_fuel = _portfolio_ledger_and_fuel()
     holdings, warnings = _derive_holdings(transactions)
+    try:
+        entry_policy = spot_entries()
+    except ValueError:
+        # Invalid policy blocks new commitments, not buyback or manual accounting.
+        entry_policy = None
+        warnings.append("I couldn't verify the Treasury instructions. New automatic entries are blocked.")
     _attach_asset_policies(holdings)
     exchange = _load_spot_exchange_state()
     _attach_exchange_state(holdings, exchange)
@@ -1726,6 +1733,7 @@ def load_portfolio_snapshot(*, transaction_offset: int = 0) -> tuple[dict[str, A
             "path": str(runtime_db_path()),
             "summary": summary,
             "exchange": exchange,
+            "spot_entries": entry_policy,
             "holdings": holdings,
             "timeline": timeline,
             "bargain_flow": _bargain_flow(swings, now_ms=now_ms),

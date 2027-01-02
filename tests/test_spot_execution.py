@@ -492,6 +492,32 @@ class SpotExecutionTests(unittest.TestCase):
         self.assertNotIn("Result:", settlement_entries[0]["message"])
         self.assertEqual(settlement_entries[0]["tone"], "positive")
 
+    def test_pause_blocks_queued_accumulation_but_allows_manual_order(self):
+        from core.spot_control import change_spot_entries
+        preview = self._accumulation_preview()
+        change_spot_entries(True, 0, path=self.db_path)
+        client = FakeSpotExecutionClient()
+        executor = SpotOrderExecutor(client, logger=logging.getLogger("test.spot-execution"), db_path=self.db_path)
+        with self.assertRaisesRegex(SpotOrderValidationError, "Treasury is closed"):
+            executor.execute(preview["intent_id"])
+        self.assertEqual(client.create_calls, 0)
+        manual = self._preview_and_queue("buy", 0.25)
+        self.assertEqual(executor.execute(manual["intent_id"])["status"], "FILLED")
+        self.assertEqual(client.create_calls, 1)
+
+    def test_pause_does_not_block_reconciliation_of_submitted_accumulation(self):
+        from core.spot_control import change_spot_entries
+        preview = self._accumulation_preview()
+        client = FakeSpotExecutionClient(order_status="PARTIALLY_FILLED")
+        executor = SpotOrderExecutor(client, logger=logging.getLogger("test.spot-execution"), db_path=self.db_path)
+        with self.assertRaises(SpotOrderUncertainError):
+            executor.execute(preview["intent_id"])
+        change_spot_entries(True, 0, path=self.db_path)
+        client.order_status = "FILLED"
+        executor.recover_pending()
+        self.assertEqual(load_spot_order_intent(preview["intent_id"], path=self.db_path)["status"], "filled")
+        self.assertEqual(client.create_calls, 1)
+
     def test_accumulation_execution_requires_no_separate_feature_gate(self):
         preview = self._accumulation_preview()
         client = FakeSpotExecutionClient()

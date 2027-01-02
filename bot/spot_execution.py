@@ -49,6 +49,7 @@ from core.spot_progression import ProgressiveSwingConfig
 from core.spot_swing import calculate_sell_origin_committed_quote, calculate_swing_economics
 from core.spot_waiter_cleanup import is_cleanup_reason
 from core.spot_ledger import project_portfolio_transaction
+from core.spot_control import spot_entries
 
 
 class SpotOrderUncertainError(RuntimeError):
@@ -273,6 +274,10 @@ class SpotOrderExecutor:
         treasury_intake = bool(request.get("treasury_intake"))
         use_protected_cash = bool(request.get("use_protected_cash"))
         strategy_action_type = str(request.get("strategy_action_type") or "").strip().lower()
+        # A previously queued entry still needs permission at submission time.
+        # Exchange reconciliation bypasses this new-order validation.
+        if intent["source"] == "strategy" and strategy_action_type != "close" and spot_entries(self.db_path)["paused"]:
+            raise ValueError("The Treasury is closed to new Bargains and automatic accumulation.")
         treasury_accumulation = (
             intent["source"] == "strategy"
             and not intent.get("swing_id")

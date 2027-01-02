@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { dailyQuery, fetchApi } from "../lib/api";
 import { dailyActivity } from "../lib/daily_report";
+import { FinancialValue, PercentageValue, PriceValue } from "./ui";
 
 type Report = {
   date: string;
@@ -16,11 +17,7 @@ type Report = {
   alerts: {code:string; count:number}[];
 };
 
-const usd = new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"});
 const dateFormat = new Intl.DateTimeFormat("en-GB",{day:"numeric",month:"short",year:"numeric",timeZone:"UTC"});
-const money = (n:number|null) => n===null ? "—" : usd.format(n);
-const signed = (n:number|null) => (n!==null && n>0 ? "+" : "") + money(n);
-const tone = (n:number|null) => !n ? "" : n>0 ? "value-positive" : "value-negative";
 const shift = (day:string, days:number) => new Date(Date.parse(day)+days*86400000).toISOString().slice(0,10);
 
 function ReportBody({report}:{report:Report}) {
@@ -37,13 +34,14 @@ function ReportBody({report}:{report:Report}) {
       {!trades && !bargains && <p>It was a quiet day.</p>}
     </div>
     <section>
-      <h3>Office <strong className={tone(office.net)}>{signed(office.net)}</strong></h3>
+      <h3>Office <strong><FinancialValue unit="USD" value={office.net} outcome /></strong></h3>
       <small>Net PnL · closed Trades</small>
     </section>
     <section>
-      <h3>Treasury <strong>{money(t.value)}</strong></h3>
-      <div className="daily-line">Value change <b className={tone(t.change)}>{signed(t.change)}{pct!==null && ` · ${pct>0?"+":""}${pct.toFixed(2)}%`}</b></div>
-      {t.hodl_edge_change!==null && <div className="daily-line">Change vs HODL <b className={tone(t.hodl_edge_change)}>{signed(t.hodl_edge_change)}</b></div>}
+      <h3>Treasury <strong><PriceValue value={t.value} /></strong></h3>
+      <div className="daily-line">Value change <b><FinancialValue unit="USD" value={t.change} outcome />
+        {pct!==null && <> · <PercentageValue value={pct} outcome /></>}</b></div>
+      {t.hodl_edge_change!==null && <div className="daily-line">Change vs HODL <b><FinancialValue unit="USD" value={t.hodl_edge_change} outcome /></b></div>}
       {t.capital_changed && <small>Value change includes changes in invested capital.</small>}
       <small>{t.previous_ms && t.latest_ms
         ? `UTC marks: ${new Date(t.previous_ms).toISOString().slice(11,16)} prior → ${new Date(t.latest_ms).toISOString().slice(11,16)}`

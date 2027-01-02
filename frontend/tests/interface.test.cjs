@@ -158,7 +158,16 @@ test("Treasury Map handles empty, reserve-only and small allocations", () => {
   assert.equal(small.count, 1);
 });
 const { vaultReserve } = load("vault-reserve");
-const { confirmedFill, transferMatches } = load("spot-receipts");
+const { confirmedFill, spotEntriesMatch, transferMatches } = load("spot-receipts");
+
+test("Treasury requires a confirmed change to the reviewed revision", () => {
+  const receipt = {action:"spot_entries",status:"completed",result:{paused:true,revision:4}};
+  assert.equal(spotEntriesMatch(receipt,true,3),true);
+  assert.equal(spotEntriesMatch(receipt,false,3),false);
+  assert.equal(spotEntriesMatch(receipt,true,2),false);
+  for (const override of [{confirmation_expired:true},{status:"pending"},{action:"stop"},{result:null}])
+    assert.equal(spotEntriesMatch({...receipt,...override},true,3),false);
+});
 const { selectionFor, panelUrl, splitBounds, readWorkspace } = load("workspace");
 
 test("desktop ledger history keeps one map subject and preserves the timestamp", () => {

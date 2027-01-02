@@ -79,6 +79,7 @@ const messages: Record<string, string> = {
   close_funds: "I don’t have enough available funds to close a Bargain.",
   close_blocked: "I couldn’t close a Bargain. Check Activity for details.",
   order_blocked: "My last order was blocked. Check the Ledger.",
+  treasury_closed: "I've paused new Bargains and automatic accumulation.",
   pending: unavailable.pending,
 };
 const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 8 });
@@ -156,18 +157,11 @@ export function AssetIntelligence({ asset, reading, sellable, enabled }: {
         <span className="treasury-asset-panel-chevron" aria-hidden="true" />
       </summary>
       {expanded && <div className="intel-grid">
-        {r.daily_market && <section>
-          <h4>Market Conditions</h4>
-          {r.daily_market.directions.map((v,i) => <p key={i}>{["BTC trend · EMA50","Efficiency · ER20","Direction · ADX14"][i]} <b>{trend(v)}</b></p>)}
-          <p>Volatility · RV20 <b>{r.daily_market.rv == null ? "Pending" : `${r.daily_market.rv.toFixed(2)}%`}</b></p>
-          <p>Goal adjustment <b>{r.daily_market.adjustment == null ? "Pending" : `${r.daily_market.adjustment} pp`}</b></p>
-        </section>}
         <section>
           <h4>{r.campaign_side ? `${r.campaign_side.toUpperCase()} campaign` : "No campaign"} <b>{r.completed}/{r.levels.length} used</b></h4>
           {r.campaign_side && <Levels ladder={r} negative={r.campaign_side === "buy"} />}
           <p>Sale trigger · 24h <b>{triggerLabel(r.next_trigger)}</b></p>
-          {!!r.multiplier && r.adjusted != null && <p>SELL stake <b>{r.adjusted/r.multiplier}% × {r.multiplier} → {r.adjusted}%</b></p>}
-          {r.multiplier && r.daily_market?.effects.map(e=><p key={e.label}>{e.label}<b>×{e.factor}</b></p>)}
+          {r.adjusted != null && <p>SELL stake <b>{r.adjusted}%</b></p>}
           {r.sell_above != null && <p>Sell above <b>${number.format(r.sell_above)}</b></p>}
           {r.capacity != null && <p>Remaining <b>{number.format(Math.max(0, r.capacity - r.consumed))} / {number.format(r.capacity)} {asset}</b></p>}
         </section>

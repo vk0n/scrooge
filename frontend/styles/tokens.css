@@ -1,0 +1,143 @@
+/* Scrooge Design System · shared values. Keep market series separate. */
+:root {
+  --sds-ink-950: #05070a;
+  --sds-ink-925: #090d13;
+  --sds-ink-900: #0a0e14;
+  --sds-ink-850: #0e1118;
+  --sds-ink-800: #101722;
+  --sds-ink-750: #131924;
+  --sds-ink-700: #1a2231;
+  --sds-slate-700: #212734;
+  --sds-slate-600: #283344;
+  --sds-slate-500: #3a4252;
+  --sds-slate-400: #6e83aa;
+  --sds-slate-300: #9aa3b4;
+  --sds-slate-200: #adb7c7;
+  --sds-slate-150: #adbbcd;
+  --sds-slate-100: #c6cfdd;
+  --sds-slate-50: #edf0f7;
+  --sds-gold-200: #edca86;
+  --sds-gold-100: #ffda8e;
+  --sds-blue-800: #162e4f;
+  --sds-blue-700: #203f68;
+  --sds-blue-500: #456b9a;
+  --sds-blue-300: #8fa9db;
+  --sds-blue-200: #a8d2ff;
+  --sds-blue-100: #deeeff;
+  --sds-wine-900: rgb(40 13 28 / 94%);
+  --sds-wine-800: rgb(57 13 37 / 86%);
+  --sds-wine-600: #51324c;
+  --sds-wine-100: #f8dde8;
+  --sds-green-400: #0ecb81;
+  --sds-green-300: #43dba3;
+  --sds-green-200: #6fd3a2;
+  --sds-red-400: #f6465d;
+  --sds-red-300: #ff5d72;
+  --sds-red-200: #ff7186;
+  --sds-amber-200: #ffb36b;
+
+  --sds-canvas: var(--sds-ink-950);
+  --sds-layer: var(--sds-ink-900);
+  --sds-panel: var(--sds-ink-850);
+  --sds-paper: var(--sds-ink-800);
+  --sds-inset: var(--sds-ink-925);
+  --sds-control: var(--sds-ink-750);
+  --sds-hover: var(--sds-ink-700);
+  --sds-text: var(--sds-slate-50);
+  --sds-muted: var(--sds-slate-300);
+  --sds-divider: var(--sds-slate-700);
+  --sds-outline: var(--sds-slate-500);
+  --sds-field-edge: var(--sds-slate-400);
+  --sds-selection: var(--sds-gold-200);
+  --sds-selection-on-tint: var(--sds-gold-100);
+  --sds-selection-fill: #302719;
+  --sds-selection-edge: #846937;
+  --sds-focus: var(--sds-gold-200);
+  --sds-owner: var(--sds-blue-200);
+  --sds-owner-text: var(--sds-blue-100);
+  --sds-owner-edge: var(--sds-blue-500);
+  --sds-owner-fill: linear-gradient(var(--sds-blue-700), var(--sds-blue-800));
+  --sds-speech-text: var(--sds-wine-100);
+  --sds-speech-edge: var(--sds-wine-600);
+  --sds-speech-fill: linear-gradient(var(--sds-wine-800), var(--sds-wine-900));
+  --sds-profit: var(--sds-green-400);
+  --sds-loss: var(--sds-red-400);
+  --sds-neutral: var(--sds-slate-100);
+  --sds-profit-on-tint: var(--sds-green-300);
+  --sds-loss-on-tint: var(--sds-red-200);
+  --sds-success: var(--sds-green-200);
+  --sds-warning: var(--sds-amber-200);
+  --sds-error: var(--sds-red-300);
+  --sds-danger-edge: #9a414a;
+  --sds-danger-text: #ffb4ba;
+  --sds-danger-fill: #341b24;
+
+  --sds-typewriter: "Courier Prime", "American Typewriter", "Courier New", "Nimbus Mono PS", "Liberation Mono", ui-monospace, monospace;
+  --sds-mono: "IBM Plex Mono", "SFMono-Regular", ui-monospace, monospace;
+  --sds-type-chart: .6875rem;
+  --sds-type-meta: .75rem;
+  --sds-type-support: .8125rem;
+  --sds-type-body: .875rem;
+  --sds-type-reading: .9375rem;
+  --sds-type-heading: 1rem;
+  --sds-type-figure: 1.125rem;
+  --sds-type-result: 1.5rem;
+  --sds-leading-tight: 1.25;
+  --sds-leading-body: 1.4;
+  --sds-leading-reading: 1.55;
+  --sds-weight-body: 400;
+  --sds-weight-emphasis: 600;
+  --sds-weight-heading: 700;
+
+  --sds-optical: 2px;
+  --sds-space-1: 4px;
+  --sds-space-2: 8px;
+  --sds-space-3: 12px;
+  --sds-space-4: 16px;
+  --sds-space-6: 24px;
+  --sds-space-8: 32px;
+  --sds-target-min: 24px;
+  --sds-target-dense: 36px;
+  --sds-target-touch: 44px;
+  --sds-target-nav: 48px;
+  --sds-target: var(--sds-target-dense);
+  --sds-gutter: var(--sds-space-4);
+  --sds-section-gap: var(--sds-space-3);
+  --sds-radius-control: 8px;
+  --sds-radius-card: 12px;
+  --sds-radius-panel: 16px;
+  --sds-rule: 1px;
+  --sds-ring: 2px solid var(--sds-focus);
+  --sds-shadow-raised: 0 16px 36px rgb(0 0 0 / 32%);
+  --sds-shadow-dialog: 0 18px 65px #0009;
+  --sds-scrim: #03060bba;
+  --sds-icon-small: 16px;
+  --sds-icon: 18px;
+  --sds-icon-large: 24px;
+  --sds-stroke: 1.5;
+  --sds-stroke-strong: 2;
+
+  --sds-press: 120ms;
+  --sds-feedback: 140ms;
+  --sds-disclose: 180ms;
+  --sds-depth: 240ms;
+  --sds-ease: cubic-bezier(.2, .72, .2, 1);
+}
+
+@media (max-width: 760px) {
+  :root {
+    --sds-gutter: var(--sds-space-2);
+    --sds-section-gap: var(--sds-space-2);
+  }
+}
+@media (any-pointer: coarse), (max-width: 760px) {
+  :root { --sds-target: var(--sds-target-touch); }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --sds-press: 0ms;
+    --sds-feedback: 0ms;
+    --sds-disclose: 0ms;
+    --sds-depth: 0ms;
+  }
+}

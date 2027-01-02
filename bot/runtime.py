@@ -431,11 +431,13 @@ def _build_command_kwargs(
     symbol: str,
     *,
     spot_order_executor: SpotOrderExecutor | None = None,
+    spot_strategy: ProgressiveSpotSwingExecutor | None = None,
     treasury_transfer_executor: TreasuryTransferExecutor | None = None,
 ) -> dict[str, Any]:
     return {
         "symbol": symbol,
         "get_open_position_fn": get_open_position,
+        "set_spot_entries_fn": spot_strategy.set_spot_entries if spot_strategy else None,
         "execute_spot_order_fn": spot_order_executor.execute if spot_order_executor is not None else None,
         "execute_treasury_transfer_fn": (
             treasury_transfer_executor.execute if treasury_transfer_executor is not None else None
@@ -549,6 +551,7 @@ if __name__ == "__main__":
         command_kwargs = _build_command_kwargs(
             symbol,
             spot_order_executor=spot_order_executor,
+            spot_strategy=spot_swing_strategy if spot_execution_enabled else None,
             treasury_transfer_executor=treasury_transfer_executor,
         )
         runtime_context: dict[str, Any] = {"state": state}
@@ -749,6 +752,7 @@ if __name__ == "__main__":
                         command_kwargs = _build_command_kwargs(
                             symbol,
                             spot_order_executor=spot_order_executor,
+                            spot_strategy=spot_swing_strategy if spot_execution_enabled else None,
                             treasury_transfer_executor=treasury_transfer_executor,
                         )
                         if live_market_stream is not None:

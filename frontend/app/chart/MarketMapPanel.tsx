@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { usePanelActive } from "../../components/WorkspaceShell";
+import { useMapFullscreen } from "./SpotPlot";
 import { PanelMessage } from "../../components/Desk";
 import { fetchApi } from "../../lib/api";
 import { formatDecimal } from "../../lib/decimal-format";
@@ -892,7 +893,7 @@ export default function MarketMapPanel({eventTime}:{eventTime?:string|null}): JS
   const archived = eventMs!=null && eventMs>0 && eventMs<8_000_000_000_000;
   const following = !historyWindow && !archived;
   const [historyMessage, setHistoryMessage] = useState("");
-  const [chartsExpanded, setChartsExpanded] = useState<boolean>(false);
+  const full = useMapFullscreen();
   const [compactChartUi, setCompactChartUi] = useState<boolean>(false);
 
   const [response, setResponse] = useState<{ query: string; payload: ChartPayload } | null>(null);
@@ -915,7 +916,6 @@ export default function MarketMapPanel({eventTime}:{eventTime?:string|null}): JS
   useEffect(() => { latestQuote.current = chartLiveStatus; }, [chartLiveStatus]);
   const quote = !archived && liveSymbolMatchesChart && Number.isFinite(liveStatus?.last_price) ? liveStatus : null;
   const latestPriceValue = quote?.last_price ?? data?.candles.at(-1)?.close ?? null;
-  const quoteTime = quote?.last_price_updated_at ? formatDateTimeEu(quote.last_price_updated_at).slice(11, 16) : "";
   const latestEquityValue = data?.equity_curve?.[data.equity_curve.length - 1]?.balance ?? null;
   const latestRsiValue = includeIndicators ? findLatestIndicatorValue(data?.indicators?.rsi) : null;
   const hasRsi = latestRsiValue !== null;
@@ -1116,30 +1116,6 @@ export default function MarketMapPanel({eventTime}:{eventTime?:string|null}): JS
       coarsePointerMedia.removeEventListener("change", handleViewportChange);
     };
   }, []);
-
-  useEffect(() => {
-    if (!active) setChartsExpanded(false);
-    if (!active || !chartsExpanded) return;
-    document.body.classList.add("chart-fullscreen-active");
-    return () => {
-      document.body.classList.remove("chart-fullscreen-active");
-    };
-  }, [active, chartsExpanded]);
-
-  useEffect(() => {
-    if (!chartsExpanded) {
-      return;
-    }
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") {
-        setChartsExpanded(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [chartsExpanded]);
 
   useEffect(() => {
     if (!active) return;
@@ -1729,25 +1705,26 @@ export default function MarketMapPanel({eventTime}:{eventTime?:string|null}): JS
   return (
     <section className="panel page-shell chart-page-shell">
       <PanelMessage>
-        {error ? data ? "I couldn't refresh the map. Check the timestamp before trading." : "I couldn't draw the map."
+        {error ? data ? "I couldn't refresh the map. These figures may be out of date." : "I couldn't draw the map."
           : !data ? "I'm drawing the market map."
           : archived ? `I've turned the map back to ${formatDateTimeEu(eventTime)}.` : isHistorical ? `I've turned the map back to ${historyWindow}.`
           : `I'm tracking ${chartSymbol}.`}
       </PanelMessage>
-      <section className={`market-map-workspace${chartsExpanded ? " market-map-workspace-fullscreen" : ""}`} aria-label="Market Map">
+      <section className={`market-map-workspace${full.className}`} aria-label="Market Map">
         <header className="market-map-header">
           <div className="market-map-quote">
             <div className="market-map-price">
               <h2>{chartSymbol}</h2>
               <strong>{formatChartDecimal(latestPriceValue) ?? "—"}</strong>
-              <span className={`chart-view-status${following && quote ? " chart-view-status-live" : ""}`}>
-                {isHistorical ? "History" : !data ? "Waiting" : "Latest"}
-              </span>
+              {isHistorical ? <span className="chart-view-status">History</span> :
+                quote?.last_price != null && <span>Last known price</span>}
             </div>
             <span className="market-map-caption">
-              {quote ? `Last quote ${quoteTime}` : "Last close"}
-              {data?.interval ? ` · ${data.interval} candles` : ""}
-              {intervalAdjusted ? " · Auto" : ""}
+              {[
+                quote?.last_price == null ? "Last close" : null,
+                data?.interval && `${data.interval} candles`,
+                intervalAdjusted && "Auto",
+              ].filter(Boolean).join(" · ")}
             </span>
           </div>
           <div className="market-map-utilities">
@@ -1760,13 +1737,7 @@ export default function MarketMapPanel({eventTime}:{eventTime?:string|null}): JS
             >
               Indicators
             </button>
-            <button
-              type="button"
-              className="market-map-tool market-map-fullscreen-toggle"
-              onClick={() => setChartsExpanded((open) => !open)}
-            >
-              {chartsExpanded ? "Exit fullscreen" : "Fullscreen"}
-            </button>
+            {full.button}
           </div>
         </header>
 
@@ -1819,7 +1790,7 @@ export default function MarketMapPanel({eventTime}:{eventTime?:string|null}): JS
           <section className="chart-panel chart-panel-price">
             <header className="chart-panel-head">
               <div className="chart-panel-title-wrap">
-                <h3 className="chart-panel-title">{chartsExpanded ? `${chartSymbol} · Price & Equity` : "Price & Equity"}</h3>
+                <h3 className="chart-panel-title">{full.expanded ? `${chartSymbol} · Price & Equity` : "Price & Equity"}</h3>
                 {loading && !data && <span className="market-map-caption" role="status">Loading candles…</span>}
               </div>
               {priceLegendItems.length ? (

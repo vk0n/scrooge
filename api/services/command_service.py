@@ -30,6 +30,7 @@ SUPPORTED_ACTIONS = {
     "spot_order",
     FUEL_COMMAND,
     "treasury_transfer",
+    "spot_entries",
 }
 
 

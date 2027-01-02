@@ -82,7 +82,9 @@ export default function DesktopWorkspace() {
     const nextBargain = destination === "/chart" ? new URL(link.href).searchParams.get("bargain") : bargain;
     const nextAsset = destination === "/chart" ? new URL(link.href).searchParams.get("asset") : asset;
     const nextTime = destination === "/chart" ? new URL(link.href).searchParams.get("at") : at;
-    router.push(panelUrl(destination, selection, nextBargain, nextAsset,nextTime), { scroll: false });
+    const depth = side === "right" && left === "/treasury" && location.hash.startsWith("#activity/")
+      ? location.hash : "";
+    router.push(panelUrl(destination, selection, nextBargain, nextAsset,nextTime) + depth, { scroll: false });
   }
 
   function pane(side: Side, children: ReactNode) {
@@ -92,7 +94,13 @@ export default function DesktopWorkspace() {
     return (
       <section className="workspace-pane" hidden={!!expanded && !focused} aria-label={side === "left" ? "Trading" : "Analysis"}>
         <nav className="workspace-tabs" aria-label={side === "left" ? "Trading views" : "Analysis views"}>
-          {links.map(({ href, label }) => (
+          {links.map(({ href, label }) => side === "left" ? (
+            <div key={href} className="trading-tab">
+              <a href={panelUrl(href, selection, bargain, asset,at)}
+                aria-current={selection[side] === href ? "page" : undefined}>{label}</a>
+              <div className="panel-tools" id={href === "/dashboard" ? "office-tools" : "treasury-tools"} />
+            </div>
+          ) : (
             <a key={href} href={panelUrl(href, selection, bargain, asset,at)}
               aria-current={selection[side] === href ? "page" : undefined}>{label}</a>
           ))}
@@ -102,6 +110,7 @@ export default function DesktopWorkspace() {
             </svg>
           </button>
         </nav>
+        {side === "left" && <div id="trading-feedback" />}
         {children}
       </section>
     );
@@ -109,8 +118,6 @@ export default function DesktopWorkspace() {
   return (
     <Desk.Provider value={desk}>
     <Nav desktop><Autopilot office={status} treasury={portfolio}
-      officeVisible={left==="/dashboard" && expanded!=="right"}
-      treasuryVisible={(left==="/treasury" && expanded!=="right") || showingAsset}
       open={destination=>{
         setExpanded(null);
         if (left!==destination) router.push(panelUrl(destination,selection,bargain,asset,at),{scroll:false});
@@ -121,8 +128,8 @@ export default function DesktopWorkspace() {
     <div ref={grid} className="workspace" onClickCapture={follow}
       style={{ gridTemplateColumns: expanded ? "minmax(0,1fr)" : `minmax(0,${percent}fr) 16px minmax(0,${100-percent}fr)` }}>
       {pane("left", <>
-        <View selected={left === "/dashboard"} active={expanded !== "right"}><Office onReport={setStatus} /></View>
-        <View selected={left === "/treasury"} active={expanded !== "right"} preload={showingAsset}>
+        <View selected={left === "/dashboard"} active={expanded !== "right"} preload><Office onReport={setStatus} /></View>
+        <View selected={left === "/treasury"} active={expanded !== "right"} preload>
           <Treasury onPortfolio={setPortfolio} showingAsset={showingAsset} />
         </View>
       </>)}

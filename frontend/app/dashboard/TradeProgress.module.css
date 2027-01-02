@@ -30,6 +30,13 @@
   color: var(--live);
 }
 .card[data-mode="trail"] .track { margin-top: 20px; }
+.card.compact {
+  grid-column: 1 / -1;
+  border: none;
+  padding: 0;
+  background: transparent;
+}
+.card.compact .track { margin: 15px 8px 7px; }
 .track::before, .track::after {
   content: "";
   position: absolute;

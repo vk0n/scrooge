@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
 import { startSession } from "../../lib/auth";
+import { Button } from "../../components/ui";
 import { dailyQuery } from "../../lib/api";
 import { DESKTOP, readWorkspace } from "../../lib/workspace";
 
@@ -101,9 +102,9 @@ export default function LoginPage(): JSX.Element {
         </div>
 
         <div className="toolbar">
-          <button type="submit" className="dialog-user-btn" disabled={busy}>
+          <Button type="submit" tone="owner" pending={busy}>
             {busy ? "Opening..." : "Enter the Office"}
-          </button>
+          </Button>
         </div>
       </form>
 

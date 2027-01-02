@@ -3,12 +3,7 @@
 .phase-count::before,.phase-next::before,.bargain-caption > span + span::before { content:" · "; }
 .treasury-swing-summary strong .wide-word,.treasury-swing-summary .phase-next { font:inherit; color:inherit; }
 .app-shell:not(.desktop-shell) {
-  --gold:#edca86;
-  --line:#293548;
-  --paper:#101722;
-  --muted:#adbbcd;
   --jump:0px;
-  font-variant-numeric:tabular-nums;
 }
 .app-shell:not(.desktop-shell) .page-shell :is(.status-strip,.asset-intel,.status-performance-strip,.page-bottom-section,
   .treasury-role-divider,.treasury-visibility-grid,.treasury-mode-banner,.treasury-bargain-ledger,.treasury-overview,
@@ -83,21 +78,21 @@
   .app-shell:not(.desktop-shell) :is(.nav-link.active,.ledger-scope-button[aria-pressed=true],
     .market-map-timeframe[aria-pressed=true],.market-map-tool[aria-pressed=true],
     .status-performance-window-btn[aria-pressed=true],.treasury-ledger-filter button[aria-pressed=true]) {
-    color:#ffda8e; background:#302719; border-color:#846937; box-shadow:none;
+    color:var(--sds-selection-on-tint); background:var(--sds-selection-fill); border-color:var(--sds-selection-edge); box-shadow:none;
   }
   .app-shell:not(.desktop-shell) :is(.page-shell,.section-block,.treasury-overview) {
-    min-width:0; grid-template-columns:minmax(0,1fr); gap:12px;
+    min-width:0; grid-template-columns:minmax(0,1fr); gap:var(--sds-section-gap);
   }
   .app-shell:not(.desktop-shell) .page-shell { padding:12px 14px; }
-  .app-shell:not(.desktop-shell) .dialog-scrooge { padding:9px 12px; font-size:15px; line-height:1.45; }
+  .app-shell:not(.desktop-shell) .dialog-scrooge { padding:9px 12px; font-size:var(--sds-type-reading); line-height:1.45; }
   .app-shell:not(.desktop-shell) :is(.dialog-scrooge a,.desk-tools a,.treasury-swing-reason[href],.contract-scroll-toggle-label) { color:var(--gold); }
   .app-shell:not(.desktop-shell) :is(.dialog-user-btn,.contract-scroll-toggle,.asset-intel summary) {
     padding:9px 12px; min-height:44px; border-radius:8px; font-size:14px;
   }
   .app-shell:not(.desktop-shell) .dialog-user-btn:not(.button-danger,.button-success) {
-    background:linear-gradient(#203f68,#162e4f); color:#deeeff; border-color:#456b9a;
+    background:var(--sds-owner-fill); color:var(--sds-owner-text); border-color:var(--sds-owner-edge);
   }
-  .app-shell:not(.desktop-shell) .dialog-user-btn.button-danger { border-color:#9a414a; color:#ffb4ba; background:#341b24; }
+  .app-shell:not(.desktop-shell) .dialog-user-btn.button-danger { border-color:var(--sds-danger-edge); color:var(--sds-danger-text); background:var(--sds-danger-fill); }
   .app-shell:not(.desktop-shell) :is(.desk-search,.desk-tools select,.treasury-bargain-sort select) {
     min-height:42px; min-width:0; font-size:16px;
   }
@@ -106,16 +101,6 @@
     background:var(--paper); border-color:var(--line); box-shadow:none;
   }
   .app-shell:not(.desktop-shell) .position-accordion-featured { padding:12px; border-color:#59492f; }
-  .app-shell:not(.desktop-shell) .status-chip {
-    display:grid; align-content:center; justify-content:start; gap:5px; padding:10px;
-    white-space:normal; background:#141e2b; border:0; border-radius:8px; box-shadow:none;
-  }
-  .app-shell:not(.desktop-shell) .status-strip:has(.desk-pnl) .status-chip:has(.status-chip-value) {
-    display:flex; padding:0 4px; background:none; gap:8px;
-  }
-  .app-shell:not(.desktop-shell) .status-chip:is(.desk-pnl,:has(.vault-value)) > span:last-child {
-    font-size:23px; line-height:1.2; font-weight:bold;
-  }
   .app-shell:not(.desktop-shell) .trade-history-composite-line { flex-wrap:wrap; row-gap:3px; }
   .app-shell:not(.desktop-shell) :is(.trade-history-composite-card,.treasury-swing-metrics > span) {
     align-content:start; gap:4px; padding:7px 0; border:0; border-top:1px solid var(--line);
@@ -184,7 +169,7 @@
     --bottom-nav-inset:6px;
     --bottom-nav-padding:4px;
     --bottom-nav-safe-area:env(safe-area-inset-bottom,0px);
-    --bottom-nav-link-height:44px;
+    --bottom-nav-link-height:var(--sds-target-touch);
     --bottom-nav-space:calc(66px + var(--bottom-nav-safe-area));
     padding-bottom:var(--bottom-nav-space);
   }
@@ -211,15 +196,15 @@
   .bottom-nav { inset-inline:6px; gap:3px; border-radius:12px; }
   .bottom-nav-link { font-size:14px; padding:4px; }
   .bottom-nav-link.active,.app-shell :is(.ledger-scope-button,.market-map-timeframe,.status-performance-window-btn,.treasury-ledger-filter button)[aria-pressed=true] {
-    color:#ffda8e; background:#302719; border-color:#846937;
+    color:var(--sds-selection-on-tint); background:var(--sds-selection-fill); border-color:var(--sds-selection-edge);
   }
-  .app-shell .page-shell { padding:8px; gap:9px; border-radius:11px; }
-  .app-shell .section-block,.app-shell .treasury-overview { gap:9px; }
-  .app-shell .dialog-scrooge { padding:8px 10px; font-size:14px; line-height:1.4; }
+  .app-shell .page-shell { padding:var(--sds-gutter); gap:var(--sds-section-gap); border-radius:11px; }
+  .app-shell .section-block,.app-shell .treasury-overview { gap:var(--sds-section-gap); }
+  .app-shell .dialog-scrooge { padding:8px 10px; font-size:var(--sds-type-body); line-height:var(--sds-leading-body); }
   .app-shell .dialog-scrooge a { color:#ffdc9a; }
   .app-shell :is(.dialog-user-btn,.treasury-asset-panel-toggle,.asset-intel summary,.contract-scroll-toggle,.config-toolbar button),
-  .decision button { min-height:44px; }
-  .app-shell .dialog-user-btn,.decision button { font-size:14px; padding:8px; border-radius:8px; }
+  .decision button { min-height:var(--sds-target-touch); }
+  .app-shell .dialog-user-btn,.decision button { font-size:var(--sds-type-body); padding:var(--sds-space-2); border-radius:var(--sds-radius-control); }
   .office-panel .office-idle-actions .dialog-user-btn {
     min-height:44px; font-size:clamp(12px,3.6vw,14px); padding-inline:4px; line-height:1.25;
   }
@@ -228,31 +213,20 @@
   .app-shell .config-toolbar,.decision footer { align-items:stretch; gap:8px; }
   .decision footer button { min-width:0; white-space:normal; }
   .app-shell .dialog-user-btn:not(.button-danger,.button-success),.decision .dialog-user-btn:not(.button-danger) {
-    background:linear-gradient(#203f68,#162e4f); color:#deeeff; border-color:#456b9a;
+    background:var(--sds-owner-fill); color:var(--sds-owner-text); border-color:var(--sds-owner-edge);
   }
   .app-shell .dialog-user-btn.button-danger,.decision .button-danger {
-    border-color:#9a414a; color:#ffb4ba; background:#341b24;
+    border-color:var(--sds-danger-edge); color:var(--sds-danger-text); background:var(--sds-danger-fill);
   }
   .app-shell :is(input:not([type=checkbox]),select,textarea),.app-shell:not(.desktop-shell) :is(.desk-search,.desk-tools select,.clause-heading select) {
     font-size:16px; min-height:42px; scroll-margin-block:65px 90px;
   }
   .decision { max-height:90dvh; overflow-y:auto; padding:14px; border-radius:14px; }
   .decision footer { position:sticky; bottom:-14px; padding:10px 0 14px; margin:0 0 -14px; background:var(--panel); }
-  .office-panel .status-strip { gap:6px; }
-  .office-panel .status-chip {
-    display:grid; gap:5px; padding:8px; align-content:center; justify-content:start; background:#141e2b;
-    border:0; box-shadow:none; min-width:0; border-radius:8px; overflow-wrap:anywhere;
-  }
-  .office-panel .status-strip:has(.desk-pnl) .status-chip:has(.status-chip-value) {
-    display:flex; align-items:center; gap:8px; padding:0 4px; background:none;
-  }
-  .office-panel .status-chip:is(.desk-pnl,:has(.vault-value)) > span:last-child {
-    font-size:clamp(17px,5.1vw,23px); line-height:1.2; font-weight:bold;
-  }
   .office-panel .status-helper { display:flex; flex-wrap:wrap; justify-content:center; gap:5px; font-size:13px; line-height:1.4; }
   .office-panel .status-helper-last-price { display:inline; width:auto; margin:0; }
   .office-panel .status-helper-separator-secondary { display:inline; }
-  .office-panel .position-accordion-featured { background:#101722; padding:8px; box-shadow:none; border-color:#59492f; }
+  .office-panel .position-accordion-featured { background:var(--sds-paper); padding:var(--sds-space-2); box-shadow:none; border-color:#59492f; }
   .office-panel .position-accordion-summary {
     grid-template-columns:1fr auto auto; grid-template-areas:"title side chevron" "phrase pnl chevron";
     min-height:44px; align-items:center;
@@ -335,11 +309,10 @@
   .treasury-role-divider a { grid-row:1; grid-column:2; color:var(--gold); }
   .app-shell:not(.desktop-shell) .treasury-role-divider .desk-search { width:100%; }
   .treasury-role-divider select { max-width:49vw; }
-  .treasury-page-shell .treasury-holding-card-neutral { background:#101722; box-shadow:none; }
+  .treasury-page-shell .treasury-holding-card-neutral { background:var(--sds-paper); box-shadow:none; }
   .treasury-page-shell .treasury-holding-head { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
   .treasury-page-shell .treasury-rolling-change { margin-left:auto; }
   .treasury-page-shell .treasury-rolling-change::before { content:"24h "; font-size:11px; color:var(--muted); }
-  .treasury-page-shell .treasury-holding-toggle[aria-expanded=false] .treasury-holding-lines > span:nth-child(-n+2) { display:none; }
   .treasury-page-shell .treasury-holding-lines > span > span:first-child { white-space:normal; font-size:12px; }
   .treasury-page-shell .treasury-holding-lines > span { grid-template-columns:minmax(0,1fr); }
   .treasury-page-shell .treasury-holding-lines strong { font-size:13px; overflow-wrap:anywhere; white-space:normal; }

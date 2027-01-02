@@ -1,12 +1,6 @@
 /* Desktop only. Gold selects a view, blue gives instructions, burgundy speaks. */
 .desktop-shell {
-  font-variant-numeric: tabular-nums;
-  --muted: #adb7c7;
-  --line: #283344;
-  --paper: #101722;
-  --gold: #edca86;
-  --blue: #a8d2ff;
-  font-size: 15px;
+  font-size: var(--sds-type-reading);
 }
 .desktop-shell .top-nav { z-index: 50; background: #0c111a; border-color: var(--line); }
 .desktop-shell .nav-service-btn { color:var(--muted); border-color:var(--border-strong); background:#151d29; }
@@ -16,7 +10,7 @@ body.chart-fullscreen-active .desktop-shell .top-nav { z-index: auto; }
 .autopilot,.autopilot > button,.desk-tools,.sheet-state,.desk-risk {
   display: flex; align-items: center; gap: 12px; min-width: 0;
 }
-.autopilot { font-size: 13px; }
+.autopilot { font-size: var(--sds-type-support); }
 .autopilot > button,.red-flags summary {
   font: inherit; color: var(--muted); background: transparent; cursor: pointer;
   border: 1px solid transparent; border-radius: 7px; padding: 8px 12px;
@@ -38,10 +32,10 @@ body.chart-fullscreen-active .desktop-shell .top-nav { z-index: auto; }
 }
 .red-flags button { display:grid; gap:6px; padding:12px; margin-top:12px; text-align:left; line-height:1.45; width:100%; overflow-wrap:anywhere; }
 .autopilot > button:hover { color: var(--gold); background: #1d2635; }
-.desktop-shell .workspace-view :is(.panel,.treasury-overview,.section-block,.position-accordion-body) { gap: 12px; }
+.desktop-shell .workspace-view :is(.panel,.treasury-overview,.section-block,.position-accordion-body) { gap: var(--sds-section-gap); }
 .desktop-shell .workspace-view > .page-shell {
-  padding: 12px 16px 16px;
-  gap: 12px;
+  padding: var(--sds-section-gap) var(--sds-gutter) var(--sds-gutter);
+  gap: var(--sds-section-gap);
 }
 .desktop-shell .workspace-view > .chart-page-shell { padding-bottom: 0; }
 .desktop-shell .workspace-view > .page-shell > p.dialog-scrooge {
@@ -53,36 +47,27 @@ body.chart-fullscreen-active .desktop-shell .top-nav { z-index: auto; }
 }
 .desktop-shell .dialog-scrooge,body:has(.desktop-shell) .decision .dialog-scrooge {
   border-radius: 7px;
-  font-size: 14px; line-height: 1.55; padding: 9px 13px;
+  font-size: var(--sds-type-body); line-height: var(--sds-leading-reading); padding: 9px 13px;
 }
 .desktop-shell .dialog-scrooge a { color: #ffdc9a; }
 .desktop-shell .dialog-user-btn:not(.button-danger,.button-success),body:has(.desktop-shell) .decision .dialog-user-btn:not(.button-danger) {
-  color:#deeeff; border:1px solid #456b9a; background:linear-gradient(#203f68,#162e4f); box-shadow:none;
+  color:var(--sds-owner-text); border:1px solid var(--sds-owner-edge); background:var(--sds-owner-fill); box-shadow:none;
 }
 .desktop-shell .dialog-user-btn,body:has(.desktop-shell) .decision button {
-  padding: 9px 14px; min-height: 36px; font-size: 14px; font-weight: bold; border-radius: 8px;
+  padding: 9px 14px; min-height: var(--sds-target); font-size: var(--sds-type-body); font-weight: bold; border-radius: var(--sds-radius-control);
 }
 .desktop-shell .dialog-user-btn.button-danger,body:has(.desktop-shell) .decision .button-danger {
-  border:1px solid #9a414a; color:#ffb4ba; background:#341b24;
+  border:1px solid var(--sds-danger-edge); color:var(--sds-danger-text); background:var(--sds-danger-fill);
 }
 .desktop-shell .dialog-user-btn:enabled:hover { filter:brightness(1.22); }
-.desktop-shell :is(button,a,summary,input,select):focus-visible { outline:2px solid var(--gold); outline-offset:-2px; }
-.desktop-shell :is(.kv-label,.status-chip-label,.treasury-summary-label,.trade-opened-meta,.treasury-swing-metrics small,.treasury-holding-lines > span > span:first-child) {
+.desktop-shell :is(button,a,summary,input,select):focus-visible { outline:var(--sds-ring); outline-offset:-2px; }
+.desktop-shell :is(.kv-label,.treasury-summary-label,.trade-opened-meta,.treasury-swing-metrics small,.treasury-holding-lines > span > span:first-child) {
   color: var(--muted); font-size: 12px;
 }
 .desktop-shell :is(.trade-history-empty-sheet,.metric-card,.treasury-insight-card,.asset-intel,.trade-progress-card,.treasury-swing-row,.treasury-holding-card-neutral) {
   background:var(--paper); border-color:var(--line); box-shadow:none;
 }
 .desktop-shell .trade-history-empty-sheet { color:var(--muted); }
-.desktop-shell .status-strip { gap:8px; }
-.desktop-shell .status-chip {
-  display:grid; align-content:center; justify-content:start; gap:6px; padding:12px;
-  border:0; border-radius:8px; background:#141e2b; box-shadow:none;
-}
-.desktop-shell .status-strip:has(.desk-pnl) .status-chip:has(.status-chip-value) {
-  display:flex; justify-content:start; padding:0 6px; background:transparent;
-}
-.desktop-shell .status-chip .vault-value,.desktop-shell .desk-pnl > span:last-child,
 .desktop-shell .treasury-summary-card-hero .treasury-total-value { font-size:clamp(23px,3.4cqw,32px); letter-spacing:-.035em; }
 .map-tools > div { display:flex; flex-wrap:wrap; gap:4px; }
 .map-tools > div:first-child { margin-right:auto; }
@@ -98,7 +83,12 @@ body.chart-fullscreen-active .desktop-shell .top-nav { z-index: auto; }
 .desktop-shell .clause-heading { flex-wrap:wrap; }
 .desktop-shell .desk-tools small { font-size:12px; }
 .desktop-shell .desk-risk:empty { display:none; }
-.desktop-shell .position-controls-actions { gap:10px; }
+.desktop-shell .position-controls-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0,1fr));
+  gap: 10px;
+}
+.desktop-shell .position-controls-actions > .dialog-user-btn { justify-self: end; }
 .desktop-shell .position-controls-actions button { flex:1; min-width:0; }
 .desktop-shell .trade-history-composite-card {
   padding:6px 8px; gap:4px; background:transparent; border:0; border-radius:0;
@@ -166,7 +156,7 @@ body.chart-fullscreen-active .desktop-shell .top-nav { z-index: auto; }
 body:has(.desktop-shell) .decision { width:min(32rem,95vw); padding:20px; }
 body:has(.desktop-shell) .decision dl { font-size:14px; line-height:1.5; }
 @media (prefers-reduced-motion:no-preference) {
-  .desktop-shell :is(button,.workspace-tabs a) { transition:background-color .14s,color .14s,filter .14s; }
-  .desktop-shell :is(.position-accordion[open] .position-accordion-body,.treasury-swing-details,.treasury-asset-controls) { animation:desk-in .15s ease-out; }
+  .desktop-shell :is(button,.workspace-tabs a) { transition:background-color var(--sds-feedback),color var(--sds-feedback),filter var(--sds-feedback); }
+  .desktop-shell :is(.position-accordion[open] .position-accordion-body,.treasury-swing-details,.treasury-asset-controls) { animation:desk-in var(--sds-disclose) ease-out; }
   @keyframes desk-in { from { opacity:.45; transform:translateY(-3px); } }
 }

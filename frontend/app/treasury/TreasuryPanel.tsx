@@ -1,19 +1,25 @@
 "use client";
 
+import { Pagination } from "../../components/ui/Pagination";
 import { FormEvent, memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { formatDecimal } from "../../lib/decimal-format";
-import { PanelMessage, useDesk } from "../../components/Desk";
+import { financialText } from "../../lib/financial-display";
+import Link from "next/link";
+import { PanelMessage, useDesk, usePriceIssue } from "../../components/Desk";
 import { SpotPlot, plotAxis, useMapFullscreen } from "../chart/SpotPlot";
 
 import { Parchment } from "../../components/Parchment";
-import { usePanelActive } from "../../components/WorkspaceShell";
+import { PanelFeedback, PanelTools } from "../../components/PanelTools";
+import { DetailHeader, IconButton } from "../../components/ui";
+import { usePanelActive, useViews, type AssetOrder } from "../../components/WorkspaceShell";
 import { useConfirmation, type Decision } from "../../components/Confirmation";
 import { fetchApi } from "../../lib/api";
 import { vaultReserve } from "../../lib/vault-reserve";
 import { spotAllocation } from "../../lib/spot_allocation";
 import { dailySeries, dailyWindow, nearestPosition } from "../../lib/spot_timeline";
-import { confirmedFill, transferMatches, type TreasuryReceipt } from "../../lib/spot-receipts";
+import { confirmedFill, spotEntriesMatch, transferMatches, type TreasuryReceipt } from "../../lib/spot-receipts";
 import { formatDateTimeEu } from "../../lib/datetime";
+import { AssetMovement } from "./AssetMovement";
 import { AssetIntelligence, trend, type DailyMarket, type StrategyReading } from "./AssetIntelligence";
 
 type SpotFeeFuel = {
@@ -311,6 +317,7 @@ type BargainFlowPeriod = {
 type BargainFlow = { recent: BargainFlowPeriod; history: BargainFlowPeriod };
 
 export type PortfolioPayload = {
+  spot_entries?: { paused: boolean; revision: number };
   path: string;
   summary: PortfolioSummary;
   exchange: PortfolioExchange;
@@ -601,18 +608,11 @@ function formatStackQuantity(value: number, assetSymbol: string): string {
 }
 
 function formatCurrency(value: number | null | undefined, maximumFractionDigits = 2): string {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    return "Awaiting Price";
-  }
-  return `$${formatNumber(value, maximumFractionDigits)}`;
+  return financialText(value, "USD", false, maximumFractionDigits, true);
 }
 
 function formatSignedCurrency(value: number | null | undefined, maximumFractionDigits = 2): string {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    return "Awaiting Price";
-  }
-  const sign = value > 0 ? "+" : value < 0 ? "-" : "";
-  return `${sign}$${formatNumber(Math.abs(value), maximumFractionDigits)}`;
+  return financialText(value, "USD", true, maximumFractionDigits, true);
 }
 
 function BargainGainComponents({
@@ -671,8 +671,8 @@ function AssetGainValue({ value }: { value: number | null }): JSX.Element {
 
 function AssetGainComposition({ holding }: { holding: PortfolioHolding }): JSX.Element {
   return (
-    <details className="asset-intel treasury-gain-composition">
-      <summary><strong>Gain breakdown</strong>
+    <details open className="asset-intel treasury-gain-composition">
+      <summary><strong>Gain Composition</strong>
         <span className="intel-verdict">Holdings · Manual · Bargains</span>
         <span className="treasury-asset-panel-chevron" aria-hidden="true" />
       </summary>
@@ -711,11 +711,7 @@ function formatSignedAssetQuantity(
   value: number | null | undefined,
   assetSymbol: string
 ): string {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    return "Awaiting Settlement";
-  }
-  const sign = value > 0 ? "+" : value < 0 ? "-" : "";
-  return `${sign}${formatNumber(Math.abs(value), 8)} ${assetSymbol}`;
+  return financialText(value, {asset: assetSymbol}, true);
 }
 
 function formatPercent(value: number | null | undefined): string {
@@ -726,17 +722,11 @@ function formatPercent(value: number | null | undefined): string {
 }
 
 function formatSignedPercent(value: number | null | undefined): string {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    return "Pending";
-  }
-  return `${value > 0 ? "+" : ""}${formatNumber(value, 2)}%`;
+  return financialText(value, "%", true, 2, true);
 }
 
 function formatSignedCount(value: number | null | undefined): string {
-  if (typeof value !== "number" || !Number.isFinite(value) || value === 0) {
-    return "0";
-  }
-  return `${value > 0 ? "+" : ""}${formatNumber(value, 0)}`;
+  return financialText(value, "count", true);
 }
 
 function signedToneClass(value: number | null | undefined, baseClass: string): string {
@@ -1418,6 +1408,7 @@ function spotDecision(preview: SpotOrderIntent, options: {
   return {
     title: bargain ? `Close ${bargain}` : feeFuel ? "Top Up BNB Fuel" : `${side} ${asset}`,
     action: `${side} ${asset}`, danger: true, details,
+    estimateNote: bargain ? "The market price and PnL are estimates until the order fills." : "The final market price and value may vary.",
     message: `I'll place a real ${preview.side} order on Binance Spot. It may fill immediately. I can't reverse a fill.`,
     expiresAt: preview.preview_expires_at_ms ?? preview.request?.preview_expires_at_ms
   };
@@ -2140,10 +2131,10 @@ function CashPolicyPanel({
 function PhaseReading({swing}: {swing: SpotSwing}) {
   const b=swing.buyback;
   if (swing.economics.status==="closed") return <small>{formatSwingAge(swing.age_seconds)} · {swing.close_reason || "Settled"}</small>;
-  if (!b) return null;
   const mark=swing.current_market_price;
   const target=swing.take_profit_price;
-  const distance=mark && target!=null ? `${Math.abs(100*(target/mark-1)).toFixed(2)}% away` : "Pending";
+  const distance=mark && target!=null ? `${financialText(Math.abs(100*(target/mark-1)), "%")} away` : "Pending";
+  if (!b) return <small className="phase-reading">{target == null ? "Target pending" : `Target · ${distance}`}</small>;
   if (b.phase==="Armed") return <small className="phase-reading">
     Peak {formatCurrency(b.peak,6)} · Pullback {formatPercent(b.pullback)} / {formatPercent(b.rv)}
     {b.rv!=null && b.rv>0 && <progress aria-label="Pullback toward buyback" max={b.rv} value={Math.max(0,b.pullback)}/>}
@@ -2155,16 +2146,30 @@ function PhaseReading({swing}: {swing: SpotSwing}) {
 
 function SwingLedgerRow({
   swing,
+  activity = null,
   occurredAt,
   summary,
   onBargainClosed,
 }: {
   swing: SpotSwing;
+  activity?: string | null;
   occurredAt: string;
   summary: PortfolioSummary;
   onBargainClosed: () => Promise<void>;
 }): JSX.Element {
-  const [expanded, setExpanded] = useState<boolean>(false);
+  const views = useViews();
+  const timeline = useRef<HTMLAnchorElement>(null);
+  const [expanded, setExpanded] = useState(() => {
+    const origin = views.current.mapOrigin;
+    return origin?.activity === activity && origin.id === swing.swing_id;
+  });
+  useEffect(() => {
+    const origin = views.current.mapOrigin;
+    if (origin?.activity !== activity || origin.id !== swing.swing_id || !timeline.current?.offsetWidth) return;
+    delete views.current.mapOrigin;
+    timeline.current.scrollIntoView({block:"center",behavior:"instant"});
+    timeline.current.focus({preventScroll:true});
+  }, [views, activity, swing.swing_id]);
   const [closing, setClosing] = useState<boolean>(false);
   const desk=useDesk();
   const selected=desk?.map && desk.bargain===swing.swing_id;
@@ -2300,7 +2305,12 @@ function SwingLedgerRow({
             ) : null}
           </div>
           {swing.buyback && <BuybackDetails b={swing.buyback} closed={economics.status==="closed"} />}
-          {swing.executions.length>0 && <a className="treasury-swing-reason" href={`/chart?bargain=${encodeURIComponent(swing.swing_id)}`}>View Bargain Timeline on Market Map →</a>}
+          {swing.executions.length>0 && <Link ref={timeline} prefetch={false} className="treasury-swing-reason"
+            href={`/chart?bargain=${encodeURIComponent(swing.swing_id)}`}
+            onClick={event => {
+              if (!event.defaultPrevented && !event.button && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey)
+                views.current.mapOrigin = {activity, id:swing.swing_id};
+            }}>View Bargain Timeline on Market Map →</Link>}
           {swing.opening_message ? <p className="treasury-swing-reason">{swing.opening_message}</p> : null}
           <details className="asset-intel fill-record">
             <summary><strong>Executions · {swing.executions.length}</strong>
@@ -2416,6 +2426,11 @@ function LedgerSortControls({
   );
 }
 
+export type BargainView = {
+  search: string; phase: string; filter: AssetLedgerFilter; sortBy: BargainLedgerSort;
+  sortDirection: BargainLedgerDirection; offset: number;
+};
+
 function PortfolioBargainLedger({
   refreshKey,
   summary,
@@ -2425,22 +2440,24 @@ function PortfolioBargainLedger({
   summary: PortfolioSummary;
   onBargainClosed: () => Promise<void>;
 }): JSX.Element {
+  const views = useViews();
+  const [saved] = useState(() => views.current.bargains);
   const [ledger, setLedger] = useState<BargainLedgerPayload | null>(null);
-  const [phase,setPhase] = useState("All");
+  const [phase,setPhase] = useState(saved?.phase ?? "All");
   const [showSort,setShowSort] = useState(false);
   const desk=useDesk();
-  const [query,setQuery]=useState("");
-  const [search,setSearch]=useState("");
+  const [query,setQuery]=useState(saved?.search ?? "");
+  const [search,setSearch]=useState(query);
   useEffect(()=>{
     const timer=window.setTimeout(()=>setSearch(query.trim()),300);
     return ()=>window.clearTimeout(timer);
   },[query]);
   const active = usePanelActive();
   const requestRef = useRef<AbortController | null>(null);
-  const offsetRef = useRef(0);
-  const [filter, setFilter] = useState<AssetLedgerFilter>("open");
-  const [sortBy, setSortBy] = useState<BargainLedgerSort>("pnl");
-  const [sortDirection, setSortDirection] = useState<BargainLedgerDirection>("desc");
+  const offsetRef = useRef(saved?.offset ?? 0);
+  const [filter, setFilter] = useState<AssetLedgerFilter>(saved?.filter ?? "open");
+  const [sortBy, setSortBy] = useState<BargainLedgerSort>(saved?.sortBy ?? "pnl");
+  const [sortDirection, setSortDirection] = useState<BargainLedgerDirection>(saved?.sortDirection ?? "desc");
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -2448,12 +2465,12 @@ function PortfolioBargainLedger({
     requestRef.current?.abort();
     const request = new AbortController();
     requestRef.current = request;
-    offsetRef.current = offset;
+    const params = new URLSearchParams({phase,filter,sort:sortBy,direction:sortDirection,entry_offset:String(offset),search});
     setLoading(true);
     setError(null);
     try {
       const payload = await fetchApi<BargainLedgerPayload>(
-        `/api/portfolio/bargains?phase=${phase}&filter=${encodeURIComponent(filter)}&sort=${encodeURIComponent(sortBy)}&direction=${encodeURIComponent(sortDirection)}&entry_offset=${offset}&search=${encodeURIComponent(search)}`,
+        `/api/portfolio/bargains?${params}`,
         {signal: request.signal}
       );
       if (request.signal.aborted) return;
@@ -2462,6 +2479,10 @@ function PortfolioBargainLedger({
         return;
       }
       offsetRef.current = payload.entry_offset;
+      const origin = views.current.mapOrigin;
+      if (origin?.activity === null && !payload.entries.some(entry => entry.swing.swing_id === origin.id))
+        delete views.current.mapOrigin;
+      views.current.bargains = {phase,filter,search,sortBy,sortDirection,offset:payload.entry_offset};
       setLedger(payload);
     } catch (loadError) {
       if (request.signal.aborted) return;
@@ -2469,12 +2490,17 @@ function PortfolioBargainLedger({
     } finally {
       if (!request.signal.aborted) setLoading(false);
     }
-  }, [filter, phase, sortBy, sortDirection, search]);
+  }, [filter, phase, sortBy, sortDirection, search, views]);
 
+  const criteria = JSON.stringify([filter,phase,sortBy,sortDirection,search]);
+  const previous = useRef(criteria);
   useEffect(() => {
-    offsetRef.current = 0;
+    if (previous.current !== criteria) {
+      offsetRef.current = 0;
+      previous.current = criteria;
+    }
     setLedger(null);
-  }, [loadEntries]);
+  }, [criteria]);
 
   useEffect(() => {
     if (!active) return;
@@ -2516,7 +2542,7 @@ function PortfolioBargainLedger({
     <section id="treasury-bargain-ledger" className="treasury-bargain-ledger" aria-label="Bargains Ledger" data-sort-open={showSort}>
       <header className="treasury-bargain-ledger-head">
         <div>
-          <h2>Bargains<span className="wide-word"> Ledger</span></h2>
+          <h2>Bargains</h2>
           {desk ? <input className="desk-search" type="search" aria-label="Search Bargains" placeholder="Asset or Bargain ID" maxLength={100}
             value={query} onChange={event=>setQuery(event.target.value)} /> : <p>Every active and settled Bargain across the vault.</p>}
         </div>
@@ -2557,9 +2583,12 @@ function PortfolioBargainLedger({
           ))}
         </div>
       )}
+      {filter === "open" && phase !== "All" && summary.phases?.[phase] && (
+        <p className="status-performance-note">Committed · {phase} · {formatCurrency(summary.phases[phase].committed)}</p>
+      )}
       {loading && !ledger ? <p className="status-performance-note">Opening the Bargains Ledger...</p> : null}
       {error ? <p className="form-error">{error}</p> : null}
-      {!loading && entries.length === 0 ? (
+      {!loading && !error && entries.length === 0 ? (
         <p className="trade-history-empty-sheet">
           {filter === "all" ? "No Bargains have been recorded yet." : `No ${filter} Bargains.`}
         </p>
@@ -2580,37 +2609,12 @@ function PortfolioBargainLedger({
               />
             ))}
           </div>
-          {(hasLater || hasEarlier) && <div className="toolbar trade-history-toolbar treasury-ledger-toolbar">
-            <button
-              type="button"
-              className="dialog-user-btn trade-history-nav-button trade-history-nav-later"
-              disabled={loading || !hasLater}
-              onClick={() => void loadEntries(Math.max(0, offset - limit))}
-            >
-              Previous
-            </button>
-            {hasLater ? (
-              <button
-                type="button"
-                className="dialog-user-btn trade-history-latest-button"
-                disabled={loading}
-                onClick={() => void loadEntries(0)}
-              >
-                First page
-              </button>
-            ) : null}
-            <span className="trade-history-page-indicator">
-              Showing {rangeStart}-{rangeEnd} of {count}
-            </span>
-            <button
-              type="button"
-              className="dialog-user-btn trade-history-nav-button trade-history-nav-earlier"
-              disabled={loading || !hasEarlier}
-              onClick={() => void loadEntries(offset + limit)}
-            >
-              Next
-            </button>
-          </div>}
+          <Pagination label="Bargain pages" sorted
+            start={rangeStart} end={rangeEnd} total={count} loading={loading}
+            previous={hasLater ? () => void loadEntries(Math.max(0, offset - limit)) : undefined}
+            first={() => void loadEntries(0)}
+            next={hasEarlier ? () => void loadEntries(offset + limit) : undefined}
+          />
         </>
       ) : null}
     </section>
@@ -2621,27 +2625,31 @@ function AssetLedger({
   holding,
   summary,
   refreshKey,
+  standalone = false,
   onPortfolioUpdated,
   onReload,
 }: {
   holding: PortfolioHolding;
   summary: PortfolioSummary;
   refreshKey: string;
+  standalone?: boolean;
   onPortfolioUpdated: (response: CreatePortfolioTransactionResponse) => void;
   onReload: () => Promise<void>;
 }): JSX.Element {
   const [ledger, setLedger] = useState<AssetLedgerPayload | null>(null);
   const active = usePanelActive();
-  const [filter, setFilter] = useState<AssetLedgerFilter>(holding.is_dry_powder ? "all" : "open");
-  const [sortBy, setSortBy] = useState<BargainLedgerSort>("date");
-  const [sortDirection, setSortDirection] = useState<BargainLedgerDirection>("desc");
+  const views = useViews();
+  const saved = standalone && views.current.activity?.symbol === holding.asset_symbol ? views.current.activity : undefined;
+  const [filter, setFilter] = useState<AssetLedgerFilter>(saved?.filter ?? (holding.is_dry_powder ? "all" : "open"));
+  const [sortBy, setSortBy] = useState<BargainLedgerSort>(saved?.sortBy ?? "date");
+  const [sortDirection, setSortDirection] = useState<BargainLedgerDirection>(saved?.sortDirection ?? "desc");
   const [loading, setLoading] = useState<boolean>(true);
   const [updatingTransactionId, setUpdatingTransactionId] = useState<string | null>(null);
   const { ask, dialog } = useConfirmation(refreshKey);
   const [error, setError] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState<boolean>(false);
+  const [expanded, setExpanded] = useState(standalone);
   const requestRef = useRef<AbortController | null>(null);
-  const offsetRef = useRef<number>(0);
+  const offsetRef = useRef(saved?.offset ?? 0);
 
   const loadEntries = useCallback(async (offset: number): Promise<void> => {
     requestRef.current?.abort();
@@ -2665,6 +2673,13 @@ function AssetLedger({
         return;
       }
       offsetRef.current = payload.entry_offset;
+      if (standalone) {
+        const origin = views.current.mapOrigin;
+        if (origin?.activity === holding.asset_symbol &&
+            !payload.entries.some(entry => entry.entry_type === "swing" && entry.swing.swing_id === origin.id))
+          delete views.current.mapOrigin;
+        views.current.activity = {symbol:holding.asset_symbol, filter, sortBy, sortDirection, offset:payload.entry_offset};
+      }
       setLedger(payload);
     } catch (loadError) {
       if (!request.signal.aborted) {
@@ -2673,7 +2688,7 @@ function AssetLedger({
     } finally {
       if (!request.signal.aborted) setLoading(false);
     }
-  }, [filter, holding.asset_symbol, holding.quote_symbol, sortBy, sortDirection]);
+  }, [filter, holding.asset_symbol, holding.quote_symbol, sortBy, sortDirection, standalone, views]);
 
   useEffect(() => {
     if (!active || !expanded) return;
@@ -2745,7 +2760,7 @@ function AssetLedger({
   return (
     <section className="treasury-asset-ledger">
       {dialog}
-      <header className="treasury-asset-panel-head">
+      {!standalone && <header className="treasury-asset-panel-head">
         <button
           type="button"
           className="treasury-asset-panel-toggle"
@@ -2762,7 +2777,7 @@ function AssetLedger({
           </span>
           <span className="treasury-asset-panel-chevron" aria-hidden="true" />
         </button>
-      </header>
+      </header>}
       {expanded && !holding.is_dry_powder ? (
         <div className="treasury-bargain-ledger-controls treasury-asset-ledger-controls">
           <div className="treasury-ledger-filter" aria-label="Activity filter">
@@ -2789,7 +2804,7 @@ function AssetLedger({
       ) : null}
       {expanded && loading && !ledger ? <p className="status-performance-note">Opening the ledger...</p> : null}
       {expanded && error ? <p className="form-error">{error}</p> : null}
-      {expanded && !loading && entries.length === 0 ? (
+      {expanded && !loading && !error && entries.length === 0 ? (
         <p className="trade-history-empty-sheet">
           {filter === "all"
             ? `No entries for ${holding.asset_symbol} yet.`
@@ -2820,6 +2835,7 @@ function AssetLedger({
                 return (
                   <SwingLedgerRow
                     key={entry.entry_id}
+                    activity={holding.asset_symbol}
                     swing={entry.swing}
                     occurredAt={entry.occurred_at}
                     summary={summary}
@@ -2889,37 +2905,12 @@ function AssetLedger({
               );
             })}
           </div>
-          {(hasLater || hasEarlier) && <div className="toolbar trade-history-toolbar treasury-ledger-toolbar">
-            <button
-              type="button"
-              className="dialog-user-btn trade-history-nav-button trade-history-nav-later"
-              disabled={loading || !hasLater}
-              onClick={() => void loadEntries(Math.max(0, offset - limit))}
-            >
-              Later
-            </button>
-            {hasLater ? (
-              <button
-                type="button"
-                className="dialog-user-btn trade-history-latest-button"
-                disabled={loading}
-                onClick={() => void loadEntries(0)}
-              >
-                Latest
-              </button>
-            ) : null}
-            <span className="trade-history-page-indicator">
-              Showing {rangeStart}-{rangeEnd} of {count}
-            </span>
-            <button
-              type="button"
-              className="dialog-user-btn trade-history-nav-button trade-history-nav-earlier"
-              disabled={loading || !hasEarlier}
-              onClick={() => void loadEntries(offset + limit)}
-            >
-              Earlier
-            </button>
-          </div>}
+          <Pagination label="Asset history pages"
+            start={rangeStart} end={rangeEnd} total={count} loading={loading}
+            previous={hasLater ? () => void loadEntries(Math.max(0, offset - limit)) : undefined}
+            first={() => void loadEntries(0)}
+            next={hasEarlier ? () => void loadEntries(offset + limit) : undefined}
+          />
         </>
       ) : null}
     </section>
@@ -3007,6 +2998,7 @@ type HoldingCardProps = {
   exchange: PortfolioExchange | null;
   summary: PortfolioSummary;
   focusRequest?: number;
+  onReserveCollapse?: () => void;
   onPortfolioUpdated: (response: CreatePortfolioTransactionResponse | UpdatePortfolioPolicyResponse | UpdateCashPolicyResponse) => void;
   onReload: () => Promise<void>;
 };
@@ -3016,6 +3008,7 @@ function UsdtReserveCard({
   exchange,
   summary,
   focusRequest = 0,
+  onReserveCollapse,
   onPortfolioUpdated,
   onReload,
 }: HoldingCardProps): JSX.Element {
@@ -3034,14 +3027,16 @@ function UsdtReserveCard({
     const frame = window.requestAnimationFrame(() => {
       const card = cardRef.current;
       if (!card) return;
+      card.querySelector<HTMLButtonElement>("button")?.focus({preventScroll:true});
+      const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth";
       if (card.closest(".workspace-view")) {
-        card.scrollIntoView({ block: "start", behavior: "smooth" });
+        card.scrollIntoView({ block: "start", behavior });
         return;
       }
       const navigationBottom = document.querySelector<HTMLElement>(".top-nav")
         ?.getBoundingClientRect().bottom ?? 0;
       const targetTop = window.scrollY + card.getBoundingClientRect().top - navigationBottom - 12;
-      window.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
+      window.scrollTo({ top: Math.max(0, targetTop), behavior });
     });
     return () => window.cancelAnimationFrame(frame);
   }, [focusRequest]);
@@ -3054,7 +3049,10 @@ function UsdtReserveCard({
     >
       <div className="treasury-holding-row">
         <button type="button" className="treasury-holding-toggle treasury-cash-toggle"
-          aria-expanded={expanded} aria-controls="treasury-cash-details" onClick={() => setExpanded((current) => !current)}>
+          aria-expanded={expanded} aria-controls="treasury-cash-details" onClick={() => {
+            if (expanded) onReserveCollapse?.();
+            setExpanded(!expanded);
+          }}>
           <span className="treasury-cash-title">
             <span className="treasury-coin">Vault Reserve</span>
           </span>
@@ -3093,13 +3091,14 @@ function UsdtReserveCard({
 function HoldingCard({
   holding,
   exchange,
-  summary,
+  summary, onActivity,
   onPortfolioUpdated,
   onReload,
-}: HoldingCardProps): JSX.Element {
+}: HoldingCardProps & { onActivity: (symbol:string, button:HTMLButtonElement) => void }): JSX.Element {
   const desk=useDesk();
   const selected=desk?.map && desk.asset===holding.asset_symbol;
-  const [expanded, setExpanded] = useState<boolean>(false);
+  const views = useViews();
+  const [expanded, setExpanded] = useState(() => !!views.current.assets?.expanded.has(holding.asset_symbol));
   const executionEnabled = exchange?.spot_execution_enabled === true;
   const tradingState = holding.spot_trading_state;
   const tradingBadge = tradingState === "unlocked" && holding.trading_objective === "accumulate_asset"
@@ -3125,16 +3124,6 @@ function HoldingCard({
                 ? "Choose a Trading Objective before I can bargain with this asset."
                 : "I keep the full holding protected by policy.",
         };
-  const refreshKey = [
-    holding.quantity,
-    holding.invested_capital,
-    holding.binance_quantity,
-    holding.cold_storage_quantity,
-    holding.unassigned_quantity,
-    holding.trading_objective ?? "",
-    holding.open_bargain_count,
-    holding.open_bargain_pnl,
-  ].join(":");
 
   return (
     <article
@@ -3147,7 +3136,12 @@ function HoldingCard({
           type="button"
           className="treasury-holding-toggle"
           aria-expanded={expanded}
-          onClick={() => setExpanded((current) => !current)}
+          onClick={() => {
+            const assets = views.current.assets;
+            if (expanded) assets?.expanded.delete(holding.asset_symbol);
+            else assets?.expanded.add(holding.asset_symbol);
+            setExpanded(!expanded);
+          }}
         >
           <span className="treasury-holding-head">
             <span className="treasury-coin-line">
@@ -3239,8 +3233,12 @@ function HoldingCard({
       </div>
       {expanded ? (
         <div className="treasury-asset-controls">
-          <a className="workspace-only" href={`/chart?asset=${encodeURIComponent(holding.asset_symbol)}`}>View {holding.asset_symbol} on Market Map →</a>
           {!holding.is_dry_powder ? <AssetGainComposition holding={holding} /> : null}
+          <Link prefetch={false} href={`/chart?asset=${encodeURIComponent(holding.asset_symbol)}`}
+            onClick={event => {
+              if (views.current.assets && !event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.shiftKey)
+                views.current.assets.returnTo = holding.asset_symbol;
+            }}>View {holding.asset_symbol} on Market Map →</Link>
           {holding.recovery && <details className="asset-intel">
             <summary>
               <strong>Inventory Recovery</strong>
@@ -3261,13 +3259,12 @@ function HoldingCard({
               enabled={executionEnabled}
             />
           ) : null}
-          <AssetLedger
-            holding={holding}
-            summary={summary}
-            refreshKey={refreshKey}
-            onPortfolioUpdated={onPortfolioUpdated}
-            onReload={onReload}
-          />
+          <button type="button" className="asset-activity-open treasury-asset-panel-toggle"
+            onClick={e => onActivity(holding.asset_symbol, e.currentTarget)}>
+            <span>{holding.asset_symbol} Bargains</span>
+            <span>{holding.open_bargain_count} open</span>
+            <span aria-hidden="true">›</span>
+          </button>
           {holding.is_dry_powder ? (
             <CashPolicyPanel
               summary={summary}
@@ -3297,10 +3294,16 @@ const BargainTimeline = memo(BargainTrend);
 export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
   showingAsset?: boolean; onPortfolio?: (portfolio: PortfolioPayload) => void;
 }): JSX.Element {
-  const active = usePanelActive() || showingAsset;
+  const visible = usePanelActive();
+  const active = visible || showingAsset;
   const desk=useDesk();
-  const [holdingSearch,setHoldingSearch]=useState("");
-  const [order,setOrder]=useState<"market_value"|"total_gain"|"open_bargain_count"|"target_delta_pct">("market_value");
+  const views = useViews();
+  const [holdingSearch,setHoldingSearch]=useState(views.current.assets?.search ?? "");
+  const [order,setOrder]=useState<AssetOrder>(views.current.assets?.order ?? "market_value");
+  useEffect(() => {
+    const previous = views.current.assets;
+    views.current.assets = {search:holdingSearch,order,expanded:previous?.expanded ?? new Set(),returnTo:previous?.returnTo};
+  }, [views,holdingSearch,order]);
   const { ask, dialog } = useConfirmation();
   const [portfolio, setPortfolio] = useState<PortfolioPayload | null>(null);
   const refreshRequest = useRef<AbortController | null>(null);
@@ -3318,8 +3321,69 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
   const [formExpanded, setFormExpanded] = useState<boolean>(false);
   const [intakeMode, setIntakeMode] = useState<TreasureIntakeMode>("bring_in");
   const [buyAssetSymbol, setBuyAssetSymbol] = useState<string>("");
-  const [bargainsExpanded, setBargainsExpanded] = useState<boolean>(false);
+  const [bargainsExpanded, setBargainsExpanded] = useState(views.current.overviewOpen ?? false);
+  const [activity, setActivity] = useState<string | null>(null);
+  useEffect(() => {
+    const sync = () => {
+      const match = /^#activity\/([^/]+)$/.exec(location.hash);
+      try { setActivity(match ? decodeURIComponent(match[1]) : null); }
+      catch { setActivity(null); }
+    };
+    sync();
+    window.addEventListener("popstate", sync);
+    return () => window.removeEventListener("popstate", sync);
+  }, []);
+  const openActivity = useCallback((symbol:string, button:HTMLButtonElement) => {
+    views.current.activityOrigin = {symbol,top:button.getBoundingClientRect().top};
+    history.pushState({fromAsset:true}, "", `#activity/${encodeURIComponent(symbol)}`);
+    setActivity(symbol);
+  }, [views]);
+  function backToAsset() {
+    if (location.hash.startsWith("#activity/") && history.state?.fromAsset) history.back();
+    else {
+      if (location.hash.startsWith("#activity/")) history.replaceState(null,"",location.pathname + location.search);
+      setActivity(null);
+    }
+  }
+  const hasPortfolio = !!portfolio;
+  useEffect(() => {
+    if (!hasPortfolio || !active || activity || !views.current.assets?.returnTo) return;
+    const assets = views.current.assets;
+    const card = document.getElementById(`treasury-holding-${assets.returnTo!.toLowerCase()}`);
+    if (!card?.offsetWidth) return;
+    assets.returnTo = undefined;
+    card.scrollIntoView({block:"start",behavior:"instant"});
+    card.querySelector<HTMLElement>(".treasury-asset-controls a")?.focus({preventScroll:true});
+  }, [active,hasPortfolio,activity,views]);
+  const priceIssue = usePriceIssue(portfolio?.summary.prices_updated_at, active && hasPortfolio && !!portfolio?.holdings.length);
+  useEffect(() => {
+    if (!active || !hasPortfolio) return;
+    if (activity) {
+      const detail = document.getElementById("asset-activity");
+      if (detail) (detail.closest(".workspace-view") ?? window).scrollTo({top:0,behavior:"instant"});
+    } else if (views.current.activityOrigin && !location.hash.startsWith("#activity/")) {
+      const {symbol,top} = views.current.activityOrigin;
+      const button = document.getElementById(`treasury-holding-${symbol.toLowerCase()}`)?.querySelector<HTMLButtonElement>(".asset-activity-open");
+      if (button) {
+        const pane = button.closest(".workspace-view");
+        const bounds = pane?.getBoundingClientRect();
+        const target = Math.max(bounds?.top ?? 72, Math.min(top,(bounds?.bottom ?? window.innerHeight - 72) - button.offsetHeight));
+        (pane ?? window).scrollBy({top:button.getBoundingClientRect().top-target,behavior:"instant"});
+        button.focus({preventScroll:true});
+      }
+      delete views.current.activityOrigin;
+    }
+  }, [active,hasPortfolio,activity,views]);
   const [reserveFocusRequest, setReserveFocusRequest] = useState<number>(0);
+  const [showReserve, setShowReserve] = useState(false);
+  function reviewReserve() {
+    if (activity) {
+      if (location.hash.startsWith("#activity/")) history.replaceState(null, "", location.pathname + location.search);
+      setActivity(null);
+    }
+    setShowReserve(true);
+    setReserveFocusRequest(current => current + 1);
+  }
   const initialLoadSettled = useRef<boolean>(false);
   const hasConfirmedData = useRef(false);
   const backgroundFailureCount = useRef<number>(0);
@@ -3378,7 +3442,6 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
   }, []);
 
   useEffect(() => {
-    if (!active) return;
     void loadPortfolio(initialLoadSettled.current);
     const refreshTimer = window.setInterval(() => {
       void loadPortfolio(true);
@@ -3388,7 +3451,7 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
       refreshRequest.current?.abort();
       refreshRequest.current = null;
     };
-  }, [active, loadPortfolio]);
+  }, [loadPortfolio]);
 
   async function submitTransaction(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -3422,9 +3485,69 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
     }
   }
 
+  const entries = portfolio?.spot_entries;
+  const paused = entries?.paused === true;
+  const [changingEntries, setChangingEntries] = useState(false);
+  const [confirmedRevision, setConfirmedRevision] = useState<number | null>(null);
+  useEffect(() => {
+    if (confirmedRevision === null) return;
+    const timer = window.setTimeout(() => setConfirmedRevision(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [confirmedRevision]);
+  const [entryError, setEntryError] = useState<string | null>(null);
+  const canChangeEntries = !error && portfolio?.exchange?.spot_execution_enabled === true
+    && typeof entries?.paused === "boolean" && Number.isSafeInteger(entries.revision) && entries.revision >= 0;
+  const {ask: confirmEntries, dialog: entriesDialog} = useConfirmation(`${canChangeEntries}:${entries?.revision}:${paused}`);
+  const entryLabel = paused ? "Open the Treasury" : "Close the Treasury";
+  async function changeEntries() {
+    if (!canChangeEntries || !entries || changingEntries) return;
+    const accepted = await confirmEntries({
+      title: entryLabel, action: entryLabel, danger: !paused, expiresAt: Date.now() + 60000,
+      message: paused
+        ? "I'll look for new Bargains and accumulate assets again, Sir. I may place real Spot orders as soon as the market meets our terms."
+        : "I'll stop making new Bargains and accumulating assets, Sir. I'll keep watching outstanding Bargains and buy them back when the time is right. You can still trade manually."
+    });
+    if (!accepted) return;
+    setChangingEntries(true);
+    setConfirmedRevision(null);
+    setEntryError(null);
+    try {
+      const queued = await fetchApi<TreasuryReceipt>("/api/control/spot-entries", {
+        method:"POST", signal:AbortSignal.timeout(15000),
+        body:{paused:!paused, revision:entries.revision, confirmation:"CONFIRM_SPOT_ENTRIES"}
+      });
+      if (!queued.command_id || queued.action !== "spot_entries") throw new Error();
+      const receipt = await waitForControlCommand(queued.command_id);
+      if (receipt.status === "failed") setEntryError(receipt.message || "I couldn't apply your Treasury instruction.");
+      else if (!spotEntriesMatch(receipt, !paused, entries.revision)) throw new Error();
+      else setConfirmedRevision(entries.revision + 1);
+    } catch {
+      setEntryError("I couldn't confirm your Treasury instruction. Check the Ledger before trying again.");
+    } finally {
+      await loadPortfolio();
+      setChangingEntries(false);
+    }
+  }
+
+  const contract = <>
+    <Parchment<TreasuryRules> scope="treasury">{treasuryClauses}</Parchment>
+    <PanelTools area="treasury">
+      <IconButton label={entryLabel} disabled={!canChangeEntries || changingEntries} aria-haspopup="dialog"
+        className={paused ? "reopen-action" : "floor-action"} onClick={() => void changeEntries()}>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
+          <rect x="3" y="3" width="18" height="18" rx="3" />
+          {paused ? <path d="M12 7v10M7 12h10" /> : <>
+            <circle cx="12" cy="12" r="5" />
+            <path d="M12 12V7m0 5 4.33 2.5M12 12l-4.33 2.5M3 8h1.5M3 16h1.5" />
+          </>}
+        </svg>
+      </IconButton>
+    </PanelTools>
+  </>;
   if (!portfolio) {
     return (
       <>
+        {contract}
         <section className="panel page-shell treasury-page-shell" aria-busy={loading}>
           <PanelMessage className={error ? "dialog-scrooge dialog-scrooge-error" : "dialog-scrooge"} role="status">
             {error ? "I couldn't count the vault. I'll keep trying." : "I'm checking the vault against my books."}
@@ -3456,6 +3579,7 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
     return allocationDifference || left.asset_symbol.localeCompare(right.asset_symbol);
   });
   const reserveHolding = holdings.find(isUsdtReserve);
+  const activityHolding = holdings.find(h => h.asset_symbol === activity && h !== reserveHolding);
   const displayedHoldings = reserveHolding
     ? [reserveHolding, ...holdings.filter((holding) => holding !== reserveHolding)]
     : holdings;
@@ -3465,12 +3589,13 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
     const score=(h:PortfolioHolding)=>order==="target_delta_pct"?-(h[order]??Infinity):h[order]??-Infinity;
     return score(b)-score(a);
   });
-  const matches=(symbol:string)=>symbol.toUpperCase().includes(holdingSearch.trim().toUpperCase());
+  const matches=(symbol:string)=>(showReserve && symbol === reserveHolding?.asset_symbol) ||
+    symbol.toUpperCase().includes(holdingSearch.trim().toUpperCase());
   const timeline = portfolio?.timeline ?? [];
   const managedCoinCount = holdings.filter(
     (holding) => !holding.is_dry_powder && holding.quantity > 0
   ).length;
-  const totalValue = summary?.total_value ?? 0;
+  const totalValue = summary.total_value;
   const fuel = summary?.spot_fee_fuel;
   const { total: reserveWithFuel, allocationPct: reserveAllocationPct, fuelValue, cashShortfall, fuelShortfall } =
     vaultReserve(summary, exchange);
@@ -3483,12 +3608,30 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
   const holdingsWithFees = summary?.holdings_pnl == null ? null : summary.holdings_pnl - trackedFeeCost(fuel);
   return (
     <>
-      <section className="panel page-shell treasury-page-shell">
+      {contract}
+      <section className="panel page-shell treasury-page-shell" data-activity={!!activity}>
         {dialog}
+        {entriesDialog}
+        <PanelFeedback>
+        {!changingEntries && paused && !visible && confirmedRevision === entries?.revision &&
+          <PanelMessage role="status" className="dialog-scrooge">I’ve paused new Bargains and automatic accumulation. I’ll keep watching for buybacks.</PanelMessage>}
+        {!changingEntries && !paused && confirmedRevision !== null && confirmedRevision === entries?.revision &&
+          <PanelMessage role="status" className="dialog-scrooge">I’ve reopened the Treasury. New Bargains and automatic accumulation are enabled again.</PanelMessage>}
+        {changingEntries && <PanelMessage role="status" className="dialog-scrooge">I’m checking your Treasury instruction.</PanelMessage>}
+        {entryError && <PanelMessage role="alert" className="dialog-scrooge dialog-scrooge-error">
+          {entryError} <Link href="/logs">Ledger</Link>{" "}
+          <button type="button" className="treasury-reserve-link" onClick={() => setEntryError(null)}>Dismiss</button>
+        </PanelMessage>}
+        </PanelFeedback>
+        {paused && <PanelMessage role="status" className="dialog-scrooge treasury-mode-banner">
+          I’ve paused new Bargains and automatic accumulation.{" "}
+          {canChangeEntries && <button type="button" className="treasury-reserve-link" disabled={changingEntries}
+            onClick={() => void changeEntries()}>Open the Treasury</button>}
+        </PanelMessage>}
         {reserveIssues ? (
           <PanelMessage className="dialog-scrooge dialog-scrooge-warning treasury-mode-banner" role="alert">
             {reserveIssues} {reserveHolding ? (
-              <button type="button" className="treasury-reserve-link" onClick={() => {setHoldingSearch("");setReserveFocusRequest(current => current + 1);}}>
+              <button type="button" className="treasury-reserve-link" onClick={reviewReserve}>
                 Review Vault Reserve
               </button>
             ) : null}
@@ -3497,7 +3640,7 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
           <PanelMessage className="dialog-scrooge dialog-scrooge-warning treasury-mode-banner">
             I found something that needs your attention. <a href="#treasury-red-flags">Review Red Flags</a>
           </PanelMessage>
-        ) : !error ? (
+        ) : !error && !(paused && spotExecutionEnabled && exchange?.is_balance_verified && !exchange.is_stale && exchange.can_trade) ? (
           <PanelMessage className="dialog-scrooge treasury-mode-banner">
             {!spotExecutionEnabled ? "I've paused Spot trading."
               : !exchange?.is_balance_verified || exchange.is_stale ? "I haven't confirmed the latest Binance balances yet."
@@ -3508,6 +3651,16 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
         ) : null}
 
         {error && <PanelMessage className="dialog-scrooge dialog-scrooge-error">{error}</PanelMessage>}
+        {priceIssue && <span role="status" className="quote-warning">{priceIssue === "stale" ? "Valued at last known prices" : "Prices unverified"}</span>}
+        {activity && <div className="bargain-detail" id="asset-activity">
+          <DetailHeader title={`${activity} Bargains`} parent="Assets" onBack={backToAsset} />
+          {activityHolding ? <AssetLedger key={activity} standalone holding={activityHolding} summary={summary}
+            refreshKey={[activityHolding.quantity, activityHolding.invested_capital, activityHolding.binance_quantity,
+              activityHolding.cold_storage_quantity, activityHolding.unassigned_quantity, activityHolding.trading_objective,
+              activityHolding.open_bargain_count, activityHolding.open_bargain_pnl].join(":")}
+            onPortfolioUpdated={updatePortfolio} onReload={loadPortfolio} />
+            : <p role="status">I couldn&apos;t find that asset in the Treasury.</p>}
+        </div>}
         <section className="treasury-overview" aria-busy={loading}>
 
           <div className="treasury-summary-grid">
@@ -3519,12 +3672,12 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
                 <span className="treasury-summary-label">Total Treasure<FlipCue /></span>
                 <strong className="vault-value treasury-total-value">
                   <span
-                    className={signedToneClass(summary?.total_gain, "treasury-total-dollar")}
+                    className="treasury-total-dollar"
                     aria-hidden="true"
                   >
                     $
                   </span>
-                  <span>{formatNumber(summary?.total_value ?? 0)}</span>
+                  <span>{formatNumber(summary.total_value)}</span>
                 </strong>
                 {typeof summary?.total_value_day_change === "number" ? (
                   <span className="treasury-total-change">
@@ -3551,14 +3704,14 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
                   <small>Invested Capital</small>
                   <strong>
                     <span className="vault-dollar" aria-hidden="true">$</span>{" "}
-                    {formatNumber(summary?.invested_capital ?? 0)}
+                    {formatNumber(summary.invested_capital)}
                   </strong>
                 </span>
               </>}
               back={<>
                 <span className="treasury-summary-label">Treasure Composition<FlipCue /></span>
                 <span className="treasury-summary-breakdown treasury-composition-values">
-                  <span><small>Assets if sold now</small><strong>{formatCurrency(summary?.assets_at_market ?? 0)}</strong></span>
+                  <span><small>Assets if sold now</small><strong>{formatCurrency(summary.assets_at_market)}</strong></span>
                   <span><small>Vault Reserve</small><strong>{formatCurrency(reserveWithFuel)}</strong></span>
                 </span>
                 <span className="treasury-summary-card-footer treasury-composition-share">
@@ -3579,11 +3732,11 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
               front={<>
                 <span className="treasury-summary-label">Total Gain<FlipCue /></span>
                 <strong className={signedToneClass(summary?.total_gain, "treasury-gain-total")}>
-                  {formatSignedCurrency(summary?.total_gain ?? 0)}
+                  {formatSignedCurrency(summary.total_gain)}
                 </strong>
                 <span className="treasury-summary-card-footer treasury-gain-rate">
                   <strong className={signedToneClass(summary?.total_gain_pct, "")}>
-                    {formatSignedPercent(summary?.total_gain_pct ?? 0)}
+                    {formatSignedPercent(summary.total_gain_pct)}
                   </strong>
                   <small>of invested capital</small>
                 </span>
@@ -3600,21 +3753,21 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
                   <span>
                     <small>Manual</small>
                     <strong className={signedToneClass(summary?.realized_manual_gain, "")}>
-                      {formatSignedCurrency(summary?.realized_manual_gain ?? 0)}
+                      {formatSignedCurrency(summary.realized_manual_gain)}
                     </strong>
                   </span>
                   <span className="treasury-summary-bargains-group">
                     <span className="treasury-summary-bargains-total-row">
                       <small>Bargains</small>
                       <strong className={signedToneClass(summary?.bargains_total_gain, "")}>
-                        {formatSignedCurrency(summary?.bargains_total_gain ?? 0)}
+                        {formatSignedCurrency(summary.bargains_total_gain)}
                       </strong>
                     </span>
                     <BargainGainComponents
-                      asset={summary?.closed_bargain_asset_mark ?? 0}
-                      cash={summary?.realized_bargain_cash_gain ?? 0}
-                      accumulation={summary?.reserve_deployment_pnl ?? 0}
-                      open={summary?.open_bargain_pnl ?? 0}
+                      asset={summary.closed_bargain_asset_mark}
+                      cash={summary.realized_bargain_cash_gain}
+                      accumulation={summary.reserve_deployment_pnl}
+                      open={summary.open_bargain_pnl}
                     />
                   </span>
                 </span>
@@ -3625,18 +3778,18 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
               className="treasury-summary-card treasury-summary-card-reserve"
               aria-controls={reserveHolding ? "treasury-holding-usdt" : undefined}
               disabled={!reserveHolding}
-              onClick={() => setReserveFocusRequest((current) => current + 1)}
+              onClick={reviewReserve}
             >
               <span className="treasury-summary-label">Vault Reserve</span>
               <strong className="treasury-reserve-total">{formatCurrency(reserveWithFuel)}</strong>
               <span className="treasury-summary-card-footer treasury-summary-double-footer treasury-reserve-breakdown">
                 <span className="treasury-reserve-cash-row">
                   <small><abbr title="Available">Avail.</abbr></small>
-                  <strong>{formatCurrency(summary?.vault_reserve_available ?? 0)}</strong>
+                  <strong>{formatCurrency(summary.vault_reserve_available)}</strong>
                 </span>
                 <span className="treasury-reserve-cash-row">
                   <small><abbr title="Committed">Comm.</abbr></small>
-                  <strong>{formatCurrency(summary?.vault_reserve_committed ?? 0)}</strong>
+                  <strong>{formatCurrency(summary.vault_reserve_committed)}</strong>
                 </span>
                 <span className="treasury-reserve-fuel-column">
                   <small>Fee Fuel</small>
@@ -3649,12 +3802,15 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
               className={`treasury-summary-card treasury-summary-card-swings${bargainsExpanded ? " treasury-summary-card-swings-expanded" : ""}`}
               aria-expanded={bargainsExpanded}
               aria-controls="treasury-bargain-ledger"
-              onClick={() => setBargainsExpanded((current) => !current)}
+              onClick={() => {
+                views.current.overviewOpen = !bargainsExpanded;
+                setBargainsExpanded(!bargainsExpanded);
+              }}
             >
               <span className="treasury-summary-label">Bargains</span>
               <span className="treasury-bargain-counts">
                 <span className="treasury-bargain-count-row">
-                  <strong className="treasury-bargain-count-open">{formatNumber(summary?.open_swing_count ?? 0, 0)}</strong>
+                  <strong className="treasury-bargain-count-open">{formatNumber(summary.open_swing_count, 0)}</strong>
                   <small>open</small>
                   <small
                     className={signedToneClass(
@@ -3668,7 +3824,7 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
                 </span>
                 <span className="treasury-summary-card-footer treasury-summary-double-footer treasury-bargain-count-footer">
                   <span className="treasury-bargain-count-row">
-                    <strong>{formatNumber(summary?.closed_swing_count ?? 0, 0)}</strong>
+                    <strong>{formatNumber(summary.closed_swing_count, 0)}</strong>
                     <small>closed</small>
                     <small
                       className={signedToneClass(
@@ -3681,7 +3837,7 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
                     </small>
                   </span>
                   <span className="treasury-bargain-count-row">
-                    <strong>{formatNumber(summary?.total_swing_count ?? 0, 0)}</strong>
+                    <strong>{formatNumber(summary.total_swing_count, 0)}</strong>
                     <small>total</small>
                     <small
                       className={signedToneClass(
@@ -3699,25 +3855,7 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
             </button>
           </div>
 
-          {(summary.daily_market || Object.keys(summary.phases ?? {}).length>0) && <details className="asset-intel">
-            <summary><strong>Market Intelligence</strong>
-              <span className="intel-verdict">BTC trend · {trend(summary.daily_market?.directions[0] ?? null)} · Recovery gap {formatPercent(summary.recovery_pct ?? null)}</span>
-              <span className="treasury-asset-panel-chevron" aria-hidden="true" />
-            </summary>
-            <div className="intel-grid">
-              {summary.daily_market && <section>
-                <h4>BTCUSDT Spot · Daily</h4>
-                <p>Close <b>{formatCurrency(summary.daily_market.btc_close)}</b></p>
-                <p>EMA50 <b>{formatCurrency(summary.daily_market.ema)}</b></p>
-                <p>Distance <b>{formatSignedPercent(summary.daily_market.distance)}</b></p>
-              </section>}
-              {Object.keys(summary.phases ?? {}).length>0 && <section><h4>Open Bargains <b>Committed</b></h4>
-                {Object.entries(summary.phases ?? {}).map(([name,p])=><p key={name}>{name} · {p.count}<b>{formatCurrency(p.committed)}</b></p>)}
-              </section>}
-            </div>
-          </details>}
-          {bargainsExpanded ? (
-            <PortfolioBargainLedger
+          {bargainsExpanded && <PortfolioBargainLedger
               refreshKey={[
                 summary?.open_swing_count ?? 0,
                 summary?.closed_swing_count ?? 0,
@@ -3728,12 +3866,14 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
               ].join(":")}
               summary={summary!}
               onBargainClosed={() => loadPortfolio()}
-            />
-          ) : null}
+            />}
 
           <div className="treasury-visibility-grid">
             <article className="treasury-insight-card treasury-allocation-card">
-              <header className="treasury-insight-head"><h2>Treasury Map</h2></header>
+              <header className="treasury-insight-head">
+                <h2>Treasury Map</h2>
+                <small title="Inventory shortfall as a share of priced Target value">Recovery gap {financialText(summary.recovery_pct,"%",false,4,true)}</small>
+              </header>
               {allocation.segments.length ? <div className="treasury-allocation-content">
                 <div className="treasury-allocation-donut">
                   <svg viewBox="0 0 100 100" aria-hidden="true" fill="none" strokeWidth="12">
@@ -3774,16 +3914,17 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
 
         </section>
 
-        {desk ? <div className="desk-tools treasury-role-divider">
-          <strong>Holdings</strong>
-          <input className="desk-search" aria-label="Search holdings" type="search" placeholder="Find an asset" value={holdingSearch} onChange={e=>setHoldingSearch(e.target.value)}/>
+        {desk ? <div className="desk-tools treasury-role-divider daily-second">
+          <h2>Assets</h2>
+          <input className="desk-search" aria-label="Search holdings" type="search" placeholder="Find an asset" value={holdingSearch} onChange={e=>{setShowReserve(false);setHoldingSearch(e.target.value);}}/>
           <select aria-label="Sort holdings" value={order} onChange={e=>setOrder(e.target.value as typeof order)}>
             <option value="market_value">Market value ↓</option><option value="total_gain">Total gain ↓</option>
             <option value="open_bargain_count">Open Bargains ↓</option><option value="target_delta_pct">Target gap first</option>
           </select>
           <a href="/logs">Ledger →</a>
-        </div> : <h2 className="treasury-role-divider">Holdings</h2>}
-        {desk && !displayedHoldings.some(h=>matches(h.asset_symbol)) && holdings.length>0 && <p>No matching holdings.</p>}
+        </div> : <h2 className="treasury-role-divider daily-second">Assets</h2>}
+        {!activity && <AssetMovement holdings={holdings} />}
+        {!activity && desk && !displayedHoldings.some(h=>matches(h.asset_symbol)) && holdings.length>0 && <p>No matching holdings.</p>}
 
         <section className="section-block treasury-holdings-section">
           {formExpanded ? (
@@ -3963,6 +4104,13 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
                     exchange={exchange}
                     summary={summary!}
                     focusRequest={reserveFocusRequest}
+                    onActivity={openActivity}
+                    onReserveCollapse={holding === reserveHolding && showReserve ? () => {
+                      setShowReserve(false);
+                      if (!holding.asset_symbol.includes(holdingSearch.trim().toUpperCase())) {
+                        document.querySelector<HTMLInputElement>('.treasury-role-divider input')?.focus();
+                      }
+                    } : undefined}
                     onPortfolioUpdated={updatePortfolio}
                     onReload={loadPortfolio}
                   />
@@ -3994,7 +4142,6 @@ export default function TreasuryPanel({ showingAsset = false, onPortfolio }: {
           </section>
         ) : null}
 
-        <Parchment<TreasuryRules> scope="treasury">{treasuryClauses}</Parchment>
       </section>
     </>
   );

@@ -1,30 +1,9 @@
 :root {
-  color-scheme: dark;
-  --bg: #05070a;
-  --bg-layer: #0a0e14;
-  --panel: #0e1118;
-  --panel-soft: #090d13;
-  --text: #edf0f7;
-  --muted: #9aa3b4;
-  --border: #212734;
-  --border-strong: #3a4252;
-  --accent: #6e83aa;
-  --accent-strong: #8fa9db;
   --accent-soft: rgba(110, 131, 170, 0.22);
-  --danger: #ff5d72;
-  --ok: #6fd3a2;
   --bargain-opened: #ef8979;
   --bargain-closed: var(--ok);
-  --warn: #ffb36b;
-  --value-positive: #0ecb81;
-  --value-negative: #f6465d;
-  --value-positive-surface: #43dba3;
-  --value-negative-surface: #ff7186;
-  --value-neutral: #c6cfdd;
   --ledger-positive-rgb: 44 181 112;
   --ledger-negative-rgb: 220 72 82;
-  --button-bg: #131924;
-  --button-hover: #1a2231;
   --badge-muted-bg: rgba(138, 147, 162, 0.14);
   --nav-bg: rgba(13, 16, 24, 0.94);
 }
@@ -35,7 +14,6 @@
 
 body {
   margin: 0;
-  font-family: "Courier Prime", "American Typewriter", "Courier New", "Nimbus Mono PS", "Liberation Mono", ui-monospace, monospace;
   color: var(--text);
   background:
     radial-gradient(1200px 520px at 50% -18%, rgba(195, 22, 35, 0.34), transparent 65%),
@@ -59,11 +37,11 @@ body:has(.decision[open]) {
   background: linear-gradient(150deg, #182231, var(--panel) 65%);
   border: 1px solid #465c78;
   border-radius: 14px;
-  box-shadow: 0 18px 65px #0009;
+  box-shadow: var(--sds-shadow-dialog);
   overflow-wrap: anywhere;
 }
 
-.decision::backdrop { background: #03060bba; }
+.decision::backdrop { background: var(--sds-scrim); }
 .decision h2 { margin: 0 0 0.8rem; font-size: 1.05rem; }
 .decision dl { margin: 0.5rem 0; font-size: 0.86rem; }
 .decision dl div, .decision footer {
@@ -130,7 +108,7 @@ main {
   border: 1px solid var(--border);
   border-radius: 14px;
   padding: 0.95rem;
-  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.32);
+  box-shadow: var(--sds-shadow-raised);
 }
 
 .section-block {
@@ -198,7 +176,7 @@ button {
   padding: 0.5rem 0.72rem;
   min-height: 2.35rem;
   cursor: pointer;
-  transition: background 140ms ease, border-color 140ms ease, transform 120ms ease;
+  transition: background var(--sds-feedback) ease, border-color var(--sds-feedback) ease, transform var(--sds-press) ease;
 }
 
 button:hover:not(:disabled) {
@@ -219,7 +197,7 @@ button:disabled {
   border-color: #446890;
   background: linear-gradient(180deg, rgba(22, 42, 71, 0.92) 0%, rgba(14, 29, 50, 0.96) 100%);
   color: #e6efff;
-  font-family: "IBM Plex Mono", "SFMono-Regular", ui-monospace, monospace;
+  font-family: var(--sds-mono);
   font-weight: 600;
   letter-spacing: 0.01em;
   box-shadow:
@@ -252,12 +230,12 @@ button:disabled {
 
 .dialog-scrooge {
   margin: 0;
-  border: 1px solid #51324c;
+  border: var(--sds-rule) solid var(--sds-speech-edge);
   border-radius: 10px;
   padding: 0.52rem 0.78rem;
-  background: linear-gradient(180deg, rgba(57, 13, 37, 0.86), rgba(40, 13, 28, 0.94));
-  color: #f8dde8;
-  font-family: "IBM Plex Mono", "SFMono-Regular", ui-monospace, monospace;
+  background: var(--sds-speech-fill);
+  color: var(--sds-speech-text);
+  font-family: var(--sds-mono);
   font-size: 0.89rem;
   line-height: 1.35;
   box-shadow: inset 0 0 0 1px rgba(162, 88, 132, 0.14);
@@ -284,7 +262,7 @@ button:disabled {
 
 .dialog-user-field {
   color: #dbe8fb;
-  font-family: "IBM Plex Mono", "SFMono-Regular", ui-monospace, monospace;
+  font-family: var(--sds-mono);
   font-weight: 500;
   letter-spacing: 0.01em;
 }
@@ -310,7 +288,8 @@ button:disabled {
 .dialog-user-field > input[type="number"]:focus,
 .dialog-user-field > select:focus {
   border-color: #526179;
-  outline: none;
+  outline: var(--sds-ring);
+  outline-offset: 1px;
   box-shadow:
     inset 0 0 0 1px rgba(106, 124, 150, 0.2),
     0 0 0 2px rgba(82, 97, 121, 0.22);
@@ -322,7 +301,7 @@ button:disabled {
   padding: 0.42rem 0.62rem;
   background: linear-gradient(180deg, rgba(20, 39, 66, 0.92) 0%, rgba(12, 26, 45, 0.96) 100%);
   color: #dfeeff;
-  font-family: "IBM Plex Mono", "SFMono-Regular", ui-monospace, monospace;
+  font-family: var(--sds-mono);
   box-shadow: inset 0 0 0 1px rgba(129, 168, 219, 0.18);
 }
 
@@ -380,7 +359,7 @@ pre {
   border: 1px solid var(--border);
   background: var(--panel-soft);
   overflow: auto;
-  font-family: "IBM Plex Mono", "SFMono-Regular", ui-monospace, monospace;
+  font-family: var(--sds-mono);
   font-size: 0.83rem;
   line-height: 1.4;
 }
@@ -461,8 +440,8 @@ pre {
 }
 
 .status-performance-title {
-  color: #aab1bf;
-  font-size: 0.81rem;
+  margin: 0;
+  color: var(--sds-text);
 }
 
 .status-performance-window-toggle {
@@ -481,7 +460,7 @@ pre {
   color: #aeb8ca;
   font-size: 0.76rem;
   line-height: 1.1;
-  font-family: "IBM Plex Mono", "SFMono-Regular", ui-monospace, monospace;
+  font-family: var(--sds-mono);
   box-shadow: inset 0 0 0 1px rgba(118, 128, 146, 0.08);
 }
 
@@ -499,7 +478,7 @@ pre {
 .status-performance-note {
   color: #b5bfce;
   font-size: 0.82rem;
-  font-family: "IBM Plex Mono", "SFMono-Regular", ui-monospace, monospace;
+  font-family: var(--sds-mono);
 }
 
 .status-performance-note-error {
@@ -538,58 +517,7 @@ pre {
 }
 
 .status-performance-metric-value-success-rate {
-  transition: color 180ms ease;
-}
-
-.office-panel .status-strip {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.45rem;
-}
-
-.office-panel .status-chip:has(.vault-value) { order: -1; }
-.office-panel .status-strip:has(.desk-pnl) .status-chip:has(.status-chip-value) {
-  order: -2;
-  grid-column: 1 / -1;
-}
-
-.status-chip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  min-width: 0;
-  white-space: nowrap;
-  border: 1px solid #2b323e;
-  border-radius: 10px;
-  padding: 0.45rem 0.6rem;
-  background: linear-gradient(180deg, rgba(18, 22, 30, 0.88) 0%, rgba(12, 15, 22, 0.93) 100%);
-  box-shadow: inset 0 0 0 1px rgba(118, 128, 146, 0.14);
-}
-
-.status-chip-value {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 0.38rem;
-  min-width: 0;
-}
-
-.status-chip-value > .badge,
-.status-chip-value > .position-upnl-badge {
-  min-height: 1.72rem;
-  box-sizing: border-box;
-}
-
-.status-chip-value > .position-upnl-badge {
-  justify-content: center;
-  padding-block: 0.16rem;
-}
-
-.status-chip-label {
-  color: #aab1bf;
-  font-size: 0.81rem;
+  transition: color var(--sds-feedback) ease;
 }
 
 .technical-footnote {
@@ -598,7 +526,7 @@ pre {
   font-size: 0.74rem;
   line-height: 1.25;
   text-align: right;
-  font-family: "IBM Plex Mono", "SFMono-Regular", ui-monospace, monospace;
+  font-family: var(--sds-mono);
 }
 
 .vault-value {
@@ -655,7 +583,7 @@ pre {
 .traits-value {
   color: #e5edf8;
   font-size: 0.86rem;
-  font-family: "IBM Plex Mono", "SFMono-Regular", ui-monospace, monospace;
+  font-family: var(--sds-mono);
   font-weight: 600;
 }
 
@@ -681,14 +609,14 @@ pre {
 }
 
 .floating-pnl-value.value-positive {
-  color: #0ecb81;
+  color: var(--sds-profit);
   text-shadow:
     0 0 12px rgba(14, 203, 129, 0.22),
     0 0 2px rgba(11, 158, 100, 0.32);
 }
 
 .floating-pnl-value.value-negative {
-  color: #f6465d;
+  color: var(--sds-loss);
   text-shadow:
     0 0 12px rgba(246, 70, 93, 0.24),
     0 0 2px rgba(246, 70, 93, 0.34);
@@ -726,7 +654,8 @@ pre {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-  width: min(100%, 32rem);
+  width: fit-content;
+  max-width: 100%;
   margin-inline: auto;
 }
 
@@ -740,10 +669,26 @@ pre {
 }
 
 .office-panel .office-idle-actions .dialog-user-btn {
-  width: 100%;
+  justify-self: center;
   min-width: 0;
   text-align: center;
   white-space: normal;
+}
+
+/* Keep the touch target around a smaller visible owner command. */
+.app-shell .office-panel :is(.trade-suggest-toolbar,.office-runtime-toolbar,.position-controls-actions) > button.dialog-user-btn:not(.button-success,.button-danger) {
+  flex: 0 1 auto;
+  width: fit-content;
+  min-width: 0;
+  min-height: 44px;
+  padding: 4px 10px;
+  font-size: 13px;
+  line-height: 1.25;
+  border: solid transparent;
+  border-width: 5px 0;
+  border-radius: 8px / 12px;
+  background-clip: padding-box;
+  box-shadow: inset 0 0 0 1px var(--sds-owner-edge);
 }
 
 .instruction-overlay {
@@ -976,12 +921,6 @@ pre {
   grid-row: 2;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-}
-
-.trade-suggest-toggle,
-.office-runtime-toolbar > .dialog-user-btn {
-  min-width: 12.6rem;
-  justify-content: center;
 }
 
 .trade-suggest-actions > .dialog-user-btn {
@@ -1217,10 +1156,10 @@ pre {
     inset 0 0 0 1px rgba(231, 236, 255, 0.02),
     0 14px 32px rgba(7, 7, 10, 0.2);
   transition:
-    border-color 180ms ease,
-    background 180ms ease,
-    transform 180ms ease,
-    box-shadow 180ms ease;
+    border-color var(--sds-feedback) ease,
+    background var(--sds-feedback) ease,
+    transform var(--sds-disclose) ease,
+    box-shadow var(--sds-feedback) ease;
 }
 
 .contract-scroll-toggle:hover {
@@ -1266,7 +1205,7 @@ pre {
   font-size: 0.92rem;
   line-height: 1;
   transform: rotate(-90deg);
-  transition: transform 220ms ease;
+  transition: transform var(--sds-disclose) ease;
 }
 
 .contract-scroll-open .contract-scroll-toggle-icon {
@@ -1277,8 +1216,8 @@ pre {
   display: grid;
   grid-template-rows: 0fr;
   transition:
-    grid-template-rows 280ms ease,
-    opacity 220ms ease;
+    grid-template-rows var(--sds-depth) ease,
+    opacity var(--sds-disclose) ease;
   opacity: 0.75;
 }
 
@@ -1292,7 +1231,7 @@ pre {
 }
 
 .contract-scroll-open .contract-sheet {
-  animation: contract-sheet-unroll 260ms ease;
+  animation: contract-sheet-unroll var(--sds-depth) ease;
 }
 
 .contract-sheet > p {
@@ -1312,7 +1251,7 @@ pre {
   border-radius: 999px;
   background: linear-gradient(180deg, rgba(28, 46, 86, 0.46), rgba(18, 34, 64, 0.62));
   color: #d6ecff;
-  font-family: "IBM Plex Mono", "SFMono-Regular", ui-monospace, monospace;
+  font-family: var(--sds-mono);
   font-size: 0.88em;
   line-height: 1.35;
   cursor: help;
@@ -1427,7 +1366,7 @@ pre {
   resize: vertical;
   font-size: 0.92rem;
   line-height: 1.56;
-  font-family: "IBM Plex Mono", "SFMono-Regular", ui-monospace, monospace;
+  font-family: var(--sds-mono);
 }
 
 @keyframes contract-sheet-unroll {
@@ -1803,7 +1742,7 @@ pre {
 
 .position-accordion-summary {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  grid-template-columns: auto minmax(max-content, 1fr) minmax(0, auto) auto auto;
   grid-template-areas:
     "title side phrase pnl chevron";
   align-items: center;
@@ -1825,7 +1764,7 @@ pre {
   justify-self: end;
   align-self: center;
   transform-origin: center;
-  transition: transform 140ms ease;
+  transition: transform var(--sds-feedback) ease;
 }
 
 .position-accordion-summary-disabled {
@@ -1851,12 +1790,16 @@ pre {
   letter-spacing: 0.01em;
 }
 
+.status-performance-title,
 .position-summary-title {
-  grid-area: title;
-  min-width: 0;
   font-size: 1.02rem;
   font-weight: 600;
   letter-spacing: 0.01em;
+}
+
+.position-summary-title {
+  grid-area: title;
+  min-width: 0;
   padding-left: 0.16rem;
 }
 
@@ -1908,7 +1851,7 @@ pre {
     linear-gradient(180deg, rgba(46, 17, 34, 0.9), rgba(30, 12, 23, 0.96)),
     radial-gradient(circle at top right, rgba(112, 30, 58, 0.12), transparent 44%);
   color: #f8dde8;
-  font-family: "IBM Plex Mono", "SFMono-Regular", ui-monospace, monospace;
+  font-family: var(--sds-mono);
   font-size: 0.83rem;
   line-height: 1.2;
   white-space: normal;
@@ -1935,7 +1878,7 @@ pre {
   border: 1px solid;
   border-radius: 999px;
   padding: 0.14rem 0.5rem;
-  font-family: "IBM Plex Mono", "SFMono-Regular", ui-monospace, monospace;
+  font-family: var(--sds-mono);
   font-size: 0.79rem;
   font-weight: 600;
   line-height: 1.2;
@@ -1989,7 +1932,7 @@ pre {
   border: 1px solid #4a5567;
   border-radius: 999px;
   padding: 0.18rem 0.62rem;
-  font-family: "IBM Plex Mono", "SFMono-Regular", ui-monospace, monospace;
+  font-family: var(--sds-mono);
   font-size: 0.84rem;
   line-height: 1.2;
   background: rgba(74, 85, 103, 0.22);
@@ -2045,7 +1988,7 @@ pre {
     linear-gradient(180deg, rgba(46, 17, 34, 0.9), rgba(30, 12, 23, 0.96)),
     radial-gradient(circle at top right, rgba(112, 30, 58, 0.12), transparent 44%);
   color: #f8dde8;
-  font-family: "IBM Plex Mono", "SFMono-Regular", ui-monospace, monospace;
+  font-family: var(--sds-mono);
   font-size: 0.9rem;
   line-height: 1.45;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.02);
@@ -2136,7 +2079,7 @@ pre {
   border: 1px solid #5b6678;
   border-radius: 999px;
   padding: 0.18rem 0.58rem;
-  font-family: "IBM Plex Mono", "SFMono-Regular", ui-monospace, monospace;
+  font-family: var(--sds-mono);
   font-size: 0.82rem;
   line-height: 1.2;
   white-space: nowrap;
@@ -2247,44 +2190,6 @@ pre {
   white-space: nowrap;
 }
 
-.trade-history-toolbar {
-  display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr) auto;
-  grid-template-areas: "later latest indicator earlier";
-  align-items: center;
-  gap: 0.72rem;
-  margin-top: 0.12rem;
-}
-
-.trade-history-page-indicator {
-  flex: 1 1 auto;
-  min-width: 0;
-  text-align: center;
-  color: #aab4c6;
-  font-size: 0.82rem;
-  line-height: 1.35;
-  grid-area: indicator;
-}
-
-.trade-history-nav-later {
-  grid-area: later;
-}
-
-.trade-history-nav-earlier {
-  grid-area: earlier;
-}
-
-.trade-history-latest-button {
-  grid-area: latest;
-  min-width: 6.6rem;
-  justify-content: center;
-}
-
-.trade-history-nav-button {
-  min-width: 7.8rem;
-  justify-content: center;
-}
-
 .treasury-page-shell {
   gap: 0.95rem;
 }
@@ -2354,7 +2259,7 @@ button.treasury-summary-card-flip {
   cursor: pointer;
   isolation: isolate;
   perspective: 900px;
-  transition: border-color 160ms ease, box-shadow 160ms ease;
+  transition: border-color var(--sds-feedback) ease, box-shadow var(--sds-feedback) ease;
 }
 
 button.treasury-summary-card-flip:hover,
@@ -2369,7 +2274,7 @@ button.treasury-summary-card-flip:focus-visible {
   min-height: 0;
   min-width: 0;
   transform-style: preserve-3d;
-  transition: transform 340ms cubic-bezier(0.2, 0.72, 0.2, 1);
+  transition: transform var(--sds-depth) var(--sds-ease);
 }
 
 .treasury-summary-card-flipped .treasury-summary-card-flip-inner {
@@ -2385,7 +2290,7 @@ button.treasury-summary-card-flip:focus-visible {
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   opacity: 1;
-  transition: opacity 120ms linear;
+  transition: opacity var(--sds-press) linear;
 }
 
 .treasury-summary-card-flip-front {
@@ -2621,7 +2526,7 @@ button.treasury-summary-card-reserve {
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: border-color 160ms ease, background 160ms ease, box-shadow 160ms ease;
+  transition: border-color var(--sds-feedback) ease, background var(--sds-feedback) ease, box-shadow var(--sds-feedback) ease;
 }
 
 button.treasury-summary-card-reserve:hover,
@@ -2692,7 +2597,7 @@ button.treasury-summary-card-swings {
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: border-color 160ms ease, background 160ms ease, box-shadow 160ms ease;
+  transition: border-color var(--sds-feedback) ease, background var(--sds-feedback) ease, box-shadow var(--sds-feedback) ease;
 }
 
 button.treasury-summary-card-swings:hover,
@@ -2781,7 +2686,7 @@ button.treasury-summary-card-swings:focus-visible,
   border-right: 1px solid #8fa0b8;
   border-bottom: 1px solid #8fa0b8;
   transform: rotate(45deg);
-  transition: transform 160ms ease;
+  transition: transform var(--sds-disclose) ease;
 }
 
 .treasury-summary-card-swings-expanded .treasury-summary-card-chevron {
@@ -3082,7 +2987,7 @@ button.treasury-summary-card-swings:focus-visible,
 
 .treasury-timeline-card { container-type:inline-size; scroll-margin-top:calc(var(--jump, 0px) + 6px); }
 .asset-reading { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 14px; color:#aebdd1; font-size:12px; }
-.asset-reading strong { color:#edca86; font-size:19px; overflow-wrap:anywhere; }
+.asset-reading strong { color:var(--sds-selection); font-size:19px; overflow-wrap:anywhere; }
 .treasury-timeline-card .treasury-insight-head { align-items:center; margin-bottom:6px; }
 .treasury-timeline-card small,.trend-dates,.trend-reading,.trend p { color:#99aabe; font-size:12px; }
 .treasury-timeline-grid { display:grid; gap:16px; grid-template-columns:minmax(0,1fr); }
@@ -3112,7 +3017,7 @@ button.treasury-summary-card-swings:focus-visible,
 .trend-plot svg :is(line,polyline) { vector-effect:non-scaling-stroke; }
 .trend-plot i { position:absolute; top:0; bottom:0; width:1px; background:#c3d3ec4d; }
 .trend-plot b {
-  position:absolute; width:9px; height:9px; border:2px solid #101722; border-radius:50%;
+  position:absolute; width:9px; height:9px; border:2px solid var(--sds-paper); border-radius:50%;
   background:currentColor; transform:translate(-50%,-50%);
 }
 .trend footer { color:#ccd8e7; font-size:12px; }
@@ -3129,6 +3034,9 @@ button.treasury-summary-card-swings:focus-visible,
   .trend footer,.trend-reading { font-size:11px; }
 }
 @media (prefers-reduced-motion: reduce) {
+  .instruction-overlay-seal::after { animation: none; }
+  .instruction-toast-timer-bar { display: none; }
+  button:active:not(:disabled) { transform: none; }
   .treasury-summary-card-flip-inner {
     transition: none;
   }
@@ -3469,7 +3377,7 @@ button.treasury-summary-card-swings:focus-visible,
   border-right: 1px solid #8fa0b8;
   border-bottom: 1px solid #8fa0b8;
   transform: rotate(45deg) translateY(-0.12rem);
-  transition: transform 160ms ease;
+  transition: transform var(--sds-disclose) ease;
 }
 
 .treasury-holding-toggle[aria-expanded="true"] .treasury-holding-chevron {
@@ -3598,14 +3506,75 @@ button.treasury-summary-card-swings:focus-visible,
   .asset-intel summary > time + .treasury-asset-panel-chevron { margin-left: auto; }
 }
 
-.daily-sizing, .fill-record[open] > :not(summary), .treasury-asset-gain-breakdown {
+.fill-record[open] > :not(summary), .treasury-asset-gain-breakdown {
   padding: .5rem .75rem;
 }
-.daily-sizing p { margin: 0 0 .4rem; color: var(--muted); }
-.daily-sizing table { width: 100%; border-collapse: collapse; font: inherit; }
-.daily-sizing :is(th,td) { text-align: right; padding: .22rem 0 .22rem .4rem; }
-.daily-sizing th:first-child { text-align: left; padding-left: 0; }
-.daily-sizing tbody tr { border-top: 1px solid var(--border); }
+/* One baseline for the Office figures, sized to the pane rather than the viewport. */
+.office-status { container: office-status / inline-size; }
+.status-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding-block: 12px;
+  border-bottom: 1px solid var(--sds-divider);
+  font-variant-numeric: tabular-nums;
+}
+.status-chip {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  align-content: start;
+  justify-items: center;
+  gap: 6px;
+  padding-inline: 8px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.status-chip + .status-chip { border-inline-start: 1px solid var(--sds-divider); }
+.status-chip-label { color: var(--sds-muted); font: 500 13px/1.3 var(--sds-mono); }
+.status-strip .status-chip > :last-child {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  max-width: 100%;
+  gap: 6px;
+  font: 700 clamp(15px, 2.5cqw, 23px)/1.3 var(--sds-mono);
+  letter-spacing: -.025em;
+}
+.status-strip .metric-value { white-space: nowrap; }
+.status-strip .status-chip > strong { color: var(--sds-text); }
+.status-strip svg { flex: none; width: 1.05em; height: 1.05em; color: var(--sds-muted); }
+.trade-state svg {
+  color: var(--sds-selection);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+@container office-status (width < 530px) {
+  .status-strip { grid-template-columns: repeat(2, minmax(0,1fr)); row-gap: 12px; }
+  .status-strip .market-outlook {
+    grid-column: 1 / -1;
+    border-inline-start: 0;
+    border-top: 1px solid var(--sds-divider);
+    padding-top: 10px;
+    grid-template-columns: auto auto;
+    justify-content: center;
+    align-items: center;
+    gap: 12px;
+  }
+  .status-strip .status-chip > :last-child { font-size: clamp(13px, 4.3cqw, 18px); }
+  .status-strip .status-chip > .metric-value { font-size: clamp(18px, 5.4cqw, 23px); }
+}
+@container office-status (width < 315px) {
+  .status-chip { padding-inline: 2px; }
+  .status-chip-label { font-size: 11px; }
+  .status-strip .status-chip > :last-child { gap: 4px; }
+}
+.market-outlook [data-trend="up"] { color: var(--sds-success); }
+.market-outlook [data-trend="down"] { color: var(--sds-loss-on-tint); }
+
 .fill-record .intel-verdict { overflow-wrap: anywhere; }
 
 .treasury-asset-gain-breakdown {
@@ -3779,7 +3748,7 @@ button.treasury-summary-card-swings:focus-visible,
   border-right: 1px solid #8fa0b8;
   border-bottom: 1px solid #8fa0b8;
   transform: rotate(45deg) translateY(-0.1rem);
-  transition: transform 160ms ease;
+  transition: transform var(--sds-disclose) ease;
 }
 
 .treasury-asset-panel-toggle[aria-expanded="true"] .treasury-asset-panel-chevron {
@@ -4751,10 +4720,6 @@ button.treasury-summary-card-swings:focus-visible,
   white-space: nowrap;
 }
 
-.treasury-ledger-toolbar {
-  margin-top: 0.72rem;
-}
-
 .treasury-swing-row {
   overflow: hidden;
   border: 1px solid rgba(91, 126, 168, 0.42);
@@ -5174,7 +5139,7 @@ button.treasury-summary-card-swings:focus-visible,
   margin: -0.04rem 0 0;
   font-size: 0.76rem;
   line-height: 1.3;
-  font-family: "IBM Plex Mono", "SFMono-Regular", ui-monospace, monospace;
+  font-family: var(--sds-mono);
 }
 
 .trade-edit-preview-tight {
@@ -5287,7 +5252,7 @@ button.treasury-summary-card-swings:focus-visible,
   border: 1px solid #7a4a2b;
   border-radius: 10px;
   background: linear-gradient(180deg, rgba(59, 34, 18, 0.78), rgba(39, 25, 13, 0.84));
-  font-family: "IBM Plex Mono", "SFMono-Regular", ui-monospace, monospace;
+  font-family: var(--sds-mono);
 }
 
 .badge {
@@ -5539,35 +5504,6 @@ body.logs-page-active .logs-page-panel .log-box {
     inset 0 0 0 1px rgba(118, 128, 146, 0.14);
 }
 
-.logs-history-toolbar {
-  display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 0.72rem;
-}
-
-.logs-history-indicator {
-  justify-self: center;
-  color: #9aa7b9;
-  font-size: 0.78rem;
-}
-
-.logs-history-center-spacer {
-  min-height: 1px;
-}
-
-.logs-history-nav-button-later {
-  justify-self: start;
-}
-
-.logs-history-nav-button-earlier {
-  justify-self: end;
-}
-
-.logs-history-nav-button-latest {
-  justify-self: center;
-}
-
 .chart-surface {
   width: 100%;
   border: 1px solid var(--border);
@@ -5661,12 +5597,12 @@ body:has(.daily-report[open]) { overflow:hidden; }
 .daily-report h2 { font-size:18px; }
 .daily-report button {
   font:inherit; border:0; background:none; min-width:40px; min-height:40px;
-  color:#edca86; font-size:23px; cursor:pointer; border-radius:8px;
+  color:var(--sds-selection); font-size:23px; cursor:pointer; border-radius:var(--sds-radius-control);
 }
 .daily-report button:disabled { color:#54647b; cursor:default; }
 .daily-report button:hover:not(:disabled) { background:#242e3b; }
 .daily-report [role=alert] button { font-size:14px; }
-.daily-dates { background:#161f2b; border-radius:9px; color:#edca86; }
+.daily-dates { background:#161f2b; border-radius:9px; color:var(--sds-selection); }
 .daily-report section { border-top:1px solid #293548; padding-top:11px; display:grid; gap:6px; }
 .daily-report h3 { font-size:15px; }
 .daily-report h3 strong { font-size:18px; }
@@ -5711,7 +5647,7 @@ body:has(.daily-report[open]) { overflow:hidden; }
   min-width: 2.5rem;
   background: rgba(15, 19, 28, 0.84);
   color: var(--muted);
-  font-family: "IBM Plex Mono", "SFMono-Regular", ui-monospace, monospace;
+  font-family: var(--sds-mono);
   font-size: 0.84rem;
   line-height: 1.2;
   white-space: nowrap;
@@ -6354,24 +6290,6 @@ main.login-shell {
     margin: 0;
   }
 
-  .status-chip {
-    white-space: normal;
-    align-items: flex-start;
-  }
-
-  .status-chip-value {
-    width: auto;
-    max-width: 100%;
-    justify-content: flex-start;
-    flex-wrap: nowrap;
-  }
-
-  .status-chip .badge {
-    max-width: 100%;
-    white-space: normal;
-    text-align: left;
-  }
-
   .status-helper {
     display: grid;
     gap: 0.12rem;
@@ -6409,61 +6327,6 @@ main.login-shell {
   .logs-page-panel .log-box {
     height: auto;
     max-height: 340px;
-  }
-
-  .logs-history-toolbar {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-areas:
-      "indicator indicator"
-      "later earlier"
-      "latest latest";
-    align-items: stretch;
-  }
-
-  .logs-history-nav-button {
-    width: 100%;
-    min-width: 0;
-  }
-
-  .logs-history-nav-button-later {
-    grid-area: later;
-  }
-
-  .logs-history-nav-button-earlier {
-    grid-area: earlier;
-  }
-
-  .logs-history-nav-button-latest {
-    grid-area: latest;
-    justify-self: center;
-    width: min(100%, 12rem);
-  }
-
-  .logs-history-indicator {
-    grid-area: indicator;
-  }
-
-  .logs-history-center-spacer {
-    display: none;
-  }
-
-  .trade-history-toolbar {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-areas:
-      "indicator indicator"
-      "later earlier"
-      "latest latest";
-    gap: 0.5rem;
-  }
-
-  .trade-history-nav-button {
-    width: 100%;
-    min-width: 0;
-  }
-
-  .trade-history-latest-button {
-    justify-self: center;
-    width: min(100%, 12rem);
   }
 
   .log-line {
@@ -7078,17 +6941,6 @@ main.login-shell {
     align-items: center;
   }
 
-  .office-runtime-toolbar {
-    margin-left: 0;
-    justify-content: stretch;
-    justify-self: stretch;
-    width: 100%;
-  }
-
-  .office-runtime-toolbar > .dialog-user-btn {
-    width: 100%;
-  }
-
   .trade-history-summary {
     padding: 0.78rem 0.9rem;
   }
@@ -7109,10 +6961,6 @@ main.login-shell {
     font-size: 0.78rem;
     line-height: 1.2;
     white-space: nowrap;
-  }
-
-  .trade-history-page-indicator {
-    text-align: center;
   }
 
   .trade-history-primary-grid {
@@ -7255,29 +7103,6 @@ main.login-shell {
   }
 }
 
-@media (max-height: 520px) and (orientation: landscape) {
-  .status-chip {
-    white-space: normal;
-    align-items: flex-start;
-  }
-
-  .status-chip-value {
-    max-width: calc(100% - 4.7rem);
-    justify-content: flex-start;
-  }
-
-  .status-chip:first-child .status-chip-value > .badge {
-    max-width: 12.8rem;
-    white-space: normal;
-    text-align: left;
-    line-height: 1.12;
-  }
-
-  .status-chip:first-child .status-chip-value > .badge,
-  .status-chip:first-child .status-chip-value > .position-upnl-badge {
-    min-height: 2.48rem;
-  }
-}
 
 /* Keep document scrolling available for native mobile pull-to-refresh. */
 @media (max-width: 960px) {

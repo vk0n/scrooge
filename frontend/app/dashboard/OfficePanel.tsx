@@ -1,18 +1,24 @@
 "use client";
 
+import { Pagination } from "../../components/ui/Pagination";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
+import { MarketIntelligence } from "../../components/MarketIntelligence";
+import { officeGreeting, TradeState } from "./OfficeStatus";
 import Link from "next/link";
 import { TradeProgress } from "./TradeProgress";
 import { computeTradeProgress } from "../../lib/trade-progress";
 import { sendInstruction, type CommandStatus, type ControlAction, type ControlEndpoint } from "../../lib/futures-instructions";
 import { usePanelActive } from "../../components/WorkspaceShell";
-import { PanelMessage, useDesk } from "../../components/Desk";
+import { PanelMessage, useDesk, usePriceIssue } from "../../components/Desk";
+import { financialText } from "../../lib/financial-display";
 import { formatDecimal } from "../../lib/decimal-format";
 import { useConfirmation, type Decision } from "../../components/Confirmation";
 import { fetchApi } from "../../lib/api";
 import { subscribeStatus } from "../../lib/status-stream";
 import { Parchment } from "../../components/Parchment";
+import { PanelFeedback, PanelTools } from "../../components/PanelTools";
+import { CloseTradeAction, IconButton, PerformanceSummary } from "../../components/ui";
 import { buildContractParagraphs, type EditableConfig } from "../../lib/contract";
 import { formatDateTimeEu, parseTimestampMs } from "../../lib/datetime";
 
@@ -61,26 +67,6 @@ function directionName(vote: number) {
 }
 function directions(votes: number[] | null) {
   return votes?.map((v,i) => `${directionLabels[i]}: ${directionName(v)}`).join(" · ") ?? "Daily data unavailable";
-}
-
-function MarketIntelligence({market:m}:{market:DailyMarket}) {
-  return <details className="asset-intel">
-    <summary><strong>Market Intelligence</strong>
-      <span className="intel-verdict">{m.long.automatic_pct ? `Long ${m.long.manual_pct}% · Short ${m.short.manual_pct}%` :
-        `${m.long.label} · Automatic entries paused · Manual ${m.long.manual_pct}%`}</span>
-      <span className="treasury-asset-panel-chevron" aria-hidden="true" /></summary>
-    <div className="daily-sizing">
-      <p>BTCUSDT Spot · {m.directions ? `${new Date(m.day*86400000).toISOString().slice(0,10)} UTC · ${directions(m.directions)}` : "Waiting for a daily close"}</p>
-      <table aria-label="Share of base position size">
-        <thead><tr><th>Base stake</th><th>Automatic</th><th>Manual</th></tr></thead>
-        <tbody>{(["long","short"] as const).map(side => <tr key={side}>
-          <th scope="row">{side.toUpperCase()}</th>
-          <td>{m[side].label} · {m[side].automatic_pct ? `${m[side].automatic_pct}%`:"Paused"}</td>
-          <td>{m[side].manual_label} · {m[side].manual_pct}%</td>
-        </tr>)}</tbody>
-      </table>
-    </div>
-  </details>;
 }
 
 type OpenTradeInfo = {
@@ -183,7 +169,7 @@ type PerformanceWindowKey = "30d" | "90d" | "180d" | "365d" | "all";
 const POLL_MS = 60000;
 const COMMAND_POLL_MS = 2000;
 const INSTRUCTION_TOAST_AUTO_DISMISS_MS = 3000;
-const TRADE_HISTORY_PAGE_SIZE = 3;
+const TRADE_HISTORY_PAGE_SIZE = 5;
 const PERFORMANCE_WINDOWS: Array<{
   key: PerformanceWindowKey;
   label: string;
@@ -222,45 +208,6 @@ function displayValue(value: unknown): string {
     return value ? "true" : "false";
   }
   return String(value);
-}
-
-function statusBadgeClass(status: UiStatus | null): string {
-  if (!status) {
-    return "badge badge-muted";
-  }
-  if (status.code === "managing_open_trade") {
-    return "badge badge-good";
-  }
-  if (status.code === "looking_for_buy_opportunity" || status.code === "looking_for_sell_opportunity") {
-    return "badge badge-warn";
-  }
-  if (status.code === "resting") {
-    return "badge badge-bad";
-  }
-  return "badge badge-muted";
-}
-
-function statusIntentBadgeClass(status: UiStatus | null): string | null {
-  if (status?.code === "looking_for_buy_opportunity") {
-    return "badge badge-good";
-  }
-  if (status?.code === "looking_for_sell_opportunity") {
-    return "badge badge-bad";
-  }
-  if (status?.code === "resting") {
-    return "badge badge-muted";
-  }
-  return null;
-}
-
-function statusIntentBadgeText(status: UiStatus | null): string | null {
-  if (status?.code === "looking_for_buy_opportunity" || status?.code === "looking_for_sell_opportunity") {
-    return "🔎";
-  }
-  if (status?.code === "resting") {
-    return "😴";
-  }
-  return null;
 }
 
 function normalizePositionSide(side: unknown): PositionSide | null {
@@ -336,24 +283,8 @@ function unrealizedPnlClass(value: number | null): string {
   return "metric-value floating-pnl-value value-neutral";
 }
 
-function formatUnrealizedPnlUsd(value: number | null): string {
-  if (value === null) {
-    return "N/A";
-  }
-  if (!Number.isFinite(value)) {
-    return "N/A";
-  }
-  const absolute = formatNumberValue(Math.abs(value), {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2
-  });
-  if (value > 0) {
-    return `+$${absolute}`;
-  }
-  if (value < 0) {
-    return `-$${absolute}`;
-  }
-  return "$0.00";
+function formatSignedUsd(value: number | null | undefined): string {
+  return financialText(value, "USD", true);
 }
 
 function formatUsd(value: number | null): string {
@@ -392,28 +323,6 @@ function formatLeverage(value: number | null | undefined): string {
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
-}
-
-function clampPercent(value: number): number {
-  return Math.max(0, Math.min(100, value));
-}
-
-function successRateColor(value: number | null): string {
-  if (value === null || !Number.isFinite(value)) {
-    return "#c6cfdd";
-  }
-
-  const clamped = clampPercent(value);
-  if (clamped <= 20) {
-    return "#f6465d";
-  }
-  if (clamped >= 80) {
-    return "#0ecb81";
-  }
-
-  const normalized = (clamped - 20) / 60;
-  const hue = normalized * 120;
-  return `hsl(${hue.toFixed(1)} 86% 60%)`;
 }
 
 function resolveBaseAsset(symbol: string | null | undefined): string | null {
@@ -515,40 +424,6 @@ function tradeHistoryPnlPillClass(netPnl: number | null): string {
     return "trade-history-pnl trade-history-pnl-negative";
   }
   return "trade-history-pnl trade-history-pnl-neutral";
-}
-
-function formatSignedUsd(value: number | null | undefined): string {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    return "N/A";
-  }
-  const absolute = formatNumberValue(Math.abs(value), {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2
-  });
-  if (value > 0) {
-    return `+$${absolute}`;
-  }
-  if (value < 0) {
-    return `-$${absolute}`;
-  }
-  return "$0.00";
-}
-
-function formatSignedUsdCompact(value: number | null | undefined): string {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    return "N/A";
-  }
-  const absolute = formatNumberValue(Math.abs(value), {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2
-  });
-  if (value > 0) {
-    return `+$${absolute}`;
-  }
-  if (value < 0) {
-    return `-$${absolute}`;
-  }
-  return "$0.00";
 }
 
 function formatExitReason(value: string | null | undefined): string {
@@ -730,19 +605,6 @@ function computeTargetPnlPreview(
   return { pnlUsd, tone };
 }
 
-function closePositionButtonClass(unrealizedPnl: number | null): string {
-  if (unrealizedPnl === null) {
-    return "button-neutral";
-  }
-  if (unrealizedPnl > 0) {
-    return "button-success";
-  }
-  if (unrealizedPnl < 0) {
-    return "button-danger";
-  }
-  return "button-neutral";
-}
-
 function describeExtremeRsiExit(side: PositionSide | null, config: EditableConfig | null): string {
   const params = config?.params;
   if (side === "long") {
@@ -852,17 +714,6 @@ function instructionOverlaySummary(action: ControlActionLike | null): string {
   }
 }
 
-function officeGreeting(data: StatusPayload): string {
-  if (data.warnings.length) return "I've flagged a problem in the Office.";
-  const position = data.open_trade_info;
-  const symbol = data.symbol || "the market";
-  if (data.trading_enabled === false) {
-    return position ? `I've paused new trades. Your ${symbol} ${position.side} is still on my books.` : "I've paused new trades.";
-  }
-  if (position) return `I have a ${position.side} on ${symbol}.`;
-  return data.bot_status ? `I'm watching ${symbol} for an opportunity.` : "Here's my latest report.";
-}
-
 function pollHistory(load: (signal: AbortSignal, silent: boolean) => Promise<void>) {
   const controller = new AbortController();
   let timer: number | undefined;
@@ -886,7 +737,6 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [wsConnected, setWsConnected] = useState<boolean>(false);
-  const [wsFallbackActive, setWsFallbackActive] = useState<boolean>(false);
   const [busyAction, setBusyAction] = useState<ControlEndpoint | null>(null);
   const [controlError, setControlError] = useState<string | null>(null);
   const [receipts, setReceipts] = useState<CommandStatus[]>([]);
@@ -1015,13 +865,16 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
               ? previous.map(r => r.command_id === result.command_id ? result : r)
               : [...previous, result]);
           } else if (result.status === "completed") {
+            if (result.action === "start") {
+              setReceipts(previous => previous.filter(r => r.action !== "stop" || r.status !== "completed"));
+            }
             setCommandStatus(result);
           }
         }
       });
     } finally {
+      await loadStatus(true);
       setBusyAction(null);
-      void loadStatus(true);
     }
   }
 
@@ -1080,6 +933,16 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
     });
   }
 
+  function openFloor() {
+    return runControlAction("start", {
+      decision: {
+        title: "Open for Business", action: "Resume Trades",
+        message: `I'll resume Futures trading on ${data?.symbol ?? "the configured pair"}.`,
+        expiresAt: Date.now() + 60000
+      }
+    });
+  }
+
   async function runCloseFloorFlow(): Promise<void> {
     await runControlAction("stop", {
       closeFloor: hasOpenPosition,
@@ -1088,23 +951,22 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
         message: hasOpenPosition
           ? "I'll place the closing order on Binance, then pause new Futures trades. The position can stay open while I wait for the fill."
           : "I'll pause new Futures trades.",
-        details: positionDetails, danger: hasOpenPosition
+        estimateNote: hasOpenPosition ? "The market price and PnL are estimates until the order fills." : undefined,
+        details: positionDetails, danger: hasOpenPosition, expiresAt: Date.now() + 60000
       }
     });
   }
 
   useEffect(() => {
-    if (!active) return;
     return subscribeStatus<StatusPayload>(online => {
       setWsConnected(online);
-      setWsFallbackActive(!online);
     }, status => {
       statusRequest.current?.abort();
       setData(status);
       setError(null);
       setLoading(false);
     });
-  }, [active]);
+  }, []);
 
   useEffect(() => {
     if (!active) return;
@@ -1117,13 +979,12 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
   }, [active, performanceWindow]);
 
   useEffect(() => {
-    if (!active) return;
     void loadStatus(false);
     return () => statusRequest.current?.abort();
-  }, [active]);
+  }, []);
 
   useEffect(() => {
-    if (!active || wsConnected) return;
+    if (wsConnected) return;
     const intervalId = window.setInterval(() => {
       void loadStatus(true);
     }, POLL_MS);
@@ -1131,7 +992,7 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
     return () => {
       window.clearInterval(intervalId);
     };
-  }, [active, wsConnected]);
+  }, [wsConnected]);
 
   useEffect(() => {
     if (!commandStatus?.command_id) {
@@ -1177,17 +1038,23 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
   const openTime = formatDateTimeEuTimeFirst(openTradeInfo?.entry_time ?? null);
   const entryMarket = openTradeInfo?.entry_market;
   const hasOpenPosition = openTradeInfo !== null;
+  const priceIssue = usePriceIssue(data?.last_price_updated_at, hasOpenPosition || !!data?.trading_enabled);
+  const priceError = !isFiniteNumber(lastPrice) || lastPrice <= 0
+    ? "Price unavailable" : priceIssue === "unverified" ? "Price timestamp unavailable" : null;
   const openTradeSide = openTradeInfo?.side ?? null;
   const tradingEnabled = data?.trading_enabled ?? true;
   const { ask, dialog } = useConfirmation(JSON.stringify([
-    data?.symbol, tradingEnabled, openTradeInfo?.entry_time, openTradeSide, positionSize, entryPrice, sl, tp, breakEvenPrice
+    data?.symbol, tradingEnabled, guard?.position_id, guard?.pending, guard?.issue, error,
+    openTradeInfo?.entry_time, openTradeSide, positionSize, entryPrice, sl, tp, breakEvenPrice
   ]));
   const positionDetails: [string, string][] = openTradeInfo ? [
     ["Position", `${data?.symbol ?? ""} ${openTradeInfo.side.toUpperCase()}`],
     ["Size", String(openTradeInfo.size)], ["Entry", formatPrice(openTradeInfo.entry)],
-    ["Last price",formatPrice(lastPrice)],["Floating PnL",formatUnrealizedPnlUsd(unrealizedPnl)]
+    ["Last known price",formatPrice(lastPrice)],["Floating PnL",formatSignedUsd(unrealizedPnl)]
   ] : [];
-  const botStatus = data?.bot_status ?? null;
+  if (openTradeInfo && (priceError || priceIssue === "stale")) {
+    positionDetails.push(["Quote", priceError ?? "Over 3 minutes old. PnL may have changed."]);
+  }
   const tradeStatus = data?.trade_status ?? null;
   const selectedPerformanceWindow =
     PERFORMANCE_WINDOWS.find((windowOption) => windowOption.key === performanceWindow) ?? PERFORMANCE_WINDOWS[0];
@@ -1199,15 +1066,13 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
       : 0;
   const performanceNetPnl = performanceSummary?.net_pnl_total ?? null;
   const performanceWinRate = performanceSummary?.win_rate_pct ?? null;
-  const performanceClosedTrades = performanceSummary?.total_trades ?? 0;
+  const performanceClosedTrades = performanceSummary?.total_trades;
   const positionSummaryText = guard?.pending ? `${guard.pending} pending`
     : guard?.issue ? "Reconciliation required" : tradeStatus?.label;
   const positionUpnlBadgeText = positionSummaryBadgeText(hasOpenPosition, roiPercent);
   const showPositionUpnlBadge = positionUpnlBadgeText !== null;
   const positionUpnlBadgeClass = positionSummaryBadgeClass(hasOpenPosition, roiPercent);
   const tradeSummaryDirectionSide = hasOpenPosition ? normalizePositionSide(openTradeSide) : null;
-  const statusIntentText = statusIntentBadgeText(botStatus);
-  const statusIntentClass = statusIntentBadgeClass(botStatus);
   const tailGuardArmed = Boolean(openTradeInfo?.trail_active || data?.trailing_state?.trail_active);
   const trailGuardPrice = openTradeInfo?.trail_price ?? data?.trailing_state?.trail_price ?? null;
   const trailPeakPrice =
@@ -1254,19 +1119,11 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
     commandStatus !== null &&
     pinnedInstructionId === commandStatus.command_id;
 
-  const desktop = Boolean(desk);
   useEffect(() => {
     setManage(false);
-    if (desktop && hasOpenPosition) setPositionExpanded(true);
-  }, [desktop, hasOpenPosition, openTradeInfo?.entry_time]);
-
-  useEffect(() => {
-    if (!hasOpenPosition) {
-      setPositionExpanded(false);
-      return;
-    }
-    setShowTradeSuggestions(false);
-  }, [hasOpenPosition]);
+    setPositionExpanded(false);
+    if (hasOpenPosition) setShowTradeSuggestions(false);
+  }, [hasOpenPosition, openTradeInfo?.entry_time]);
 
   const tradeActions = (
     <div className="position-controls-actions">
@@ -1276,25 +1133,23 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
           ? (manage ? "Hide Details" : "Trade Details")
           : (manage ? "Hide Controls" : "Manage Trade")}
       </button>}
-      <button
-        type="button"
-        className={`position-close-btn dialog-user-btn ${desk?"button-danger":closePositionButtonClass(unrealizedPnl)}`}
-        onClick={() => void runControlAction("close-position", {
+      <CloseTradeAction pnl={unrealizedPnl}
+        onReview={() => void runControlAction("close-position", {
           decision: {
             title: "Close This Trade", action: "Close Trade", danger: true,
             message: "I'll place a market order to close this position. I'll record the exit once Binance confirms the fill.",
+            estimateNote: "The market price and PnL are estimates until the order fills.",
             details: [...positionDetails,["New entries",tradingEnabled?"Remain enabled":"Remain paused"]]
           }
         })}
         disabled={busyAction !== null || !hasOpenPosition}
-      >
-        Close<span className="wide-word"> This</span> Trade
-      </button>
+      />
     </div>
   );
 
   return (
     <section className="panel page-shell office-panel">
+      <PanelFeedback>
       {showInstructionOverlay ? (
         <div className="instruction-overlay" role="status" aria-live="polite" aria-label="Instruction in motion">
           <div className="instruction-overlay-card">
@@ -1372,6 +1227,45 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
           </div>
         );
       })}
+      </PanelFeedback>
+      <Parchment<EditableConfig> scope="office" disabled={busyAction !== null}>
+        {config => (
+          <>
+            {buildContractParagraphs(config).map((paragraph, paragraphIndex) => (
+              <p key={`contract-paragraph-${paragraphIndex}`}>
+                {paragraph.map((segment, segmentIndex) =>
+                  segment.kind === "value" ? (
+                    <span
+                      key={`contract-segment-${paragraphIndex}-${segmentIndex}`}
+                      className="contract-value"
+                      title={segment.path}
+                    >
+                      {segment.display}
+                    </span>
+                  ) : segment.kind === "term" ? (
+                    <span key={`contract-segment-${paragraphIndex}-${segmentIndex}`} className="contract-term">
+                      {segment.text}
+                    </span>
+                  ) : (
+                    <span key={`contract-segment-${paragraphIndex}-${segmentIndex}`}>{segment.text}</span>
+                  )
+                )}
+              </p>
+            ))}
+          </>
+        )}
+      </Parchment>
+      <PanelTools area="office">
+        <IconButton label={tradingEnabled ? "Close the Floor" : "Open for Business"}
+          className={tradingEnabled ? "floor-action" : "reopen-action"} aria-haspopup="dialog"
+          disabled={typeof data?.trading_enabled !== "boolean" || !!error || busyAction !== null ||
+            (!tradingEnabled && (!!guard?.issue || !!guard?.pending))}
+          onClick={() => void (tradingEnabled ? runCloseFloorFlow() : openFloor())}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+            <path d={tradingEnabled ? "M3 21h18M5 21V5l10-2v18M15 5h4v16M11.5 12h.5" : "M3 21h18M5 21V4h14v17M12 9v6M9 12h6"} />
+          </svg>
+        </IconButton>
+      </PanelTools>
       {dialog}
       {controlError ? <p className="dialog-scrooge dialog-scrooge-error">{controlError}</p> : null}
       {loading && !data ? <PanelMessage>Let me check my books.</PanelMessage> : null}
@@ -1379,39 +1273,31 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
       {data ? (
         <>
           {!error && <PanelMessage>
-            {guardNotice ? "I've blocked new entries while I check the position with Binance." : desk && !data.warnings.length && tradingEnabled && openTradeInfo
-              ? `I'm managing a ${openTradeInfo.side.toUpperCase()} on ${data.symbol}.${tailGuardArmed?" The Tail Guard is armed.":""}`
+            {guardNotice ? "I've blocked new entries while I check the position with Binance."
               : officeGreeting(data)}
-            {!error && wsFallbackActive ? ` I check for updates every ${POLL_MS / 1000} seconds.` : null}
             {desk && data.warnings.length>0 && <> <a href="#office-flags">Review Red Flags →</a></>}
           </PanelMessage>}
           <div className="section-block">
-            <div className="status-strip">
-              {desk && hasOpenPosition && <div className="status-chip desk-pnl">
-                <span className="status-chip-label">Floating PnL</span>
-                <span className={unrealizedPnlClass(unrealizedPnl)}>{formatUnrealizedPnlUsd(unrealizedPnl)}</span>
-              </div>}
-              <div className="status-chip">
-                <span className="status-chip-label">Status</span>
-                <span className="status-chip-value">
-                  <span className={statusBadgeClass(botStatus)}>
-                    {botStatus?.label ?? "N/A"}
+            <div className="office-status">
+              <div className="status-strip">
+                <div className="status-chip">
+                  <span className="status-chip-label">Vault</span>
+                  <span className="metric-value vault-value">
+                    {formatVaultAmount(data.balance)}
+                    {typeof data.balance === "number" && Number.isFinite(data.balance) ? (
+                      <span className="vault-dollar" aria-hidden="true">
+                        $
+                      </span>
+                    ) : null}
                   </span>
-                  {statusIntentText && statusIntentClass ? (
-                    <span className={statusIntentClass} aria-hidden="true">{statusIntentText}</span>
-                  ) : null}
-                </span>
-              </div>
-              <div className="status-chip">
-                <span className="status-chip-label">Vault</span>
-                <span className="metric-value vault-value">
-                  {formatVaultAmount(data.balance)}
-                  {typeof data.balance === "number" && Number.isFinite(data.balance) ? (
-                    <span className="vault-dollar" aria-hidden="true">
-                      $
-                    </span>
-                  ) : null}
-                </span>
+                </div>
+                <div className={`status-chip ${hasOpenPosition ? "desk-pnl" : "trade-state"}`}>
+                  <span className="status-chip-label">{hasOpenPosition ? "Floating PnL" : "Trade"}</span>
+                  {hasOpenPosition
+                    ? <span className={unrealizedPnlClass(unrealizedPnl)}>{formatSignedUsd(unrealizedPnl)}</span>
+                    : <TradeState data={data} />}
+                </div>
+                <MarketIntelligence votes={data.daily_market?.directions} />
               </div>
             </div>
             <p className="status-helper">
@@ -1426,9 +1312,12 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
                 •
               </span>
               <span className="status-helper-last-price">
-                Last<span className="wide-word"> Price</span>: <span className="status-helper-value">{formatPrice(lastPrice)}</span>
+                Last known price: <span className="status-helper-value">{formatPrice(lastPrice)}</span>
               </span>
             </p>
+            {priceError && !error && (hasOpenPosition || tradingEnabled) && (
+              <p className="form-error" role="alert">{priceError}</p>
+            )}
             {guardNotice && (
               <ul className="warning-list" role="status">
                 <li>
@@ -1445,7 +1334,6 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
                 {guard.stop_trigger != null && ` @ ${formatPrice(guard.stop_trigger)} (mark)`}
               </p>
             )}
-            {data.daily_market && <MarketIntelligence market={data.daily_market} />}
             {hasOpenPosition && <details
               className="position-accordion position-accordion-featured"
               open={positionExpanded}
@@ -1464,13 +1352,14 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
                 {showPositionUpnlBadge ? (
                   <span className={`position-summary-pnl ${positionUpnlBadgeClass}`}>{positionUpnlBadgeText}</span>
                 ) : null}
+                {!positionExpanded && tradeProgress && <TradeProgress compact progress={tradeProgress} formatPrice={formatPrice} />}
               </summary>
               <div className="position-accordion-body">
                 <div className="trade-facts">
                   <div className="trade-timing">
                     <span>Opened <time dateTime={openTradeInfo?.entry_time ?? undefined}>{openTime}</time></span>
                     {desk && <span>{formatTradeDuration(openTradeInfo?.entry_time,new Date().toISOString())}</span>}
-                    <a className="workspace-only" href="/chart">Market Map →</a>
+                    <Link href="/chart">Market Map →</Link>
                   </div>
                   {entryMarket && <>
                     <dl className="trade-facts-row">
@@ -1491,12 +1380,7 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
                     <div><dt>Position Size</dt><dd className="metric-value">{formatAssetAmount(positionSize, data?.symbol)}</dd></div>
                     <div><dt>Margin Used</dt><dd className="metric-value vault-value">{renderUsdMetricValue(marginUsed)}</dd></div>
                   </dl>
-                  {!desk && <div className="kv-item metric-card">
-                    <span className="kv-label">Floating PnL</span>
-                    <span className={unrealizedPnlClass(unrealizedPnl)}>{formatUnrealizedPnlUsd(unrealizedPnl)}</span>
-                  </div>}
                 </div>
-
                 {tradeProgress && <TradeProgress progress={tradeProgress} formatPrice={formatPrice} />}
 
                 {desk && <div className="desk-risk">
@@ -1561,7 +1445,7 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
                     ) : null}
                     {slDraftPreview ? (
                       <p className={`trade-edit-preview trade-edit-preview-tight floating-pnl-value value-${slDraftPreview.tone}`}>
-                        If hit: {formatUnrealizedPnlUsd(slDraftPreview.pnlUsd)}
+                        If hit: {formatSignedUsd(slDraftPreview.pnlUsd)}
                       </p>
                     ) : null}
                   </div>
@@ -1598,7 +1482,7 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
                         </p>
                         {extremeRsiPreview ? (
                           <p className={`trade-edit-preview floating-pnl-value value-${extremeRsiPreview.tone}`}>
-                            If hit: {formatUnrealizedPnlUsd(extremeRsiPreview.pnlUsd)}
+                            If hit: {formatSignedUsd(extremeRsiPreview.pnlUsd)}
                           </p>
                         ) : null}
                       </>
@@ -1628,7 +1512,7 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
                         </div>
                         {tpDraftPreview ? (
                           <p className={`trade-edit-preview floating-pnl-value value-${tpDraftPreview.tone}`}>
-                            If hit: {formatUnrealizedPnlUsd(tpDraftPreview.pnlUsd)}
+                            If hit: {formatSignedUsd(tpDraftPreview.pnlUsd)}
                           </p>
                         ) : null}
                       </>
@@ -1639,7 +1523,7 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
                 {!desk && tradeActions}
               </div>
             </details>}
-            <div className={hasOpenPosition ? undefined : "office-idle-actions"}>
+            {(!tradingEnabled || (!hasOpenPosition && !guardNotice)) && <div className={hasOpenPosition ? undefined : "office-idle-actions"}>
               {!hasOpenPosition && !guardNotice ? (
                 <div className="trade-suggest-toolbar">
                   <button
@@ -1673,40 +1557,23 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
                   ) : null}
                 </div>
               ) : null}
-              <div className="toolbar office-runtime-toolbar">
-                {!tradingEnabled ? (
+              {!tradingEnabled && <div className="toolbar office-runtime-toolbar">
                   <button
                     type="button"
                     className="dialog-user-btn"
-                    onClick={() =>
-                      void runControlAction("start", {
-                        decision: {
-                          title: "Open for Business", action: "Resume Trades",
-                          message: `I'll resume Futures trading on ${data.symbol ?? "the configured pair"}.`
-                        }
-                      })
-                    }
+                    onClick={() => void openFloor()}
                     disabled={busyAction !== null || !!guard?.issue || !!guard?.pending}
                   >
                     Open for Business
                   </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="dialog-user-btn"
-                    onClick={() => void runCloseFloorFlow()}
-                    disabled={busyAction !== null}
-                  >
-                    Close the Floor
-                  </button>
-                )}
-              </div>
-            </div>
+              </div>}
+            </div>}
           </div>
-          <div className="section-block">
+          <div className="section-block daily-second">
+            <h2 className="dialog-scrooge">Here’s how my Trades turned out.</h2>
             <div className="status-performance-strip" aria-live="polite">
               <div className="status-performance-head">
-                <span className="status-performance-title">Performance</span>
+                <h3 className="status-performance-title">Performance</h3>
                 <div className="status-performance-window-toggle" role="group" aria-label="Performance window">
                   {PERFORMANCE_WINDOWS.map((windowOption) => (
                     <button
@@ -1733,45 +1600,14 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
                 <p className="status-performance-note status-performance-note-error">{performanceSummaryError}</p>
               ) : performanceSummaryLoading && !performanceSummary ? (
                 <p className="status-performance-note">Reading the ledger for {selectedPerformanceWindow.proseLabel}...</p>
-              ) : performanceClosedTrades <= 0 ? (
+              ) : performanceClosedTrades == null ? (
+                <p className="status-performance-note">I couldn&apos;t confirm the result for this period.</p>
+              ) : performanceClosedTrades === 0 ? (
                 <p className="status-performance-note">
                   No closed trades recorded for {selectedPerformanceWindow.proseLabel}.
                 </p>
               ) : (
-                <div className="status-performance-metrics">
-                  <div className="status-performance-metric">
-                    <span className="status-performance-metric-label">Result</span>
-                    <span
-                      className={`status-performance-metric-value ${
-                        typeof performanceNetPnl === "number" && performanceNetPnl > 0
-                          ? "value-positive"
-                          : typeof performanceNetPnl === "number" && performanceNetPnl < 0
-                            ? "value-negative"
-                            : "value-neutral"
-                      }`}
-                    >
-                      {formatSignedUsdCompact(performanceNetPnl)}
-                    </span>
-                  </div>
-                  <div className="status-performance-metric">
-                    <span className="status-performance-metric-label">Closed Trades</span>
-                    <span className="status-performance-metric-value status-performance-metric-value-closed-trades">
-                      {formatNumberValue(performanceClosedTrades, {
-                        minimumFractionDigits: 0,
-                        maximumFractionDigits: 0
-                      })}
-                    </span>
-                  </div>
-                  <div className="status-performance-metric">
-                    <span className="status-performance-metric-label">Success Rate</span>
-                    <span
-                      className="status-performance-metric-value status-performance-metric-value-success-rate"
-                      style={{ color: successRateColor(performanceWinRate) }}
-                    >
-                      {formatUnsignedPercent(performanceWinRate)}
-                    </span>
-                  </div>
-                </div>
+                <PerformanceSummary result={performanceNetPnl} closed={performanceClosedTrades} successRate={performanceWinRate} />
               )}
             </div>
             {tradeHistoryLoading ? (
@@ -1840,7 +1676,7 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
                       </summary>
                       <div className="trade-history-body">
                         <p className="dialog-scrooge trade-history-trace-note">{buildTradeNarration(trade, tradeRoiPct)}</p>
-                        {desk && trade.exit_time && <a href={`/chart?at=${encodeURIComponent(trade.exit_time)}`}>View exit on Market Map →</a>}
+                        {desk && trade.exit_time && <Link prefetch={false} href={`/chart?at=${encodeURIComponent(trade.exit_time)}`}>View exit on Market Map →</Link>}
                         {trade.entry_market && <p className="trade-opened-meta">
                           Entry: {trade.entry_market.label} · {trade.entry_market.allocation_pct}%
                           {" · "}{directions(trade.entry_market.directions)}
@@ -1903,41 +1739,12 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
                     </details>
                   );
                 })}
-                {tradeHistoryPageCount > 1 ? (
-                  <div className="toolbar trade-history-toolbar">
-                    <button
-                      type="button"
-                      className="dialog-user-btn trade-history-nav-button trade-history-nav-later"
-                      onClick={() => setTradeHistoryPage((currentPage) => Math.max(0, currentPage - 1))}
-                      disabled={tradeHistoryPageIndex === 0}
-                    >
-                      Later
-                    </button>
-                    {tradeHistoryPageIndex > 0 ? (
-                      <button
-                        type="button"
-                        className="dialog-user-btn trade-history-latest-button"
-                        onClick={() => setTradeHistoryPage(0)}
-                      >
-                        Latest
-                      </button>
-                    ) : null}
-                    <span className="trade-history-page-indicator">
-                      Showing {tradeHistoryRangeStart}-{tradeHistoryRangeEnd} of {tradeHistoryTotal} for{" "}
-                      {selectedPerformanceWindow.proseLabel}
-                    </span>
-                    <button
-                      type="button"
-                      className="dialog-user-btn trade-history-nav-button trade-history-nav-earlier"
-                      onClick={() =>
-                        setTradeHistoryPage((currentPage) => Math.min(Math.max(0, tradeHistoryPageCount - 1), currentPage + 1))
-                      }
-                      disabled={tradeHistoryPageIndex >= tradeHistoryPageCount - 1}
-                    >
-                      Earlier
-                    </button>
-                  </div>
-                ) : null}
+                <Pagination label="Trade history pages"
+                  start={tradeHistoryRangeStart} end={tradeHistoryRangeEnd} total={tradeHistoryTotal}
+                  previous={tradeHistoryPageIndex > 0 ? () => setTradeHistoryPage(tradeHistoryPageIndex - 1) : undefined}
+                  first={() => setTradeHistoryPage(0)}
+                  next={tradeHistoryPageIndex + 1 < tradeHistoryPageCount ? () => setTradeHistoryPage(tradeHistoryPageIndex + 1) : undefined}
+                />
               </div>
             )}
           </div>
@@ -1955,41 +1762,6 @@ export default function OfficePanel({onReport}:{onReport?:(report:StatusPayload)
         </>
       ) : null}
 
-      {data ? (
-        <>
-          <Parchment<EditableConfig> scope="office" disabled={busyAction !== null}>
-            {config => (
-              <>
-                {buildContractParagraphs(config).map((paragraph, paragraphIndex) => (
-                  <p key={`contract-paragraph-${paragraphIndex}`}>
-                    {paragraph.map((segment, segmentIndex) =>
-                      segment.kind === "value" ? (
-                        <span
-                          key={`contract-segment-${paragraphIndex}-${segmentIndex}`}
-                          className="contract-value"
-                          title={segment.path}
-                        >
-                          {segment.display}
-                        </span>
-                      ) : segment.kind === "term" ? (
-                        <span key={`contract-segment-${paragraphIndex}-${segmentIndex}`} className="contract-term">
-                          {segment.text}
-                        </span>
-                      ) : (
-                        <span key={`contract-segment-${paragraphIndex}-${segmentIndex}`}>{segment.text}</span>
-                      )
-                    )}
-                  </p>
-                ))}
-              </>
-            )}
-          </Parchment>
-        </>
-      ) : null}
-
-      {data ? (
-        <p className="technical-footnote">Last whisper from the market: {formatDateTimeEu(data.last_update_timestamp)}</p>
-      ) : null}
     </section>
   );
 }

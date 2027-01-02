@@ -10,6 +10,21 @@ import { vaultReserve } from "../lib/vault-reserve";
 export const Desk = createContext<{asset:string|null; bargain:string|null; map:boolean}|null>(null);
 export const useDesk = () => useContext(Desk);
 
+const PRICE_LIMIT = 180000;
+export function usePriceIssue(timestamp: string | null | undefined, enabled: boolean) {
+  const time = parseTimestampMs(timestamp);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!enabled) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, [enabled]);
+  if (!enabled) return null;
+  if (!time) return "unverified";
+  return now - time > PRICE_LIMIT ? "stale" : null;
+}
+
 export function PanelMessage({children, className = "dialog-scrooge", ...props}: ComponentPropsWithoutRef<"p">) {
   const text = useRef<HTMLSpanElement>(null);
   useEffect(() => {
@@ -65,8 +80,8 @@ export function useReport<T>(path:string, visible:boolean, current:T|null) {
   return {report,failed};
 }
 
-export function Autopilot({office,treasury,officeVisible,treasuryVisible,open}:{
-  office:StatusPayload|null;treasury:PortfolioPayload|null;officeVisible:boolean;treasuryVisible:boolean;
+export function Autopilot({office,treasury,open}:{
+  office:StatusPayload|null;treasury:PortfolioPayload|null;
   open:(path:"/dashboard"|"/treasury")=>void;
 }) {
   const [now,setNow] = useState(Date.now);
@@ -78,40 +93,30 @@ export function Autopilot({office,treasury,officeVisible,treasuryVisible,open}:{
     document.addEventListener("pointerdown",dismiss);
     return ()=>{window.clearInterval(timer);document.removeEventListener("pointerdown",dismiss);};
   },[]);
-  const futures=useReport("/api/status",officeVisible,office);
-  const spot=useReport("/api/portfolio",treasuryVisible,treasury);
+  // Both trading panels supply reports for their tab controls even when hidden.
+  const futures=useReport("/api/status",true,office);
+  const spot=useReport("/api/portfolio",true,treasury);
   const f=futures.report?.data, s=spot.report?.data;
   const guard=f?.futures_guard;
   const reserve=s && vaultReserve(s.summary,s.exchange??null);
-  const problems=(failed:boolean,received?:number,priceAt?:string|null)=>{
-    const price=parseTimestampMs(priceAt);
+  const problems=(failed:boolean,received?:number)=>{
     if (failed || (!received && now-since>30000)) return "Report unavailable";
     if (received && now-received>120000) return "Report delayed";
-    if (price && now-price>180000) return "Prices delayed";
     return "";
   };
-  const officeProblem=problems(futures.failed,futures.report?.at,f?.last_price_updated_at) ||
+  const officeProblem=problems(futures.failed,futures.report?.at) ||
     (f && f.trading_enabled && !parseTimestampMs(f.last_price_updated_at) ? "Price age unknown" : "");
-  const spotProblem=problems(spot.failed,spot.report?.at,s?.summary.prices_updated_at);
+  const spotProblem=problems(spot.failed,spot.report?.at);
   const rows=[
-    {name:"Office",path:"/dashboard",at:futures.report?.at,paused:!f?.trading_enabled || !!guard?.pending || !f.bot_status,
-      issues:[officeProblem,guard?.issue,guard?.review,...(f?.warnings??[])].filter(Boolean),
-      label:officeProblem || (!f?"Checking…":guard?.pending?`${guard.pending} pending`:guard?.issue||guard?.review?"Review needed":
-        f.trading_enabled===false?`Paused${f.open_trade_info?" · position open":""}`:
-        f.open_trade_info?`Managing ${f.open_trade_info.side.toUpperCase()}`:f.bot_status?.label??"Status unknown")},
-    {name:"Treasury",path:"/treasury",at:spot.report?.at,paused:s?.exchange?.spot_execution_enabled===false,
+    {name:"Office",path:"/dashboard",
+      issues:[officeProblem,guard?.issue,guard?.review,guard?.pending && `${guard.pending} pending`,...(f?.warnings??[])].filter(Boolean)},
+    {name:"Treasury",path:"/treasury",
       issues:[spotProblem,s&&(!s.exchange?.is_balance_verified||s.exchange.is_stale)&&"Balance unverified",
         s?.exchange?.spot_execution_enabled && s.exchange.is_balance_verified && !s.exchange.can_trade && "Spot trading unavailable",
-        reserve?.cashShortfall&&"Reserve shortfall",reserve?.fuelShortfall&&"Fee fuel shortfall",...(s?.warnings??[])].filter(Boolean),
-      label:spotProblem || (!s?"Checking…":!s.exchange?.spot_execution_enabled?"Trading paused":!s.exchange.is_balance_verified?"Balance unverified":
-        !s.exchange.can_trade?"Unavailable":`${s.summary.open_swing_count} open${s.summary.phases?.Armed?` · ${s.summary.phases.Armed.count} armed`:""}`)}
+        reserve?.cashShortfall&&"Reserve shortfall",reserve?.fuelShortfall&&"Fee fuel shortfall",...(s?.warnings??[])].filter(Boolean)}
   ] as const;
   const count=rows.reduce((sum,r)=>sum+r.issues.length,0);
   return <div className="autopilot">
-    {rows.map(row=><button key={row.name} type="button" data-state={row.issues.length?"warn":!row.at||row.paused?"idle":"ready"}
-      title={row.at?`Report received ${new Date(row.at).toISOString().slice(11,19)} UTC`:"Awaiting report"}
-      onClick={()=>open(row.path)}><b>{row.name}</b><span>{row.label}</span>
-      {row.at && <small>{now-row.at<10000?"now":`${Math.floor((now-row.at)/10000)*10}s ago`}</small>}</button>)}
     {count>0 && <details ref={details} className="red-flags" onKeyDown={e=>{if(e.key==="Escape") e.currentTarget.open=false;}}>
       <summary>⚠ {count} · Review</summary>
       <div><strong>Needs your attention</strong>

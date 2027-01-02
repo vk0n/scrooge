@@ -183,6 +183,19 @@ gaps. This calculation never changes accounting balances.
 
 ## Execution Safety
 
+**Close the Treasury** pauses new automatic Bargains and accumulation.
+The bot keeps monitoring signals, managing existing buybacks and reconciling
+submitted orders. Manual Spot actions retain their normal confirmations.
+The pause survives restarts and is independent of Office. **Open the Treasury**
+allows new decisions under the current rules; it does not replay missed orders.
+
+The authenticated `POST /api/control/spot-entries` takes `paused`, the
+`revision` from `GET /api/portfolio` → `spot_entries`, and `confirmation:
+"CONFIRM_SPOT_ENTRIES"`. The bot rejects stale revisions, commands older
+than 60 seconds and changes during an automatic entry. It commits the policy
+and Treasury Ledger message together. The initial policy is unpaused at
+revision zero. The owner cannot enable a disabled deployment with this control.
+
 Set `SCROOGE_SPOT_EXECUTION_ENABLED=0` on the **bot** to disable automatic
 Spot orders and on the API to disable manual execution requests. An Office
 pause leaves Spot running. Manual execution requires both services enabled

@@ -5,6 +5,8 @@ export type TreasuryReceipt = {
   status: "pending" | "processing" | "completed" | "failed";
   message?: string;
   result?: {
+    paused?: boolean;
+    revision?: number;
     intent_id?: string;
     exchange_transfer_id?: string | number;
     direction?: string;
@@ -13,6 +15,11 @@ export type TreasuryReceipt = {
     fee_fuel_bnb_received?: number;
   };
 };
+
+export function spotEntriesMatch(receipt: TreasuryReceipt, paused: boolean, revision: number): boolean {
+  return !receipt.confirmation_expired && receipt.status === "completed" && receipt.action === "spot_entries"
+    && receipt.result?.paused === paused && receipt.result.revision === revision + 1;
+}
 
 export function confirmedFill(receipt: TreasuryReceipt, intentId: string, feeFuel: boolean): number | null {
   const { result } = receipt;

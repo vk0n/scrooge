@@ -1,0 +1,48 @@
+.pager {
+  container-type: inline-size;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--sds-muted);
+  font: 13px/1.3 var(--sds-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  min-width: 0;
+}
+.pager > span {
+  margin-inline: clamp(4px, 2cqi, 16px);
+  overflow-wrap: anywhere;
+}
+.pager button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 4px;
+  font: inherit;
+  color: var(--sds-text);
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+  border-radius: var(--sds-radius-control);
+}
+.pager svg {
+  width: 18px;
+  height: 18px;
+  stroke: var(--sds-selection);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+.pager button:disabled { color: var(--sds-muted); opacity: .55; }
+.pager button:disabled svg { stroke: currentColor; }
+.pager button:focus-visible { outline: var(--sds-ring); outline-offset: -2px; }
+@media (hover: hover) {
+  .pager button:enabled:hover { color: var(--sds-selection); background: var(--sds-selection-fill); }
+}
+@container (width < 344px) {
+  .pager button span { display: none; }
+}

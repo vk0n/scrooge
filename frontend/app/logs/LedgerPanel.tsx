@@ -1,11 +1,15 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Pagination } from "../../components/ui/Pagination";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { PanelMessage, useDesk } from "../../components/Desk";
 
-import { usePanelActive } from "../../components/WorkspaceShell";
+import { useViews, usePanelActive } from "../../components/WorkspaceShell";
+import { SegmentedControl } from "../../components/ui";
 import { buildWebSocketUrl, fetchApi, handleWebSocketAuthClose } from "../../lib/api";
 import { DISPLAY_TIMEZONE, formatDateTimeEu } from "../../lib/datetime";
+import { splitResult } from "../../lib/ledger-display";
 
 type LedgerScope = "all" | "trades" | "treasury";
 type LedgerTone = "neutral" | "open" | "positive" | "negative";
@@ -59,56 +63,83 @@ function bargainAction({scope,code,context}: LedgerEntry) {
   return context?.reason?.action_type || context?.strategy_action_type;
 }
 
-function splitResult(message: string): { lead: string; result: string | null } {
-  const resultMatch = /(.*?)(Result:\s*[^\n]+)$/i.exec(message);
-  return {
-    lead: resultMatch ? (resultMatch[1] ?? "").trimEnd() : message,
-    result: resultMatch ? (resultMatch[2] ?? null) : null,
-  };
-}
-
 export default function LedgerPanel(): JSX.Element {
   const active = usePanelActive();
   const desk = useDesk();
-  const [query,setQuery]=useState("");
-  const [search,setSearch]=useState("");
-  const [toneFilter,setToneFilter]=useState("");
+  const views = useViews();
+  const [saved] = useState(() => views.current.ledger);
+  const [query,setQuery]=useState(saved?.query ?? "");
+  const [search,setSearch]=useState(query.trim());
+  const [toneFilter,setToneFilter]=useState(saved?.toneFilter ?? "");
   const filtered=!!(search||toneFilter);
   const [newer,setNewer]=useState<LedgerPayload|null>(null);
-  const desktop=!!desk;
-  const [scope, setScope] = useState<LedgerScope>("all");
+  const [scope, setScope] = useState<LedgerScope>(saved?.scope ?? "all");
   const [data, setData] = useState<LedgerPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [wsConnected, setWsConnected] = useState<boolean>(false);
-  const [cursorHistory, setCursorHistory] = useState<Array<string | null>>([null]);
-  const [pageIndex, setPageIndex] = useState<number>(0);
-  const displayedPage = useRef(0);
+  const [cursorHistory, setCursorHistory] = useState<Array<string | null>>(saved?.cursors ?? [null]);
+  const [pageIndex, setPageIndex] = useState(saved?.page ?? 0);
+  const displayedPage = useRef(pageIndex);
   const logBoxRef = useRef<HTMLDivElement | null>(null);
   const pendingScrollTargetRef = useRef<"top" | "bottom" | null>(null);
+  useLayoutEffect(() => {
+    const node = logBoxRef.current;
+    if (!active || !node || !data) return;
+    const rows = Array.from(node.querySelectorAll<HTMLElement>("[data-entry]"));
+    let width = node.clientWidth;
+    const restore = () => {
+      const previous = views.current.ledger;
+      if (pendingScrollTargetRef.current || !previous?.anchor || !node.clientHeight) return;
+      const row = rows.find(item => item.dataset.entry === previous.anchor);
+      if (!row) return;
+      // The same message can wrap to a much shorter block in landscape.
+      const offset = Math.max(previous.offset, 2 - row.offsetHeight);
+      node.scrollTop += row.getBoundingClientRect().top - node.getBoundingClientRect().top - offset;
+    };
+    const remember = () => {
+      if (!node.clientHeight || width !== node.clientWidth) return;
+      const top = node.getBoundingClientRect().top;
+      const row = rows.find(item => item.getBoundingClientRect().bottom > top);
+      views.current.ledger = {scope,query:search,toneFilter,cursors:cursorHistory,page:displayedPage.current,
+        anchor:row?.dataset.entry,offset:row ? row.getBoundingClientRect().top-top : 0};
+    };
+    restore();
+    remember();
+    const observer = new ResizeObserver(() => {
+      if (!node.clientWidth || width === node.clientWidth) return;
+      width = node.clientWidth;
+      restore();
+      remember();
+    });
+    observer.observe(node);
+    node.addEventListener("scroll",remember);
+    return () => { observer.disconnect(); node.removeEventListener("scroll",remember); };
+  }, [active,data,scope,search,toneFilter,cursorHistory,views]);
   const liveUpdatesRef = useRef(0);
   const currentCursor = cursorHistory[pageIndex] ?? null;
   const firstId=useRef<string>();
   firstId.current=data?.entries[0]?.entry_id;
-  function resetPages() {
+  const resetPages = useCallback(() => {
+    views.current.ledger = undefined;
     setPageIndex(0);
     displayedPage.current = 0;
     setCursorHistory([null]);
     setNewer(null);
     setData(null);
     pendingScrollTargetRef.current="top";
-  }
+  }, [views]);
   useEffect(()=>{
     if(query.trim()===search)return;
     const timer=window.setTimeout(()=>{resetPages();setSearch(query.trim());},300);
     return ()=>window.clearTimeout(timer);
-  },[query,search]);
+  },[query,search,resetPages]);
   const show = useCallback((payload:LedgerPayload)=>{
-    if (desktop && !currentCursor && !pendingScrollTargetRef.current && (logBoxRef.current?.scrollTop??0)>40 && firstId.current &&
+    if (!currentCursor && !pendingScrollTargetRef.current && (logBoxRef.current?.scrollTop??0)>40 && firstId.current &&
       payload.entries[0]?.entry_id!==firstId.current) {
       setNewer(payload);
     } else {setNewer(null);setData(payload);displayedPage.current = pageIndex;}
-  },[desktop,currentCursor,pageIndex]);
+  },[currentCursor,pageIndex]);
 
   const loadLedger = useCallback(async (cursor: string | null, signal: AbortSignal, silent = false): Promise<void> => {
     if (!silent) setLoading(true);
@@ -228,22 +259,10 @@ export default function LedgerPanel(): JSX.Element {
           : filtered ? "I'm checking the whole Ledger for matches."
           : "I record every important event here."}
       </PanelMessage>
-      <div className="ledger-scope-switch" role="group" aria-label="Ledger entries">
-        {(["all", "trades", "treasury"] as LedgerScope[]).map((option) => (
-          <button
-            key={option}
-            type="button"
-            className={`ledger-scope-button${scope === option ? " ledger-scope-button-active" : ""}`}
-            aria-pressed={scope === option}
-            onClick={() => {
-              if (scope === option && pageIndex === 0) return;
-              setScope(option);
-              resetPages();
-            }}
-          >
-            {option[0].toUpperCase() + option.slice(1)}
-          </button>
-        ))}
+      <div className="ledger-scope-switch">
+        <SegmentedControl<LedgerScope> label="Ledger entries" value={scope}
+          options={[{value:"all",label:"All"},{value:"trades",label:"Trades"},{value:"treasury",label:"Treasury"}]}
+          onChange={value => { setScope(value); resetPages(); }} />
       </div>
       {desk && <div className="desk-tools">
         <input type="search" className="desk-search" aria-label="Search Ledger" placeholder="Search all pages" maxLength={100}
@@ -274,7 +293,7 @@ export default function LedgerPanel(): JSX.Element {
               return (
                 <Fragment key={entry.entry_id}>
                 {desk && (!previous || formatDateTimeEu(previous.timestamp).slice(0,10)!==day) && <strong className="ledger-date">{day}</strong>}
-                <article className={`log-line log-line-${tone}`} data-bargain-action={bargainAction(entry)}>
+                <article data-entry={entry.entry_id} className={`log-line log-line-${tone}`} data-bargain-action={bargainAction(entry)}>
                   <span className="log-line-meta">
                     {entry.timestamp ? (
                       <span className="log-line-timestamp">{desk ? stamp.slice(11) : `[${stamp}]`}</span>
@@ -289,63 +308,36 @@ export default function LedgerPanel(): JSX.Element {
                     {message.lead}
                     {message.result ? (
                       <>
-                        {message.lead ? " " : ""}
                         <span className={`log-line-result log-line-result-${tone}`}>{message.result}</span>
                       </>
                     ) : null}
-                    {desk && id && <a href={`/chart?bargain=${encodeURIComponent(id)}`}> Map ↗</a>}
-                    {desk && entry.scope==="trades" && entry.timestamp && <a href={`/chart?at=${encodeURIComponent(entry.timestamp)}`}> Futures Map ↗</a>}
+                    {desk && id && <Link prefetch={false} href={`/chart?bargain=${encodeURIComponent(id)}`}> Map ↗</Link>}
+                    {desk && entry.scope==="trades" && entry.timestamp && <Link prefetch={false} href={`/chart?at=${encodeURIComponent(entry.timestamp)}`}> Futures Map ↗</Link>}
                   </span>
                 </article>
                 </Fragment>
               );
             }) : <p className="ledger-empty-state">{filtered?"No matching entries.":"No entries in this ledger yet."}</p>}
           </div>
-          {hasNewerEntries || hasOlderEntries ? (
-            <div className="toolbar logs-history-toolbar logs-history-toolbar-with-indicator">
-              <button
-                type="button"
-                className="dialog-user-btn trade-history-nav-button logs-history-nav-button logs-history-nav-button-later"
-                onClick={() => {
-                  pendingScrollTargetRef.current = "bottom";
-                  setPageIndex((current) => Math.max(0, current - 1));
-                }}
-                disabled={loading || !hasNewerEntries}
-              >
-                Later
-              </button>
-              {hasNewerEntries ? (
-                <button
-                  type="button"
-                  className="dialog-user-btn trade-history-nav-button logs-history-nav-button logs-history-nav-button-latest"
-                  disabled={loading}
-                  onClick={() => {
-                    pendingScrollTargetRef.current = "top";
-                    setPageIndex(0);
-                  }}
-                >
-                  Latest
-                </button>
-              ) : <span className="logs-history-center-spacer" aria-hidden="true" />}
-              <span className="logs-history-indicator">
-                Showing {displayedPage.current * LEDGER_PAGE_SIZE + 1}-
-                {displayedPage.current * LEDGER_PAGE_SIZE + data.returned_entries} of {data.total_entries}
-              </span>
-              <button
-                type="button"
-                className="dialog-user-btn trade-history-nav-button logs-history-nav-button logs-history-nav-button-earlier"
-                onClick={() => {
-                  if (!data.next_cursor) return;
-                  pendingScrollTargetRef.current = "top";
-                  setCursorHistory((current) => [...current.slice(0, pageIndex + 1), data.next_cursor]);
-                  setPageIndex((current) => current + 1);
-                }}
-                disabled={loading || !hasOlderEntries}
-              >
-                Earlier
-              </button>
-            </div>
-          ) : null}
+          <Pagination label="Ledger pages" loading={loading}
+            start={displayedPage.current * LEDGER_PAGE_SIZE + 1}
+            end={displayedPage.current * LEDGER_PAGE_SIZE + data.returned_entries}
+            total={data.total_entries}
+            previous={hasNewerEntries ? () => {
+              pendingScrollTargetRef.current = "bottom";
+              setPageIndex(current => Math.max(0, current - 1));
+            } : undefined}
+            first={() => {
+              pendingScrollTargetRef.current = "top";
+              setPageIndex(0);
+            }}
+            next={hasOlderEntries ? () => {
+              if (!data.next_cursor) return;
+              pendingScrollTargetRef.current = "top";
+              setCursorHistory(current => [...current.slice(0, pageIndex + 1), data.next_cursor]);
+              setPageIndex(current => current + 1);
+            } : undefined}
+          />
         </>
       ) : null}
     </section>

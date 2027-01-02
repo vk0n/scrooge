@@ -2,10 +2,13 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
 import WorkspaceShell from "../components/WorkspaceShell";
+import "../styles/tokens.css";
+import "../styles/foundations.css";
 import "./globals.css";
 import "./workspace.css";
 import "./terminal.css";
 import "./mobile.css";
+import "../components/ui/ui.css";
 
 export const metadata: Metadata = {
   title: "Scrooge",

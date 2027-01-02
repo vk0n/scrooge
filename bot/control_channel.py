@@ -35,6 +35,7 @@ SUPPORTED_ACTIONS = {
     "spot_order",
     FUEL_COMMAND,
     "treasury_transfer",
+    "spot_entries",
 }
 TRADE_TIMESTAMP_FORMAT = "%Y-%m-%d %H:%M:%S"
 technical_logger = get_technical_logger()
@@ -192,6 +193,7 @@ def process_pending_commands(
     execute_spot_order_fn: Callable[[str], dict[str, Any]] | None = None,
     execute_treasury_transfer_fn: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     pending_restarts: list[str] | None = None,
+    set_spot_entries_fn: Callable[[bool, int], dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], bool]:
     """
     Consume queued control commands and apply them to bot runtime state.
@@ -390,6 +392,14 @@ def process_pending_commands(
                 if not futures.submit_exit(state, symbol):
                     raise ValueError(state.get("futures_issue") or "Exit not confirmed; check Office")
                 message = "I placed the closing order. I'm waiting for Binance to confirm the fill."
+            elif action == "spot_entries":
+                if set_spot_entries_fn is None:
+                    raise ValueError("Spot execution is disabled on this bot.")
+                age = (datetime.fromisoformat(_now_iso()) - datetime.fromisoformat(payload["created_at"])).total_seconds()
+                if not -5 <= age <= 60:
+                    raise ValueError("Expired Treasury instruction.")
+                command_result = set_spot_entries_fn(command_payload["paused"], command_payload["revision"])
+                message = command_result["message"]
             elif action in {"spot_order", FUEL_COMMAND}:
                 if execute_spot_order_fn is None:
                     raise ValueError("Spot-order executor is not configured")
@@ -472,7 +482,7 @@ def process_pending_commands(
                 ts=utc_now_text(TRADE_TIMESTAMP_FORMAT),
                 level="warning",
                 persist_ui=True,
-                ledger_scope="treasury" if action in {"spot_order", FUEL_COMMAND, "treasury_transfer"} else "trades",
+                ledger_scope="treasury" if action in {"spot_order", FUEL_COMMAND, "treasury_transfer", "spot_entries"} else "trades",
                 ledger_source_ref=(
                     f"spot_order:{command_payload.get('intent_id')}:failed"
                     if action in {"spot_order", FUEL_COMMAND} else None

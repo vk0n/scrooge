@@ -2,18 +2,20 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { Dialog } from "./ui/Dialog";
 
 export type Decision = {
   title: string;
   action: string;
   message: string;
+  estimateNote?: string;
   details?: [string, string][];
   expiresAt?: number;
   danger?: boolean;
 };
 
 // Keep consent local to its owner: navigating away or removing a row cancels it.
-export function useConfirmation(scope = "") {
+export function useConfirmation(scope = "", owner?: React.RefObject<HTMLElement>) {
   const [request, setRequest] = useState<{ decision: Decision; scope: string } | null>(null);
   const pending = useRef<((accepted: boolean) => void) | null>(null);
   const mounted = useRef(false);
@@ -28,7 +30,9 @@ export function useConfirmation(scope = "") {
   }, []);
 
   function ask(decision: Decision): Promise<boolean> {
-    if (!mounted.current || pending.current || document.querySelector("dialog[open]")) return Promise.resolve(false);
+    const parent = owner?.current?.closest("dialog[open]");
+    if (!mounted.current || pending.current || (owner && !parent) ||
+        Array.from(document.querySelectorAll("dialog[open]")).some(node => node !== parent)) return Promise.resolve(false);
     return new Promise(resolve => {
       pending.current = resolve;
       setRequest({ decision, scope });
@@ -55,15 +59,8 @@ function Confirmation({ decision, changed, finish }: {
   finish: (accepted: boolean) => void;
 }) {
   const id = useId();
-  const ref = useRef<HTMLDialogElement>(null);
-  const { title, message, details, action, danger, expiresAt } = decision;
+  const { title, message, details, action, danger, expiresAt, estimateNote } = decision;
   const [invalid, setInvalid] = useState("");
-
-  useEffect(() => {
-    const node = ref.current!;
-    node.showModal();
-    return () => node.close();
-  }, []);
 
   useEffect(() => {
     if (changed) {
@@ -81,26 +78,25 @@ function Confirmation({ decision, changed, finish }: {
       if (!invalid && !changed) setInvalid("Preview expired. Request a new preview.");
       return;
     }
-    ref.current?.close();
     finish(accepted);
   }
 
   return (
-    <dialog ref={ref} className="decision" aria-labelledby={id} aria-describedby={id + "-message"}
-      onCancel={event => { event.preventDefault(); decide(false); }}>
-      <h2 id={id}>{title}</h2>
+    <Dialog title={title} className="decision" onDismiss={() => decide(false)}
+      descriptionId={id + "-message" + (estimateNote ? ` ${id}-estimate` : "")}>
       <p className="dialog-scrooge" id={id + "-message"}>{message}</p>
       {details?.length ? <dl>
         {details.map(([label, value]) => (
           <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
         ))}
       </dl> : null}
+      {estimateNote && <small id={`${id}-estimate`}>{estimateNote}</small>}
       {invalid ? <p role="alert">{invalid}</p> : null}
       <footer>
         <button type="button" onClick={() => decide(false)}>Cancel</button>
         <button type="button" className={danger ? "dialog-user-btn button-danger" : "dialog-user-btn"}
           disabled={changed || !!invalid} onClick={() => decide(true)}>{action}</button>
       </footer>
-    </dialog>
+    </Dialog>
   );
 }

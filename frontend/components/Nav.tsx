@@ -48,6 +48,7 @@ export default function Nav({ desktop = false, children }: { desktop?: boolean; 
       <nav className="panel top-nav">
         <div className="nav-header">
           <Link href={isAuthed ? "/dashboard" : "/login"} className="nav-brand">{brand}</Link>
+          {!desktop && <div className="panel-tools" id="panel-tools" />}
           {isAuthed && children}
           {isAuthed ? (
             <div className="nav-actions">

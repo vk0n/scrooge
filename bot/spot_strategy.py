@@ -3,11 +3,14 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import threading
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
 from api.services.portfolio_service import create_strategy_spot_order_intent, load_portfolio_snapshot
 from bot.spot_execution import SpotOrderExecutor, SpotOrderValidationError
+from core.spot_control import change_spot_entries, spot_entries
 from core.spot_execution_rules import absorb_sell_dust
 from core.spot_buyback import advance, DAY, pure_rv_goal, record_goal
 from core.spot_ledger import append_treasury_event
@@ -135,6 +138,16 @@ class ProgressiveSpotSwingExecutor:
         self._deferred_candidates: dict[str, dict[str, Any]] = {}
         self._reviews: dict[tuple[str, str, int], dict[str, Any]] = {}
         self.daily_reading = None
+        self._entry_lock = threading.Lock()
+
+    def set_spot_entries(self, paused: bool, revision: int) -> dict[str, Any]:
+        # Do not hold up Futures reconciliation while an exchange call is in flight.
+        if not self._entry_lock.acquire(blocking=False):
+            raise ValueError("A Spot entry is already in progress. Check the Ledger before trying again.")
+        try:
+            return change_spot_entries(paused, revision, path=self.db_path)
+        finally:
+            self._entry_lock.release()
 
     def order_signals_for_execution(self, signals: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Schedule one live snapshot in portfolio-wide action phases."""
@@ -443,35 +456,41 @@ class ProgressiveSpotSwingExecutor:
                     else "exchange_filters"
                 )
                 return self._signal_batch_result(asset, completed_actions)
-            if action_type == "close":
-                action = self._persist_close_action(asset, quote, decision)
-            else:
-                action = self._persist_campaign_action(
-                    asset=asset,
-                    quote=quote,
-                    opportunity=opportunity,
-                    level=level,
-                    signal=signal,
-                    signal_at_ms=signal_at_ms,
-                    current_price=current_price,
-                    campaign=campaign,
-                    decision=decision,
-                )
+            # Serialize admission through submission with the owner instruction.
+            # Buybacks and reconciliation never depend on the entry policy.
+            with self._entry_lock if action_type != "close" else nullcontext():
+                if action_type != "close" and spot_entries(self.db_path)["paused"]:
+                    review["blocked"] = "treasury_closed"
+                    return self._signal_batch_result(asset, completed_actions)
+                if action_type == "close":
+                    action = self._persist_close_action(asset, quote, decision)
+                else:
+                    action = self._persist_campaign_action(
+                        asset=asset,
+                        quote=quote,
+                        opportunity=opportunity,
+                        level=level,
+                        signal=signal,
+                        signal_at_ms=signal_at_ms,
+                        current_price=current_price,
+                        campaign=campaign,
+                        decision=decision,
+                    )
 
-            if (
-                action_type == "close"
-                and action["status"] == "blocked"
-                and _is_permanent_close_block(action.get("error"), action)
-            ):
-                review["blocked"] = "close_minimum"
-                excluded_close_swing_ids.add(str(decision["swing_id"]))
-                continue
-            if action["status"] == "completed":
-                result = self._complete_action(action)
-            elif action_type == "campaign_only":
-                result = self._complete_action(action)
-            else:
-                result = self._execute_action(action)
+                if (
+                    action_type == "close"
+                    and action["status"] == "blocked"
+                    and _is_permanent_close_block(action.get("error"), action)
+                ):
+                    review["blocked"] = "close_minimum"
+                    excluded_close_swing_ids.add(str(decision["swing_id"]))
+                    continue
+                if action["status"] == "completed":
+                    result = self._complete_action(action)
+                elif action_type == "campaign_only":
+                    result = self._complete_action(action)
+                else:
+                    result = self._execute_action(action)
 
             if result.get("status") == "blocked" and action_type == "close":
                 review["blocked"] = "close_blocked"

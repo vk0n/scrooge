@@ -4,8 +4,8 @@
   max-width: none;
   height: 100dvh;
   grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
-  gap: 12px;
-  padding: 12px 16px 16px;
+  gap: var(--sds-section-gap);
+  padding: var(--sds-section-gap) var(--sds-gutter) var(--sds-gutter);
   overflow: hidden;
 }
 
@@ -17,28 +17,37 @@
   display: grid;
   min-height: 0;
   grid-template-rows: minmax(0, 1fr);
-  --gold: #edca86;
 }
 .workspace [hidden] { display: none; }
 .workspace-pane {
+  --pane-inner-radius: calc(var(--sds-radius-panel) - var(--sds-rule));
   min-width: 0;
   display: grid;
   grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
   border: 1px solid var(--border-strong);
-  border-radius: 16px;
+  border-radius: var(--sds-radius-panel);
   background: linear-gradient(#10141e, #090c12);
 }
+.workspace-pane:has(> #trading-feedback) { grid-template-rows: auto auto minmax(0,1fr); }
+#trading-feedback:not(:empty) {
+  display: grid;
+  gap: var(--sds-space-2);
+  padding: var(--sds-space-2);
+  max-height: 30dvh;
+  overflow: auto;
+}
+#trading-feedback > * { margin: 0; }
 .workspace-tabs {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr)) 54px;
-  border-radius: 15px 15px 0 0;
+  border-radius: var(--pane-inner-radius) var(--pane-inner-radius) 0 0;
   overflow: hidden;
   border-bottom: 1px solid var(--border);
 }
 .workspace-tabs a {
   display: grid;
   place-items: center;
-  min-height: 48px;
+  min-height: var(--sds-target-nav);
   padding: 2px 12px 0;
   color: var(--muted);
   font-size: 0.94rem;
@@ -63,16 +72,16 @@
 }
 .workspace-tabs a:hover { text-decoration: none; }
 .workspace-tabs :is(a:not([aria-current]), button):hover { color: var(--text); background: var(--button-hover); }
-.workspace-tabs :focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+.workspace-tabs :focus-visible { outline: var(--sds-ring); outline-offset: -2px; }
 .workspace-view {
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-color: #394459 transparent;
   scrollbar-width: thin;
-  border-radius: 0 0 15px 15px;
+  border-radius: 0 0 var(--pane-inner-radius) var(--pane-inner-radius);
   container: view / inline-size;
-  scroll-padding: 12px;
+  scroll-padding: var(--sds-section-gap);
 }
 .workspace-view > .panel {
   min-height: 100%;
@@ -146,6 +155,15 @@
   .workspace-divider::after { content: ""; position: absolute; inset: 0 -4px; }
 }
 
+@container view (max-width: 570px) {
+  .office-panel .position-accordion-summary {
+    grid-template-columns: minmax(0,1fr) auto auto;
+    grid-template-areas: "title side chevron" "phrase pnl chevron";
+    row-gap: var(--sds-space-1);
+  }
+  .office-panel .position-summary-phrase { margin: 0; }
+}
+
 @container view (max-width: 1080px) {
   .treasury-page-shell .treasury-holdings-grid,
   .treasury-page-shell .treasury-holdings-grid .treasury-holding-card,
@@ -184,8 +202,6 @@
   .treasury-cash-action-bar button { flex: 1 1 auto; }
   .treasury-policy-form, .treasury-custody-form, .treasury-custody-boundary-form { grid-template-columns: repeat(2, minmax(0,1fr)); }
   .treasury-spot-order-preview > div { flex-wrap: wrap; }
-  .status-chip { white-space: normal; }
-  .status-chip-value { flex-wrap: wrap; }
   .kv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .log-line { grid-template-columns: 1fr; gap: 0.3rem; }
   .log-line-meta { flex-wrap: wrap; }
@@ -215,17 +231,5 @@
   .treasury-bargain-ledger .phase-filter { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); }
   .treasury-bargain-ledger .phase-filter button { min-width: 0; padding-inline: 2px; white-space: normal; }
   .phase-count { display: block; }
-  .trade-history-toolbar, .logs-history-toolbar {
-    grid-template-columns: repeat(3, minmax(0,1fr));
-    grid-template-areas: "indicator indicator indicator" "later latest earlier";
-    gap: 6px;
-  }
-  .logs-history-indicator { grid-area: indicator; }
-  .logs-history-nav-button-later { grid-area: later; }
-  .logs-history-nav-button-earlier { grid-area: earlier; }
-  .logs-history-nav-button-latest { grid-area: latest; }
-  .logs-history-center-spacer { display: none; }
-  .desktop-shell :is(.trade-history-nav-button,.trade-history-latest-button) {
-    min-width: 0; width: 100%; padding-inline: 4px;
-  }
+
 }

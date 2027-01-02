@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Literal
 
 from fastapi import APIRouter, Header, HTTPException, Request, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from services.auth_service import request_auth_actor, require_control_or_basic_auth
 from services.command_service import enqueue_control_command, get_command_status
@@ -55,6 +55,19 @@ def _enqueue_action(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+
+
+class SpotEntriesRequest(BaseModel):
+    paused: StrictBool
+    revision: int = Field(strict=True, ge=0)
+    confirmation: Literal["CONFIRM_SPOT_ENTRIES"]
+
+
+@router.post("/spot-entries")
+def spot_entries(data: SpotEntriesRequest, request: Request,
+                 x_scrooge_control_token: str | None = Header(default=None)) -> dict[str, object]:
+    return _enqueue_action(request, "spot_entries", x_scrooge_control_token,
+                           {"paused": data.paused, "revision": data.revision})
 
 
 @router.post("/start")
